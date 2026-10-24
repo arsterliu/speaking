@@ -1,0 +1,240 @@
+{
+  "schemaVersion": "oral-task-package-v1",
+  "id": "classroom-example",
+  "sceneId": "classroom-example",
+  "title": "教室信息卡工程样例",
+  "versionLabel": "自编工程样例",
+  "published": false,
+  "reviewStatus": "development-unreviewed",
+  "prerequisiteNoteZh": "自编工程测试，不是已审核教材。",
+  "sources": [
+    {
+      "id": "self-1",
+      "kind": "self-authored"
+    }
+  ],
+  "facts": [
+    {
+      "id": "drawing",
+      "phase": "picture",
+      "textEn": "The robot is drawing.",
+      "sourceIds": [
+        "self-1"
+      ],
+      "certainty": "explicit"
+    },
+    {
+      "id": "location",
+      "phase": "phone",
+      "textEn": "The partner is in the classroom.",
+      "sourceIds": [
+        "self-1"
+      ],
+      "certainty": "simulation"
+    },
+    {
+      "id": "reading",
+      "phase": "phone",
+      "textEn": "The partner is reading.",
+      "sourceIds": [
+        "self-1"
+      ],
+      "certainty": "simulation"
+    }
+  ],
+  "outputVocabulary": [
+    "the",
+    "robot",
+    "is",
+    "drawing",
+    "what",
+    "doing",
+    "where",
+    "are",
+    "you",
+    "i'm",
+    "in",
+    "classroom",
+    "reading",
+    "hello",
+    "okay",
+    "great"
+  ],
+  "fixed": {
+    "complete": "Great!",
+    "skipped": "练习结束，有跳过的目标。",
+    "uncertain": "这句还不确定，可以再说一次或使用帮助。",
+    "range": "这次先按信息卡里的角色练习。",
+    "help": "可以选择当前目标的帮助。",
+    "stop": "练习已经结束。",
+    "safety": "先停止练习，请找可信赖的大人帮助。",
+    "technical": "服务暂时不可用，可以重试或退出。"
+  },
+  "tasks": [
+    {
+      "id": "describe",
+      "type": "describe",
+      "titleZh": "说说机器人",
+      "phase": "picture",
+      "learnerRoleZh": "学生",
+      "partnerRoleZh": "同学",
+      "contextZh": "你正在和同学通电话。文字情境卡中机器人正在画画，请向同学描述。",
+      "instructionZh": "告诉伙伴机器人在做什么。",
+      "entryText": "What is the robot doing?",
+      "continueText": "Okay.",
+      "sourceIds": [
+        "self-1"
+      ],
+      "goals": [
+        {
+          "id": "draw",
+          "labelZh": "描述动作",
+          "expectedIntent": "answer",
+          "meaningZh": "机器人正在画画",
+          "sourceIds": [
+            "self-1"
+          ],
+          "partnerReply": null,
+          "help": {
+            "instruction": "说说画画这个动作。",
+            "keyword": "drawing",
+            "starter": "The robot is...",
+            "example": "The robot is drawing."
+          },
+          "demoRules": [
+            {
+              "all": [
+                "drawing"
+              ]
+            }
+          ],
+          "demoFullRules": [
+            {
+              "all": [
+                "robot",
+                "is",
+                "drawing"
+              ]
+            }
+          ]
+        }
+      ],
+      "partnerRoleId": "classmate",
+      "roleTransitionZh": ""
+    },
+    {
+      "id": "ask",
+      "type": "information_gap",
+      "titleZh": "问问伙伴",
+      "phase": "phone",
+      "learnerRoleZh": "学生",
+      "partnerRoleZh": "同学",
+      "contextZh": "文字情境卡：你正在和伙伴通电话。",
+      "instructionZh": "问问伙伴在哪里，在做什么，顺序可以换。",
+      "entryText": "Hello!",
+      "continueText": "Hello!",
+      "sourceIds": [
+        "self-1"
+      ],
+      "goals": [
+        {
+          "id": "ask-location",
+          "labelZh": "问位置",
+          "expectedIntent": "question",
+          "meaningZh": "向伙伴询问伙伴的位置，不是说自己的位置",
+          "sourceIds": [
+            "self-1"
+          ],
+          "partnerReply": "I'm in the classroom.",
+          "help": {
+            "instruction": "问伙伴在哪里。",
+            "keyword": "where",
+            "starter": "Where are...",
+            "example": "Where are you?"
+          },
+          "demoRules": [
+            {
+              "all": [
+                "where",
+                "you"
+              ]
+            },
+            {
+              "exact": "where"
+            }
+          ],
+          "demoFullRules": [
+            {
+              "all": [
+                "where",
+                "are",
+                "you"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "ask-action",
+          "labelZh": "问动作",
+          "expectedIntent": "question",
+          "meaningZh": "向伙伴询问伙伴正在做的动作",
+          "sourceIds": [
+            "self-1"
+          ],
+          "partnerReply": "I'm reading.",
+          "help": {
+            "instruction": "问伙伴在做什么。",
+            "keyword": "doing",
+            "starter": "What are...",
+            "example": "What are you doing?"
+          },
+          "demoRules": [
+            {
+              "all": [
+                "what",
+                "you",
+                "doing"
+              ]
+            }
+          ],
+          "demoFullRules": [
+            {
+              "all": [
+                "what",
+                "are",
+                "you",
+                "doing"
+              ]
+            }
+          ]
+        }
+      ],
+      "partnerRoleId": "classmate",
+      "roleTransitionZh": ""
+    }
+  ],
+  "rolePlan": {
+    "version": "scene-roles-v1",
+    "learnerRoleId": "student",
+    "roles": [
+      {
+        "id": "student",
+        "nameZh": "学生",
+        "kind": "learner",
+        "relationshipZh": "与同学通电话的学生。"
+      },
+      {
+        "id": "classmate",
+        "nameZh": "同学",
+        "kind": "partner",
+        "relationshipZh": "学生的同学，正在教室里接电话。"
+      },
+      {
+        "id": "robot",
+        "nameZh": "机器人",
+        "kind": "background",
+        "relationshipZh": "文字情境中被谈论的机器人，不参与通话。"
+      }
+    ]
+  }
+}

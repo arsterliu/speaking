@@ -1,0 +1,98 @@
+import { createOralCourse } from './oral-course.mjs';
+import { requireValue } from './errors.mjs';
+import { prepareGeneratedPackage } from './platform-practice-texts.mjs';
+import { sceneRoleIssues } from './scene-roles.mjs';
+
+export const authoringPurposes = ['understand', 'generate', 'review'];
+export function stableJson(value) { return JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.keys(item).sort().map(k => [k,item[k]])) : item); }
+export const uuid = value => { requireValue(typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(value), 'INVALID_ID', '标识无效。'); return value; };
+export function shape(value, allowed) {
+  requireValue(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(k => allowed.includes(k)), 'AUTHORING_INVALID', '内容包含不支持的字段。');
+}
+export function text(value, max = 500, optional = false) {
+  requireValue(typeof value === 'string' && value.length <= max && (optional || value.trim()) && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value), 'AUTHORING_INVALID', '请填写长度合适的文本。'); return value.trim();
+}
+const lines = (value, max = 10) => { requireValue(Array.isArray(value) && value.length <= max, 'AUTHORING_INVALID', '内容列表过长或不完整。'); return value.map(x => text(x)); };
+export function validateUnderstanding(input, sources) {
+  const check=(path,work)=>{try{return work();}catch(e){e.validationPath=path;throw e;}};
+  shape(input, ['summary', 'facts', 'questions', 'assumptions']);check('summary',()=>text(input.summary,3000));
+  check('questions',()=>lines(input.questions,5));check('assumptions',()=>lines(input.assumptions));
+  check('facts',()=>requireValue(Array.isArray(input.facts) && input.facts.length <= 60, 'AUTHORING_INVALID', '材料事实不完整。'));
+  for (const fact of input.facts)check('facts.source',()=>{shape(fact, ['text', 'sourceId', 'certainty']); text(fact.text); requireValue(sources.some(s => s.id === fact.sourceId) && ['explicit','qualified','simulation'].includes(fact.certainty), 'SOURCE_INVALID', '材料事实缺少有效来源。');});
+  return structuredClone(input);
+}
+export function validateProposal(input, sources, { existing, targetActivity, generated = false } = {}) {
+  shape(input, ['schemaVersion','title','description','objectives','learnerNotes','assumptions','activities','samples']);
+  requireValue(input.schemaVersion === 'course-proposal-v1', 'AUTHORING_INVALID', '课程方案版本无效。');
+  text(input.title, 120); text(input.description, 500); text(input.learnerNotes); lines(input.objectives, 6); lines(input.assumptions);
+  requireValue(input.objectives.length && Array.isArray(input.activities) && input.activities.length >= 1 && input.activities.length <= 3, 'AUTHORING_INVALID', '单课需要 1—3 个足够完成目标的对话活动。');
+  const ids = new Set(), output = structuredClone(input);
+  for (const a of output.activities) {
+    shape(a, ['id','title','type','minutes','prerequisites','package']);
+    requireValue(/^[a-z0-9-]{1,60}$/u.test(a.id) && !ids.has(a.id) && a.type === 'dialogue' && Number.isInteger(a.minutes) && a.minutes >= 1 && a.minutes <= 30, 'AUTHORING_INVALID', '对话活动标识或时长无效。');
+    requireValue(Array.isArray(a.prerequisites) && a.prerequisites.every(id => ids.has(id)), 'AUTHORING_INVALID', '活动依赖须指向本课前面的活动。'); ids.add(a.id); text(a.title, 120);
+    const pkg = generated && (!targetActivity || a.id === targetActivity) ? (a.package = prepareGeneratedPackage(a.package)) : a.package;
+    shape(pkg, ['schemaVersion','id','sceneId','title','description','versionLabel','published','reviewStatus','prerequisiteNoteZh','sources','facts','tasks','outputVocabulary','fixed','platformTextVersion','rolePlan']);
+    requireValue(Array.isArray(pkg.facts) && pkg.facts.length <= 60 && Array.isArray(pkg.outputVocabulary) && pkg.outputVocabulary.length <= 300 && pkg.outputVocabulary.every(x => typeof x === 'string' && x.length <= 100), 'AUTHORING_INVALID', '任务包超过单课容量。');
+    requireValue(pkg && Array.isArray(pkg.sources) && pkg.sources.length && pkg.sources.every(s => sources.some(p => p.id === s.id)), 'SOURCE_INVALID', '活动引用了未选用的材料。');
+    // The model cannot invent source metadata or publish its output.
+    pkg.sources = pkg.sources.map(s => structuredClone(sources.find(p => p.id === s.id)));
+    requireValue(pkg.published === false && pkg.reviewStatus === 'development-unreviewed', 'AUTHORING_INVALID', '生成方案只能保存为未审核草稿。');
+    try{
+      const adapter = createOralCourse(pkg); requireValue(adapter.course, 'AUTHORING_INVALID', '课程无法进入预演。');
+      const issues = sceneRoleIssues(pkg, {required: generated && (!targetActivity || a.id === targetActivity)});
+      if(issues.length)throw Object.assign(new Error('课程人物安排需要补充或修正。'),{code:'AUTHORING_INVALID',validationIssues:issues});
+    }
+    catch(e){if(e.validationIssues)e.validationIssues=e.validationIssues.map(issue=>({...issue,activityIndex:output.activities.indexOf(a),path:`activities.${output.activities.indexOf(a)}.package.${issue.path}`}));throw e;}
+  }
+  requireValue(Array.isArray(output.samples) && output.samples.length <= 15, 'AUTHORING_INVALID', '预演样例数量无效。');
+  for (const sample of output.samples) {
+    shape(sample, ['activityId','kind','inputs','expected']);
+    requireValue(ids.has(sample.activityId) && ['normal','negative','clarification','help'].includes(sample.kind) && Array.isArray(sample.inputs) && sample.inputs.length <= 20, 'AUTHORING_INVALID', '预演样例无效。');
+    sample.inputs.forEach(x => text(x, 500)); text(sample.expected);
+  }
+  if (existing && targetActivity) {
+    requireValue(existing.activities.some(a => a.id === targetActivity), 'AUTHORING_INVALID', '没有这个活动。');
+    const changed = output.activities.find(a => a.id === targetActivity); requireValue(changed, 'AUTHORING_INVALID', '局部修改必须保留目标活动。');
+    // Server, rather than an LLM promise, preserves all unrelated content.
+    const merged = { ...structuredClone(existing), activities: existing.activities.map(a => a.id === targetActivity ? changed : structuredClone(a)),
+      samples: [...existing.samples.filter(s => s.activityId !== targetActivity), ...output.samples.filter(s => s.activityId === targetActivity)] };
+    return validateProposal(merged, sources);
+  }
+  return output;
+}
+// Recheck retained candidates with today's validator, including legacy failures
+// which saved only a broad category. Never trust model-supplied diagnostics.
+export function proposalRepairIssues(failure,sources){
+  if(!failure?.data||!Array.isArray(sources))return [];
+  try{validateProposal(failure.data,sources,{generated:true});return [];}
+  catch(e){return (e.validationIssues??[]).slice(0,30);}
+}
+export function validateReview(input) {
+  if(input&&Object.hasOwn(input,'findings')){
+    shape(input,['summary','findings']);text(input.summary,2000);
+    requireValue(Array.isArray(input.findings)&&input.findings.length<=15,'AUTHORING_INVALID','复核意见数量无效。');
+    for(const f of input.findings){
+      shape(f,['category','severity','path','quote','problem','impact','suggestion']);
+      requireValue(['structure','source','role','language','sequence','goal','safety'].includes(f.category)&&['blocking','suggestion'].includes(f.severity),'AUTHORING_INVALID','复核问题类型无效。');
+      text(f.path,250);text(f.quote,500);text(f.problem,500);text(f.impact,500);text(f.suggestion,500);
+    }
+    return structuredClone(input);
+  }
+  const check=(path,work)=>{try{return work();}catch(e){e.validationPath=path;throw e;}};
+  check('review',()=>shape(input, ['ready','issues','summary']));
+  check('review.ready',()=>requireValue(typeof input.ready === 'boolean', 'AUTHORING_INVALID', '复核结论无效。'));
+  check('review.issues',()=>lines(input.issues, 15));
+  check('review.summary',()=>text(input.summary, 2000));
+  check('review.consistency',()=>requireValue(!input.ready || input.issues.length === 0, 'AUTHORING_INVALID', '有待修订问题的方案不能标记为通过。'));
+  return structuredClone(input);
+}
+export function proposalDiff(before, after) {
+  const result = [];
+  for (const key of ['title','description','objectives','learnerNotes','assumptions','samples']) if (stableJson(before[key]) !== stableJson(after[key])) result.push({ field: key, before: before[key], after: after[key] });
+  for (const id of new Set([...before.activities, ...after.activities].map(a => a.id))) {
+    const a = before.activities.find(a => a.id === id), b = after.activities.find(a => a.id === id);
+    if (stableJson(a) !== stableJson(b)) result.push({ field: `activity:${id}`, before: a ?? null, after: b ?? null });
+  }
+  return result;
+}

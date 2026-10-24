@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../server/http.mjs';
+import { createStore } from '../server/store.mjs';
+import { loadConfig } from '../server/providers.mjs';
+import { createPracticeSettingsStore } from '../server/practice-settings.mjs';
+
+test('教材接口只给会话所有者及当前来源，原图不通过静态目录公开', async context => {
+  const server = createApp({ store: createStore(), config: loadConfig({}), practiceSettingsStore: createPracticeSettingsStore() });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  context.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const view = await fetch(`${base}/textbook-view.js`);
+  assert.equal(view.status, 200);
+  assert.match(view.headers.get('content-type'), /text\/javascript/u);
+  const configResponse = await fetch(`${base}/api/config`);
+  const cookie = configResponse.headers.get('set-cookie').split(';')[0];
+  const config = await configResponse.json();
+  const headers = { Cookie: cookie, Origin: base, 'X-CSRF-Token': config.csrf, 'Content-Type': 'application/json' };
+  const result = await fetch(`${base}/api/sessions`, { method: 'POST', headers, body: JSON.stringify({ courseId: 'surprise-party-oral-v1', provider: 'demo' }) });
+  const session = await result.json();
+  const route = `${base}/api/sessions/${session.id}/materials`;
+  const materials = await (await fetch(route, { headers })).json();
+  assert.equal(materials.pages.length, 1);
+  assert.equal(materials.pages[0].id, 'image-2');
+  assert.equal((await fetch(`${base}${materials.pages[0].url}`, { headers })).status, 200);
+  assert.equal((await fetch(route)).status, 404);
+  assert.equal((await fetch(`${base}${materials.pages[0].url}`)).status, 404);
+  assert.equal((await fetch(`${route}/image-1`, { headers })).status, 404);
+  assert.equal((await fetch(`${base}/data/imports/surprise-2026-10-03/source-1.jpg`, { headers })).status, 404);
+  const unchanged = await (await fetch(`${base}/api/sessions/${session.id}`, { headers })).json();
+  assert.equal(unchanged.revision, session.revision);
+  assert.equal(unchanged.helpHistory.length, 0);
+});

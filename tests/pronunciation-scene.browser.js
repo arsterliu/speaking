@@ -1,0 +1,160 @@
+async (page) => {
+  const checks = [];
+  const errors = [];
+  const check = (name, passed) => { checks.push({ name, passed: Boolean(passed) }); if (!passed) throw new Error(name); };
+  page.on('pageerror', error => errors.push(error.message));
+  let assessmentRequests = 0;
+  let previewRequests = 0;
+  let assessmentBody;
+  page.on('request', request => { if (request.url().endsWith('/pronunciation')) { assessmentRequests++; assessmentBody = request.postDataJSON(); } });
+  page.on('request', request => { if (request.url().endsWith('/pronunciation-audio')) previewRequests++; });
+  await page.evaluate(() => localStorage.removeItem('fruit-practice-session'));
+  await page.reload();
+  await page.locator('#choose-scene:enabled').waitFor();
+  await page.locator('#choose-scene').click();
+  await page.evaluate(() => {
+    window.qaPlaybackBlobs = new Map();
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = blob => { const url = create(blob); window.qaPlaybackBlobs.set(url, blob); return url; };
+    URL.revokeObjectURL = url => { window.qaPlaybackBlobs.delete(url); revoke(url); };
+    navigator.mediaDevices.getUserMedia = async () => {
+      const context = new AudioContext();
+      const source = context.createOscillator();
+      const destination = context.createMediaStreamDestination();
+      source.connect(destination); source.start();
+      window.pronunciationQaAudioContexts ??= [];
+      window.pronunciationQaAudioContexts.push(context);
+      return destination.stream;
+    };
+  });
+  await page.locator('#record-button:enabled').waitFor();
+  await page.locator('#pronunciation-panel summary').click();
+  check('无录音时不能发送', await page.locator('#pronunciation-request').isDisabled());
+  check('无录音时不能回放', await page.locator('#pronunciation-play-original').isDisabled() && await page.locator('#pronunciation-play-converted').isDisabled());
+  await page.locator('#record-button').click();
+  await page.waitForFunction(() => document.getElementById('record-label').textContent === '我说完了');
+  await page.waitForTimeout(1100);
+  await page.locator('#record-button').click();
+  await page.waitForFunction(() => document.getElementById('transcript-note').textContent.includes('I like apples.'));
+  await page.locator('#record-button:enabled').waitFor();
+  check('普通录音没有自动评测', assessmentRequests === 0);
+  check('默认未确认禁止发送', await page.locator('#pronunciation-request').isDisabled());
+  check('默认句子评测并填入完整百炼转写', await page.locator('#pronunciation-mode').inputValue() === 'sentence' && await page.locator('#pronunciation-reference').inputValue() === 'I like apples.');
+  check('30词上限明确属于腾讯句子评测', /腾讯句子评测.*30.*不影响百炼转写和正常对话/u.test(await page.locator('#pronunciation-reference-hint').textContent()));
+  await page.locator('#pronunciation-mode').selectOption('unscripted');
+  check('自由说可手动切换用于对照且不自动发送', await page.locator('#pronunciation-reference-group').isHidden() && assessmentRequests === 0);
+  await page.evaluate(() => { document.querySelector('#pronunciation-audio-player audio').muted = true; });
+  await page.locator('#pronunciation-play-original').click();
+  await page.waitForFunction(() => document.querySelector('#pronunciation-audio-player audio').currentTime > 0);
+  check('本人录音可以原速播放', await page.locator('#pronunciation-audio-player audio').evaluate(audio => audio.playbackRate === 1 && audio.src.startsWith('blob:')));
+  check('本人录音回放不请求转换或评测', previewRequests === 0 && assessmentRequests === 0);
+  const originalDuration = await page.evaluate(async () => {
+    const bytes = await window.qaPlaybackBlobs.get(document.querySelector('#pronunciation-audio-player audio').src).arrayBuffer();
+    const decoder = new AudioContext();
+    try { return (await decoder.decodeAudioData(bytes)).duration; }
+    finally { await decoder.close(); }
+  });
+  await page.locator('#pronunciation-play-converted').click();
+  await page.waitForFunction(() => document.getElementById('pronunciation-audio-status').textContent.includes('转换后音频预览'));
+  await page.waitForFunction(() => document.querySelector('#pronunciation-audio-player audio').currentTime > 0);
+  check('转换试听没有付费请求或费用预留', previewRequests === 1 && assessmentRequests === 0 && await page.locator('#pronunciation-costs').isHidden());
+  const convertedTiming = await page.locator('#pronunciation-audio-player audio').evaluate(audio => ({ duration: audio.duration, rate: audio.playbackRate }));
+  check('转换前后实际音频时长一致且保持原速', convertedTiming.duration > 0 && Math.abs(convertedTiming.duration - originalDuration) < 0.08 && convertedTiming.rate === 1);
+  await page.locator('#pronunciation-play-converted').click();
+  check('重复试听复用内存数据', previewRequests === 1 && assessmentRequests === 0);
+  await page.locator('#pronunciation-consent').check();
+  const firstAssessmentResponse = page.waitForResponse(response => response.url().endsWith('/pronunciation') && response.status() === 200);
+  await page.locator('#pronunciation-request').click();
+  const assessmentPayload = await (await firstAssessmentResponse).json();
+  await page.waitForFunction(() => document.getElementById('pronunciation-result').textContent.includes('22.5'));
+  const freeBody = assessmentBody;
+  check('自由说只发送录音', !Object.hasOwn(freeBody, 'referenceText') && assessmentRequests === 1);
+  check('自由说显示独立识别结果', /评测服务识别：I compose/u.test(await page.locator('#pronunciation-result').textContent()));
+  await page.locator('#pronunciation-play-converted').click();
+  await page.waitForFunction(() => document.querySelector('#pronunciation-audio-player audio').currentTime > 0);
+  check('评测后标明实际送评音频', /本次实际送评音频/u.test(await page.locator('#pronunciation-audio-status').textContent()));
+  const playbackHash = await page.evaluate(async () => {
+    const bytes = new Uint8Array(await window.qaPlaybackBlobs.get(document.querySelector('#pronunciation-audio-player audio').src).arrayBuffer());
+    const digest = await crypto.subtle.digest('SHA-256', bytes.subarray(44));
+    return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+  });
+  check('实际播放数据与本次送评数据哈希一致', playbackHash === assessmentPayload.entry.pcmSha256);
+  // Automation browsers may report all tabs as visible. Dispatch the actual
+  // app lifecycle event with controlled visibility to exercise its cleanup.
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  check('后台暂停评测操作', await page.locator('#pronunciation-mode').isDisabled());
+  check('后台停止回放并释放播放地址', await page.locator('#pronunciation-audio-player audio').evaluate(audio => audio.paused && !audio.hasAttribute('src')));
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+  });
+  await page.locator('#pronunciation-mode').selectOption('sentence');
+  check('截图切走再返回后仍能确认同一段录音', await page.locator('#pronunciation-consent').isEnabled());
+  await page.locator('#pronunciation-play-converted').click();
+  check('返回后仍可回放且无需重转或重评', await page.locator('#pronunciation-audio-player audio').isVisible() && previewRequests === 1 && assessmentRequests === 1);
+  check('切换不会自动发送且需重新确认', assessmentRequests === 1 && !await page.locator('#pronunciation-consent').isChecked() && await page.locator('#pronunciation-request').isDisabled());
+  check('百炼转写自动填入待核对文本', await page.locator('#pronunciation-reference').inputValue() === 'I like apples.');
+  await page.locator('#pronunciation-consent').check();
+  await page.locator('#pronunciation-reference').fill('I like apples and bananas.');
+  check('修改文本需重新确认', !await page.locator('#pronunciation-consent').isChecked() && await page.locator('#pronunciation-request').isDisabled());
+  await page.locator('#pronunciation-reference').fill(Array(31).fill('word').join(' '));
+  await page.locator('#pronunciation-consent').check();
+  check('超过30词不发送', await page.locator('#pronunciation-request').isDisabled() && assessmentRequests === 1);
+  check('超限保留原话并说明不影响对话', await page.locator('#pronunciation-reference').inputValue() === Array(31).fill('word').join(' ') && /百炼转写和正常对话不受此限制/u.test(await page.locator('#pronunciation-reference-hint').textContent()));
+  await page.locator('#pronunciation-reference').fill('I like apples and bananas.');
+  await page.locator('#pronunciation-consent').check();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+  });
+  check('返回后取消旧确认但保留文本草稿', !await page.locator('#pronunciation-consent').isChecked() && await page.locator('#pronunciation-reference').inputValue() === 'I like apples and bananas.');
+  check('返回不会自动发起评测', assessmentRequests === 1 && await page.locator('#pronunciation-request').isDisabled());
+  await page.locator('#pronunciation-consent').check();
+  check('确认后可以评测刚才录音', await page.locator('#pronunciation-request').isEnabled());
+  await page.locator('#pronunciation-request').click();
+  await page.waitForFunction(() => document.getElementById('pronunciation-result').textContent.includes('88.5'));
+  check('显示真实返回维度和词级分数', /准确度 88.5.*流畅度 76.0/u.test(await page.locator('#pronunciation-result').textContent()) && /apples：68.0/u.test(await page.locator('#pronunciation-result').textContent()));
+  check('发送的是已确认的修改文本', assessmentBody?.referenceText === 'I like apples and bananas.' && assessmentBody.consent === true);
+  check('两种模式使用同一份录音', assessmentBody.attemptId === freeBody.attemptId && JSON.stringify(assessmentBody.audio) === JSON.stringify(freeBody.audio));
+  check('不冒充独立转写', /按确认文本对齐/u.test(await page.locator('#pronunciation-result').textContent()) && !/评测服务识别/u.test(await page.locator('#pronunciation-result').textContent()));
+  check('评测不修改对话转写', /I like apples\./u.test(await page.locator('#transcript-note').textContent()));
+  check('两次预留累计且注明未知账单', /0.15 CNY.*实际扣费未知/u.test(await page.locator('#pronunciation-costs').textContent()));
+  check('评测成功不提供重复发送入口', await page.locator('#pronunciation-request').isHidden());
+  check('对话仍可继续录音', await page.locator('#record-button').isEnabled());
+  await page.locator('#pronunciation-mode').selectOption('unscripted');
+  check('切回自由说复用原结果', /22.5/u.test(await page.locator('#pronunciation-result').textContent()) && await page.locator('#pronunciation-request').isHidden());
+  await page.locator('#pronunciation-mode').selectOption('sentence');
+  check('切回句子复用原结果', /88.5/u.test(await page.locator('#pronunciation-result').textContent()) && await page.locator('#pronunciation-request').isHidden());
+  check('两种模式各发起一次评测', assessmentRequests === 2);
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    check(`${width}宽度无溢出`, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#pronunciation-panel').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: 'output/playwright/pronunciation-scene-mobile.png' });
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  check('真正离开页面仍清除暂存录音', /切换可查看已保存/u.test(await page.locator('#pronunciation-mode-hint').textContent()));
+  check('离页停止回放并禁用入口', await page.locator('#pronunciation-play-original').isDisabled() && await page.locator('#pronunciation-audio-player audio').evaluate(audio => audio.paused && !audio.hasAttribute('src')));
+  await page.reload();
+  await page.locator('#restore-button:visible').waitFor();
+  await page.locator('#restore-button').click();
+  await page.waitForFunction(() => !document.getElementById('pronunciation-panel').hidden);
+  await page.locator('#pronunciation-panel summary').click();
+  check('只读恢复已有分数', /88.5/u.test(await page.locator('#pronunciation-result').textContent()));
+  check('恢复保留确认文本且不可再次编辑发送', await page.locator('#pronunciation-reference').inputValue() === 'I like apples and bananas.' && await page.locator('#pronunciation-reference').isDisabled() && await page.locator('#pronunciation-request').isHidden());
+  await page.locator('#pronunciation-mode').selectOption('unscripted');
+  check('刷新后仍可查看自由说结果', /22.5/u.test(await page.locator('#pronunciation-result').textContent()) && await page.locator('#pronunciation-request').isHidden());
+  check('恢复不重复评测', assessmentRequests === 2);
+  check('历史记录不恢复原音频或转换音频', await page.locator('#pronunciation-play-original').isDisabled() && await page.locator('#pronunciation-play-converted').isDisabled());
+  check('页面无脚本错误', errors.length === 0);
+  return { assertions: checks.length, checks, errors, assessmentRequests, previewRequests, paidCalls: 0, verification: 'synthetic-browser-audio-and-fake-provider' };
+}

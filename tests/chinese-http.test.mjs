@@ -1,0 +1,35 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../server/http.mjs';
+import { createStore } from '../server/store.mjs';
+import { loadConfig } from '../server/providers.mjs';
+import { createPracticeSettingsStore } from '../server/practice-settings.mjs';
+
+test('中文查看只允许会话所有者的伙伴消息，要求来源校验，不公开私有缓存', async context => {
+  const server = createApp({ store: createStore(), config: loadConfig({}), practiceSettingsStore: createPracticeSettingsStore() });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  context.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const configResponse = await fetch(`${base}/api/config`);
+  const cookie = configResponse.headers.get('set-cookie').split(';')[0];
+  const config = await configResponse.json();
+  const headers = { Cookie: cookie, Origin: base, 'X-CSRF-Token': config.csrf, 'Content-Type': 'application/json' };
+  const session = await (await fetch(`${base}/api/sessions`, { method: 'POST', headers, body: '{}' })).json();
+  const url = `${base}/api/sessions/${session.id}/translations`;
+  const body = JSON.stringify({ messageId: session.conversation.at(-1).id });
+  const result = await (await fetch(url, { method: 'POST', headers, body })).json();
+  assert.equal(result.textZh, '你喜欢苹果吗？');
+  const second = await fetch(`${base}/api/config`);
+  const secondCookie = second.headers.get('set-cookie').split(';')[0];
+  const secondConfig = await second.json();
+  assert.equal((await fetch(url, { method: 'POST', headers: { ...headers, Cookie: secondCookie, 'X-CSRF-Token': secondConfig.csrf }, body })).status, 404);
+  assert.equal((await fetch(url, { method: 'POST', headers: { ...headers, 'X-CSRF-Token': 'wrong' }, body })).status, 403);
+  assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ messageId: 'unknown-assistant' }) })).status, 400);
+  assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ messageId: session.conversation[0].id, text: 'arbitrary' }) })).status, 400);
+  assert.equal((await fetch(url, { headers })).status, 404);
+  assert.equal((await fetch(`${base}/chinese-translations.mjs`)).status, 404);
+  assert.equal((await fetch(`${base}/chinese-view.js`)).status, 200);
+  const read = await (await fetch(`${base}/api/sessions/${session.id}`, { headers })).json();
+  assert.equal(JSON.stringify(read).includes('chineseTranslations'), false);
+  assert.equal(read.revision, session.revision);
+});

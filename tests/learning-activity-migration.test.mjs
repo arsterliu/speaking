@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir,mkdtemp,readdir,copyFile } from 'node:fs/promises';
+import { resolve,join } from 'node:path';
+import { accountFixture } from './helpers/accounts.mjs';
+import { createTeachingService } from '../server/teaching-service.mjs';
+import { createLearningCatalog,restoreCurriculum } from '../server/learning-catalog.mjs';
+import { createCourses,fruitAdapter } from '../server/courses.mjs';
+import { createServiceUsage,reserveService } from '../server/service-usage.mjs';
+import { migrateDatabase } from '../server/database-migrations.mjs';
+import { createInstitutionLearning } from '../server/institution-learning.mjs';
+import { seedHistoricalCourse } from './helpers/learning.mjs';
+
+test('I8a4 migration from 010 preserves historical task/session/version and charged reservation byte-for-byte',async t=>{
+  const parent=resolve('artifacts/private');await mkdir(parent,{recursive:true});const directory=await mkdtemp(join(parent,'i8a4-migration-'));
+  for(const file of (await readdir('db/migrations')).filter(n=>Number(n.slice(0,3))<=10))await copyFile(join('db/migrations',file),join(directory,file));
+  const f=await accountFixture(t,{migrationDirectory:directory}),db=f.database,teaching=createTeachingService(db);
+  const group=await teaching.createClass(f.owner.id,f.alpha.id,{name:'历史课堂'});
+  for(const [kind,m]of [['teachers',f.teacherMember],['students',f.studentMember]])await teaching.setRelationship(f.owner.id,f.alpha.id,group.id,kind,{membershipId:m.id,status:'active'});
+  const version=await seedHistoricalCourse(f);
+  await db.query("INSERT INTO speaking.tenant_courses VALUES($1,$2,'active')",[f.alpha.id,version.id]);
+  const task=randomUUID(),session=randomUUID(),startRequest=randomUUID(),view={id:session,taskId:task,status:'completed',expiresAt:Date.now()-1000,revision:8,response:{text:'历史回应',audioUrl:null},outcome:{spoken:3,written:0,help:1,skipped:0},conversation:[{role:'user',text:'Yes, I like apples.',inputMode:'audio'}]},state={id:session,status:'completed',revision:8,attempts:[]};
+  await db.query('INSERT INTO speaking.learning_tasks(id,tenant_id,class_id,version_id,title,created_by) VALUES($1,$2,$3,$4,$5,$6)',[task,f.alpha.id,group.id,version.id,'历史任务',f.teacher.id]);
+  await db.query('INSERT INTO speaking.task_recipients VALUES($1,$2,$3)',[f.alpha.id,task,f.studentMember.id]);
+  await db.query("INSERT INTO speaking.learning_sessions(id,tenant_id,task_id,class_id,version_id,student_id,status,start_request,revision,state,public_view) VALUES($1,$2,$3,$4,$5,$6,'completed',$7,8,$8::jsonb,$9::jsonb)",[session,f.alpha.id,task,group.id,version.id,f.studentMember.id,startRequest,JSON.stringify(state),JSON.stringify(view)]);
+  await createServiceUsage(db).savePeriod(f.platform.id,f.alpha.id,{startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+86400000).toISOString(),enabled:true,practiceLimit:100,assessmentLimit:100,callLimit:1000});
+  await db.transaction(tx=>reserveService(tx,{tenantId:f.alpha.id,sessionId:session,kind:'practice',key:session}));await db.query("UPDATE speaking.service_reservations SET status='consumed' WHERE session_id=$1",[session]);
+  const capture=async()=>Object.fromEntries(await Promise.all(['learning_tasks','learning_sessions','course_versions','service_reservations'].map(async name=>[name,(await db.query(`SELECT * FROM speaking.${name}`)).rows])));
+  const before=await capture();assert.deepEqual(await migrateDatabase(db),{applied:['011_learning_activities.sql','012_course_issues.sql','013_authoring_batches.sql','014_single_live_course.sql','015_authoring_tokens.sql','016_material_parse_progress.sql','017_material_course_preparation.sql','018_material_scope_review.sql','019_authoring_model_edits.sql','020_authoring_workflow.sql','021_authoring_curricula.sql','022_student_runtime_preview.sql'],version:22});const after=await capture();
+  for(const name of ['learning_tasks','learning_sessions'])for(const [i,row]of before[name].entries())for(const key of Object.keys(row))assert.deepEqual(after[name][i][key],row[key]);
+  for(const name of ['course_versions','service_reservations'])assert.deepEqual(after[name],before[name]);assert.equal(after.learning_sessions[0].activity_id,'legacy');assert.equal(restoreCurriculum(after.course_versions[0]).course.version,fruitAdapter.course.version);
+  const login=await f.signIn(f.student),auth=await f.auth.session(login.headers);await db.query('INSERT INTO speaking.workspace_sessions(auth_session_id,selected_tenant_id) VALUES($1,$2)',[auth.session.id,f.alpha.id]);
+  const learning=createInstitutionLearning(db),p={actorId:f.student.id,tenantId:f.alpha.id,sessionId:auth.session.id};t.after(()=>learning.close());
+  const list=await learning.list(p);assert.equal(list.tasks[0].progress.completed,true);assert.equal(list.records[0].id,session);assert.equal((await learning.get(p,session)).conversation[0].text,'Yes, I like apples.');
+});

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "adultOnly": true,
+  "samples": [
+    { "id": "normal-01", "file": "normal-01.m4a", "category": "normal", "heardText": "", "notes": "正常自由回答，填写实际原话，不填标准答案。" },
+    { "id": "wrong-sound-01", "file": "wrong-sound-01.m4a", "category": "mispronunciation", "heardText": "", "notes": "刻意改变一个词的发音，记录词和具体变化。" },
+    { "id": "pause-01", "file": "pause-01.m4a", "category": "pause", "heardText": "", "notes": "停顿后继续说第二句，检查是否遗漏后半段。" },
+    { "id": "self-correction-01", "file": "self-correction-01.m4a", "category": "self-correction", "heardText": "", "notes": "先说错再自行改口，观察是否产生不合理低分。" },
+    { "id": "noise-01", "file": "noise-01.m4a", "category": "noise", "heardText": "", "notes": "轻微背景噪声下正常表达，人工确认可听清。" },
+    { "id": "silence-01", "file": "silence-01.m4a", "category": "silence", "heardText": "", "notes": "纯静音，检查是否显示不可评估而非零分。" }
+  ]
+}

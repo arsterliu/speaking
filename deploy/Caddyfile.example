@@ -1,0 +1,8 @@
+# Single-host deployment: set SPEAKING_PUBLIC_HOST to the verified domain.
+# SPEAKING_APP_URL must be https://that-domain, without a trailing slash.
+# Set SPEAKING_TRUSTED_PROXY_IPS=127.0.0.1 in the application environment.
+{$SPEAKING_PUBLIC_HOST} {
+    reverse_proxy 127.0.0.1:4173 {
+        header_up X-Real-IP {http.request.remote.host}
+    }
+}

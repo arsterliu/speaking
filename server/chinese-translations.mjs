@@ -1,0 +1,65 @@
+const translations = new Map(Object.entries({
+  'Do you like apples?': '你喜欢苹果吗？',
+  'Do you like bananas?': '你喜欢香蕉吗？',
+  'Your turn! Ask me about apples and bananas.': '轮到你了！问问我喜不喜欢苹果和香蕉。',
+  'Now choose our fruit!': '现在选出我们一起吃的水果吧！',
+  'like / apples': '喜欢 / 苹果',
+  'I like… / I don\'t like…': '我喜欢…… / 我不喜欢……',
+  "I like apples. / I don't like apples.": '我喜欢苹果。 / 我不喜欢苹果。',
+  'like / bananas': '喜欢 / 香蕉',
+  "I like bananas. / I don't like bananas.": '我喜欢香蕉。 / 我不喜欢香蕉。',
+  'do / like / apples / bananas': '助动词 do / 喜欢 / 苹果 / 香蕉',
+  'Do you like…?': '你喜欢……吗？',
+  'Yes, I do. Now choose our fruit!': '是的，我喜欢。现在选出我们一起吃的水果吧！',
+  'Yes, I do. Ask me about bananas.': '是的，我喜欢。问问我喜不喜欢香蕉。',
+  "No, I don't. Now choose our fruit!": '不，我不喜欢。现在选出我们一起吃的水果吧！',
+  "No, I don't. Ask me about apples.": '不，我不喜欢。问问我喜不喜欢苹果。',
+  'Apples are nice! Do you like bananas too?': '苹果很不错！你也喜欢香蕉吗？',
+  'Okay! Do you like bananas too?': '好呀！你也喜欢香蕉吗？',
+  'What is Dad doing?': '爸爸正在做什么？',
+  'What are they doing in the street?': '他们正在街上做什么？',
+  'Mum, where are you?': '妈妈，你在哪里？',
+  'What are your friends doing?': '你的朋友们正在做什么？',
+  'Tell Mum to invite her friends home.': '请妈妈邀请她的朋友们来家里。',
+  'What can we all have?': '我们大家可以一起办什么呢？',
+  'calling / Mum': '打电话 / 妈妈',
+  'Dad is…': '爸爸正在……',
+  'Dad is calling Mum.': '爸爸正在给妈妈打电话。',
+  'dancing / street': '跳舞 / 街道',
+  "They're…": '他们正在……',
+  "They're dancing.": '他们正在跳舞。',
+  'at work': '在工作',
+  "I'm…": '我……',
+  "I'm at work.": '我在工作。',
+  'friends / party': '朋友们 / 派对',
+  "They're giving me a surprise party.": '他们正在为我举办一个惊喜派对。',
+  'invite / friends / home': '邀请 / 朋友们 / 家',
+  'Mum, invite…': '妈妈，请邀请……',
+  'Mum, invite your friends home!': '妈妈，请邀请你的朋友们来家里！',
+  'one / big / party': '一个 / 大的 / 派对',
+  'We can…': '我们可以……',
+  'We can all have one big party.': '我们大家可以一起办一个大派对。',
+  'Great! One big party!': '太棒了！一个大派对！',
+  'Okay.': '好的。',
+  'Okay!': '好呀！',
+  'Hello!': '你好！',
+  'where': '在哪里',
+  'Where are…': '……在哪里？',
+  'Where are you?': '你在哪里？',
+  'friends / doing': '朋友们 / 正在做',
+  'What are your friends…': '你的朋友们……什么？',
+  'My friends are having a party for me.': '我的朋友们正在为我举办派对。',
+  "I'm at work. My friends are having a party for me.": '我在工作。我的朋友们正在为我举办派对。',
+  'Home or work?': '家里还是工作地点？',
+  'Could you say that another way?': '能换一种说法吗？',
+  "I'm listening.": '我在听呢。'
+}));
+
+export function fixedChinese(text) {
+  const normalized = String(text).replaceAll('’', "'").replace(/\.{3}/gu, '…').replace(/\s+/gu, ' ').trim();
+  return translations.get(normalized) ?? null;
+}
+
+export function validChinese(text) {
+  return typeof text === 'string' && text.trim().length > 0 && text.length <= 1000 && /[\u3400-\u9fff]/u.test(text);
+}

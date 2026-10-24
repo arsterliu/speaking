@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { accountFixture } from './helpers/accounts.mjs';
+import { publicationFixture } from './helpers/publication-fixture.mjs';
+
+test('人工退回后保留意见，修改模型自动获得本轮意见，采用后须重新预演并审核', async t => {
+  const f = await accountFixture(t), h = await publicationFixture(f); t.after(() => h.close());
+  const course = await h.make(), actor = f.teacher.id, tenant = f.alpha.id, id = course.draft.id;
+  await h.preview(course);
+  const submitted = await h.publication.submit(actor, tenant, id, h.submission(1));
+  const note = '问位置的句首提示应更短，并保留学生主动提问。';
+  await h.publication.decide(f.owner.id, tenant, id, { requestId: randomUUID(), revision: 1, reviewId: submitted.reviewId, decision: 'return', note });
+  const returned = await h.authoring.getDraft(actor, tenant, id);
+  assert.equal(returned.approval, 'returned');
+  assert.deepEqual(returned.returnFeedback, { reviewId: submitted.reviewId, revision: 1, note });
+  const calls = [], execute = h.models.execute;
+  h.models.execute = async (connection, purpose, input, ...rest) => { calls.push({ purpose, input: structuredClone(input) }); return execute(connection, purpose, input, ...rest); };
+  const request = { requestId: randomUUID(), selectionId: course.selection.id, draftId: id, revision: 1, targetActivity: 'first', feedback: '按审核意见修改，保留其余内容。' };
+  const job = await h.authoring.create(actor, tenant, request);
+  assert.equal((await h.authoring.create(actor, tenant, request)).id, job.id);
+  await h.authoring.runNext(); await h.authoring.runNext();
+  assert.deepEqual(calls.map(call => call.purpose), ['generate', 'review']);
+  for (const call of calls) assert.deepEqual(call.input.reviewFeedback, returned.returnFeedback);
+  assert.equal((await h.authoring.getDraft(actor, tenant, id)).revision, 1);
+  await h.authoring.adopt(actor, tenant, job.id, { revision: 1 });
+  const revised = await h.authoring.getDraft(actor, tenant, id);
+  assert.equal(revised.revision, 2); assert.equal(revised.returnFeedback, null);
+  await assert.rejects(h.publication.submit(actor, tenant, id, h.submission(2)), e => e.code === 'CONTENT_PREVIEW_REQUIRED');
+  await h.preview(course); const review = await h.approve(course);
+  const release = await h.publication.publish(f.owner.id, tenant, id, h.publishInput(2, review.reviewId, tenant));
+  assert.equal((await h.publication.published(f.owner.id, tenant, release.publicationId)).revision, 2);
+  const history = (await h.db.query('SELECT state,decision_note FROM speaking.authoring_reviews WHERE id=$1', [submitted.reviewId])).rows[0];
+  assert.deepEqual(history, { state: 'returned', decision_note: note });
+  await assert.rejects(h.authoring.getDraft(f.other.id, f.beta.id, id), e => e.code === 'AUTHORING_NOT_FOUND');
+});

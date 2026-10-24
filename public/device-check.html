@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>检查麦克风与声音 · 开口小伙伴</title>
+  <link rel="stylesheet" href="/workspace.css"><link rel="stylesheet" href="/device-check.css">
+  <script type="module" src="/device-check.js"></script>
+  <link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+  <main id="main" class="device-page">
+    <a class="brand" href="/workspaces"><span class="brand-mark" aria-hidden="true">说</span>开口小伙伴</a>
+    <header><p class="eyebrow">课前准备</p><h1>先试试麦克风与声音</h1><p class="hint">说一句话，再听一听。录音只留在当前页面，不上传，也不会进行语音评测。</p></header>
+    <section class="section" aria-labelledby="ready-title">
+      <h2 id="ready-title">1. 检查当前设备</h2>
+      <ul class="device-readiness"><li id="secure-check">正在检查连接…</li><li id="support-check">正在检查录音支持…</li></ul>
+      <p class="form-note">手机请用浏览器（如 Chrome）打开。第一次录音时，请允许浏览器使用麦克风。</p>
+    </section>
+    <section class="section" aria-labelledby="record-title">
+      <h2 id="record-title">2. 说一句话</h2><p>例如：Hello, I am ready to speak.</p>
+      <p id="record-status" role="status" aria-live="polite">准备好后，点击开始录音。</p>
+      <progress id="record-progress" max="30" value="0" aria-label="本次录音进度"></progress>
+      <p id="record-time" class="form-note">最多录 30 秒，到时会自动停止。</p>
+      <div class="actions"><button id="record-start" type="button">开始录音</button><button id="record-stop" type="button" class="secondary" disabled>说完了</button><button id="record-cancel" type="button" class="secondary" disabled>取消录音</button></div>
+    </section>
+    <section id="playback-section" class="section" aria-labelledby="playback-title" hidden>
+      <h2 id="playback-title">3. 听听自己的声音</h2><p id="clip-detail" class="hint"></p>
+      <audio id="playback" controls preload="metadata" aria-label="回放本次录音"></audio>
+      <p>能清楚听到刚才说的话吗？</p>
+      <div class="actions"><button id="heard-yes" type="button" disabled>能听清楚</button><button id="heard-no" type="button" class="secondary" disabled>声音有问题</button></div>
+      <p id="hearing-result" role="status" aria-live="polite">先播放录音，听听声音是否清楚。</p>
+      <button id="clear-recording" type="button" class="secondary">清除本次录音</button>
+    </section>
+    <details class="section"><summary>遇到问题时</summary><ul class="device-help"><li>无法开始：检查浏览器网站权限和系统麦克风权限，允许后重新录音。</li><li>回放没声音：先调高媒体音量，确认声音是否从已连接的耳机播放。</li><li>录音失真或声音太小：靠近麦克风，在安静的位置重录。</li><li>切到后台、锁屏或麦克风断开会取消录音。回来后请重新录制。</li></ul></details>
+    <p class="form-note">清除录音、切到后台或离开此页会释放麦克风并清除本页录音。回听正常只说明本次录音和播放可用，语音识别与发音反馈还需在练习中验证。</p>
+    <a id="return-link" href="/workspaces">返回我的工作台 →</a>
+  </main>
+  <noscript>请启用 JavaScript 后检查麦克风。</noscript>
+</body>
+</html>

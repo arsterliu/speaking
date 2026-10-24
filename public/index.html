@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <meta name="theme-color" content="#f4f6f5">
+    <title>开口小伙伴 · 英语练习</title>
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/picturebook.css">
+    <script src="/app.js" type="module"></script>
+    <link rel="stylesheet" href="/theme.css">
+</head>
+  <body data-surface="practice">
+    <a class="skip-link" href="#main">跳到练习内容</a>
+    <header class="site-header wrap">
+      <a class="brand" href="/" aria-label="开口小伙伴首页">
+        <span class="brand-mark" aria-hidden="true">f.</span>
+        <span>开口小伙伴<small>一起聊一件小事。</small></span>
+      </a>
+      <div class="header-labels"><span class="badge sample-badge">课堂试用</span><span id="service-badge" class="badge management-only">服务连接中</span></div>
+    </header>
+
+    <main id="main" class="wrap" tabindex="-1">
+      <section class="intro" aria-labelledby="page-title">
+        <div><p class="eyebrow">一起完成一件小事</p><h1 id="page-title">今天，我们吃什么水果？</h1><p class="intro-copy">说说你的喜好，问问小伙伴，再选出共同喜欢的水果。</p></div>
+        <span class="course-tag" id="course-label">英语口语 · 选水果</span>
+      </section>
+
+      <div class="prototype-notice"><span class="notice-dot" aria-hidden="true"></span><p><strong>教师在场的小范围试用。</strong> 课程尚未完成正式教学审核，请先检查内容适配和录音告知。此页是本机管理入口，不提供教师身份认证。</p></div>
+      <div id="notice" class="message" role="status" aria-live="polite" hidden></div>
+      <div id="error-box" class="message error-message" role="alert" hidden><span id="error-text"></span><button id="error-retry" class="button small" type="button" hidden>重试</button></div>
+
+      <section id="management-settings" class="setup-card management-only" aria-labelledby="management-title">
+        <div id="management-readiness" class="management-readiness" data-state="connecting" role="status" aria-live="polite"><span class="readiness-dot" aria-hidden="true"></span><div><h2 id="management-title">正在确认服务</h2><p id="management-readiness-note">连接好以后，就能查看练习准备情况。</p></div></div>
+        <div class="management-basics"><div id="management-connection"></div></div>
+        <section id="classroom-preparation" class="classroom-preparation" aria-labelledby="classroom-title">
+          <p class="eyebrow">课前准备</p><h3 id="classroom-title">把设备交给学生之前</h3>
+          <p class="muted">这两项由组织试用的教师确认。以前的成人测试授权不会代替本次确认。</p>
+          <label class="preparation-item"><input id="classroom-reviewed" type="checkbox"><span><strong>我已检查两节课，适合本次学生</strong><small>预览水果与派对任务，核对词句、提示、音频和先备知识；试用全程有教师在场。</small></span></label>
+          <label class="preparation-item"><input id="classroom-consent" type="checkbox"><span><strong>我已完成学生录音的告知与授权确认</strong><small>已向监护人说明云端处理及记录用途，并取得本次试用所需授权；学生可以停止或不参加。</small></span></label>
+          <p class="classroom-scope">本轮先练习对话。发音打分仍在成人验证阶段，学生页暂不提供评分。</p>
+        </section>
+        <section id="management-privacy" class="management-privacy" aria-labelledby="privacy-title"><h3 id="privacy-title">录音与练习记录</h3><p class="privacy-copy">点击录音后才采集，说完后发送到本机配置的百炼语音及模型服务，用于转写、回应和语音播放；中文参考与表达建议也可能调用云端服务。真实调用会产生用量。</p><p class="privacy-copy">本机保留对话与练习记录约 24 小时，可在下方记录中删除。供应商侧的数据处理以所用服务配置和条款为准。不要输入姓名、学校或联系方式。</p><p id="consent-error" class="inline-error" role="alert" hidden></p></section>
+        <div class="setup-actions management-save"><button id="save-settings" class="button primary" type="button" disabled>确认并准备练习</button><p id="settings-status" role="status" class="muted"></p></div>
+      </section>
+
+      <section class="management-records management-only" aria-labelledby="management-records-title"><div><h2 id="management-records-title">最近一次练习</h2><p class="muted">查看本浏览器留下的练习记录，不会重新调用模型。</p></div><button id="manage-child-session" class="button secondary" type="button">查看记录</button></section>
+      <details id="management-preview" class="management-disclosure management-only"><summary>教师预演与技术详情 <span>成人录音验证、文字调试、费用与记录</span></summary><p class="muted">这里的录音与发音评测仅用于教师本人验证。学生在练习页使用；查看学生记录时不能补发成人评测。</p><div id="management-preview-content"></div></details>
+
+      <section id="scene-page" class="scene-page" aria-labelledby="scene-title">
+        <ol class="practice-welcome practice-only" aria-label="练习方法"><li><span>1</span>先听一听</li><li><span>2</span>开口聊聊</li><li><span>3</span>一起完成</li></ol>
+        <div class="section-heading"><div><p class="eyebrow">今天的练习</p><h2 id="scene-title">选一个场景，开始说吧</h2></div><span id="scene-count" class="badge">正在读取场景</span></div>
+        <article class="scene-card" aria-labelledby="fruit-scene-title">
+          <div class="scene-copy"><span class="scene-kicker">英语口语 · 4 个小步骤</span><h3 id="fruit-scene-title">一起选水果</h3><p>和小橙聊聊，选出你们都喜欢的水果。</p><p class="scene-steps">说喜好 <span aria-hidden="true">→</span> 问伙伴 <span aria-hidden="true">→</span> 一起选</p><button id="choose-scene" class="button primary" type="button">进入水果场景 <span aria-hidden="true">→</span></button></div>
+          <div class="scene-art" aria-hidden="true"><div class="apple"><span class="apple-leaf"></span><span class="fruit-face"></span></div><div class="banana"><span class="banana-tip"></span><span class="fruit-face"></span></div></div>
+        </article>
+        <article class="scene-card" aria-labelledby="party-scene-title">
+          <div class="scene-copy"><span class="scene-kicker">教材里的小故事 · 和妈妈通话</span><h3 id="party-scene-title">惊喜生日派对</h3><p>你是 Max。和妈妈通个电话，邀请朋友来家里一起办派对。</p><p class="scene-steps">问问妈妈 <span aria-hidden="true">→</span> 邀请朋友 <span aria-hidden="true">→</span> 一起办派对</p><p id="party-availability" class="muted">正在读取通话任务；先备与教学内容尚未审核，仅限成人开发验证。</p><button id="choose-party-scene" class="button primary" type="button" aria-describedby="party-availability" disabled>进入派对练习 <span aria-hidden="true">→</span></button><button id="choose-party-warmup" class="text-button management-only" type="button" disabled>独立热身 · 描述爸爸的动作</button></div>
+          <div class="scene-art party-art" aria-hidden="true"><span>🎂</span><span>🎉</span></div>
+        </article>
+        <div class="scene-actions"><button id="restore-button" class="button secondary" type="button" hidden>继续上次练习</button><p class="muted">课程仍在试用准备阶段；已归档课程只保留历史记录。</p></div>
+        <p class="student-privacy practice-only">和老师一起选一课。慢慢说，卡住了就点“帮帮我”。<br>只聊故事，不说姓名、学校和联系方式。</p>
+      </section>
+
+      <section id="setup" class="setup-card" aria-labelledby="setup-title" hidden>
+        <div class="section-heading"><div><p class="eyebrow">准备一下</p><h2 id="setup-title" tabindex="-1">选好方式，就可以出发</h2></div><button id="refresh-config" class="text-button" type="button">刷新服务状态</button></div>
+        <p id="capability-note" class="muted">正在获取课程和服务能力…</p>
+        <p id="data-note" class="data-note">请使用自拟内容调试，不要说出姓名、学校或联系方式。录音最长 60 秒、最大 8 MB；文字调试不计入口语成果。</p>
+        <label id="live-consent-label" class="consent" hidden><input id="live-consent" type="checkbox" aria-describedby="consent-error"><span>我已了解以上数据处理和用量说明，允许本设备使用已配置的云端服务。课堂试用还需完成上方两项确认。</span></label>
+        <div class="setup-actions"><button id="start-button" class="button primary" type="button" disabled>开始水果任务 <span aria-hidden="true">→</span></button><button id="back-to-scenes" class="button secondary" type="button">返回场景</button><span class="muted">不计分，慢慢说也没关系。</span></div>
+      </section>
+
+      <section id="result-panel" class="result-card" aria-labelledby="result-title" hidden><div class="section-heading"><div><p class="eyebrow">这一回合的小记录</p><h2 id="result-title" tabindex="-1">练习记录</h2></div><span id="result-badge" class="badge">本次结果</span></div><p id="result-description"></p><p id="summary-message" class="summary-message"></p><section id="language-review" class="language-review" aria-labelledby="language-review-title" hidden><h3 id="language-review-title">让表达更顺口</h3><p id="language-review-status" role="status" aria-live="polite"></p><p id="language-review-note" class="muted" hidden></p><ol id="language-review-list" class="language-review-list"></ol><button id="language-review-request" class="button secondary" type="button">看看表达建议</button><p id="language-review-audio-status" class="muted" role="status" aria-live="polite"></p></section><button id="new-button" class="button primary" type="button">再聊一次 <span aria-hidden="true">→</span></button><button id="back-to-courses" class="button secondary" type="button">回到选课</button></section>
+
+      <div id="workspace" class="workspace" hidden>
+        <section class="practice-card" aria-labelledby="task-title">
+          <div id="practice-orientation" class="practice-orientation practice-only"><span>和老师一起练习</span><span id="student-progress" role="status"></span></div>
+          <div id="picturebook-scene" class="picturebook-scene practice-only" hidden><img id="picturebook-art" alt="" width="1448" height="1086"><div class="picturebook-heading"><h2 id="picturebook-title"></h2><p id="picturebook-subtitle"></p></div><p id="picturebook-caption"></p></div>
+          <img id="picturebook-companion" class="picturebook-companion practice-only" src="/assets/picturebook/companion.png" alt="" width="1144" height="1430">
+          <div class="task-heading"><div><p class="eyebrow">FRUIT TIME</p><h2 id="task-title">先认识一下水果小伙伴</h2></div><span id="session-status" class="badge">准备开始</span></div>
+          <div class="progress-heading"><span id="step-label">一起完成 4 个小步骤</span><span id="progress-label">0 / 4</span></div>
+          <progress id="task-progress" value="0" max="4" aria-label="任务进度">0 / 4</progress>
+          <ol id="course-steps" class="steps" aria-label="任务步骤"><li data-step="apples">说苹果</li><li data-step="bananas">说香蕉</li><li data-step="ask">问伙伴</li><li data-step="choose">一起选</li></ol>
+
+          <div class="fruit-stage" aria-hidden="true"><span class="stage-spark spark-one">✦</span><div class="apple"><span class="apple-leaf"></span><span class="fruit-face"></span></div><div class="banana"><span class="banana-tip"></span><span class="fruit-face"></span></div><span class="stage-spark spark-two">✧</span><span class="fruit-caption" lang="en">a little chat, a little choice.</span></div>
+
+          <div id="party-stage" class="party-stage" hidden><span aria-hidden="true">🎂 📞 🎉</span><p>描述动作 · 通电话 · 邀请朋友</p><small>Surprise! · 教材改编开发草稿</small></div>
+          <section id="task-context-card" class="task-context-card" aria-labelledby="task-context-title" hidden>
+            <h3 id="task-context-title">文字情境卡（不是教材图）</h3>
+            <p id="task-context"></p>
+            <details id="textbook-reference" class="textbook-reference" hidden><summary>看看课本</summary><p id="textbook-reference-status" class="muted" role="status">这段故事在这里。看过以后，再试着自己说。</p><div id="textbook-reference-pages"></div><button id="textbook-reference-retry" class="text-button" type="button" hidden>重新打开课本</button></details>
+            <dl class="task-roles"><div><dt>你扮演</dt><dd id="task-learner-role"></dd></div><div><dt>伙伴扮演</dt><dd id="task-partner-role"></dd></div></dl>
+            <h4>本任务待办目标</h4><ul id="task-pending-goals" class="task-pending-goals"></ul>
+            <p id="task-prerequisite-note" class="muted"></p>
+            <p class="task-development-note">开发改编，教学内容与先备条件尚未审核；仅限成人验证，不代表已具备教学效果。</p>
+          </section>
+          <details id="conversation-panel" class="conversation-panel" open hidden><summary id="conversation-title">我们的对话 <span id="conversation-count" class="muted">0 条记录</span></summary><p id="conversation-incomplete" class="muted" hidden>旧会话的历史可能不完整，只展示实际保存的内容。</p><ol id="conversation-list" class="conversation-list" tabindex="0" aria-label="本次对话历史"></ol><button id="conversation-latest" class="text-button" type="button">回到最新对话 ↓</button></details>
+
+          <p id="recovery-notice" class="recovery-notice" role="status" aria-live="polite" hidden></p>
+          <div class="response-card"><div class="response-heading"><span class="speaker-dot" aria-hidden="true"></span><span id="response-speaker">水果小伙伴</span><span id="response-source" class="source-label">等待开始</span></div><p id="response-text" class="english-response" lang="en" aria-live="polite" aria-atomic="true">Let's pick some fruit!</p><p id="fallback-note" class="fallback-note" hidden></p><div class="audio-row"><button id="play-button" class="button audio-button" type="button" disabled><span aria-hidden="true">▶</span> 播放语音</button><button id="replay-button" class="text-button" type="button" disabled>再听一遍</button><span id="audio-status" class="muted" role="status">开始后查看可用语音</span></div><p id="audio-detail" class="muted response-latency" hidden></p><p id="response-latency" class="muted response-latency" hidden></p></div>
+
+          <div id="response-chinese" hidden></div>
+          <div class="playback-settings"><label for="playback-rate">语速</label><select id="playback-rate" aria-describedby="playback-rate-note"><option value="0.5">很慢 · 0.5 倍</option><option value="0.75" selected>慢一点 · 0.75 倍</option><option value="1">正常 · 1 倍</option></select><div class="speed-options practice-only" role="group" aria-label="播放语速"><button type="button" data-playback-rate="0.5" aria-pressed="false" aria-label="很慢，0.5 倍速">0.5×</button><button type="button" data-playback-rate="0.75" aria-pressed="true" aria-label="慢一点，0.75 倍速">0.75×</button><button type="button" data-playback-rate="1" aria-pressed="false" aria-label="正常，1 倍速">1×</button></div><span id="playback-rate-note" class="muted">重听也按这个速度</span></div>
+
+          <div class="child-help-tools practice-only"><button id="child-help" class="button secondary" type="button" disabled>帮帮我</button><button id="child-help-more" class="text-button" type="button" disabled hidden>再帮一点</button><span id="child-help-note" class="muted" role="status"></span></div>
+          <div class="child-recovery practice-only"><button id="recover-button" class="button secondary" type="button" hidden>继续</button></div>
+
+          <div id="speaking-controls" class="speaking-controls"><p id="turn-hint">准备好了，就点击上方「开始水果任务」。</p><button id="record-button" class="button record-button" type="button" disabled aria-describedby="record-note"><span class="mic-icon" aria-hidden="true"></span><span id="record-label">开始录音</span></button><div class="record-meta"><span id="record-timer" role="timer" aria-label="已录音时间">00:00 / 01:00</span><span id="record-note">说完后，点击「我说完了」</span></div><p id="record-status" class="muted" role="status" aria-live="polite"></p><p id="transcript-note" class="muted" role="status" aria-live="polite" hidden></p></div>
+
+          <details id="pronunciation-panel" class="pronunciation-panel management-only" hidden>
+            <summary>发音评测 · 成人验证</summary>
+            <div id="pronunciation-mode-group" hidden>
+              <label for="pronunciation-mode">评测方式</label>
+              <select id="pronunciation-mode" aria-describedby="pronunciation-mode-hint">
+                <option value="sentence">句子评测（百炼文本辅助）</option>
+                <option value="unscripted">自由说（仅录音，对照验证）</option>
+              </select>
+              <p id="pronunciation-mode-hint" class="muted"></p>
+            </div>
+            <p id="pronunciation-note" class="muted"></p>
+            <p id="pronunciation-status" role="status" aria-live="polite"></p>
+            <div class="pronunciation-playback">
+              <p>回听刚才这段录音</p>
+              <div class="pronunciation-playback-actions">
+                <button id="pronunciation-play-original" class="button secondary" type="button" disabled>回放本人录音</button>
+                <button id="pronunciation-play-converted" class="button secondary" type="button" disabled>回放送评音频</button>
+              </div>
+              <div id="pronunciation-audio-player"></div>
+              <p id="pronunciation-audio-status" class="muted" role="status" aria-live="polite"></p>
+            </div>
+            <div id="pronunciation-reference-group" hidden>
+              <label for="pronunciation-reference">核对刚才说的话（百炼转写，可修改）</label>
+              <textarea id="pronunciation-reference" rows="3" maxlength="1000" lang="en" aria-describedby="pronunciation-reference-hint"></textarea>
+              <p id="pronunciation-reference-hint" class="muted"></p>
+            </div>
+            <label id="pronunciation-consent-label" class="consent"><input id="pronunciation-consent" type="checkbox"><span id="pronunciation-consent-text">确认刚才是自愿成人录音，同意将这段录音发送给所选发音评测服务，并了解会产生评测用量。</span></label>
+            <button id="pronunciation-request" class="button secondary" type="button" disabled>评测刚才这段</button>
+            <div id="pronunciation-result"></div>
+            <p id="pronunciation-costs" class="muted" hidden></p>
+          </details>
+
+          <section id="decision-panel" class="decision-panel" aria-labelledby="decision-title" hidden><h3 id="decision-title">选一种共同喜欢的水果吧</h3><p>可以录音说 “Apples”、“Bananas” 或 “No shared fruit”，也可以点击下方按钮。没有共同水果也可以说 “None”。请留意上方的自动识别结果，识别不对可以重新录音。按钮和文字调试不计入口语成果。</p><p>想改口？可以说 “I like…” 或 “I don't like…” 更正喜好，再做选择；更正喜好不会自动确认最终选择。</p><div class="decision-options"><button class="button choice-button" type="button" data-choice="apples"><span class="mini-apple" aria-hidden="true"></span><span lang="en">Apples</span><small>苹果</small></button><button class="button choice-button" type="button" data-choice="bananas"><span class="mini-banana" aria-hidden="true"></span><span lang="en">Bananas</span><small>香蕉</small></button><button class="button choice-button" type="button" data-choice="none"><span aria-hidden="true">○</span><span lang="en">No shared fruit</span><small>没有共同喜好</small></button></div></section>
+
+          <div id="session-actions" class="session-actions" hidden><button id="skip-button" class="text-button" type="button">先跳过这一步</button><button id="sync-button" class="text-button" type="button">刷新会话</button><button id="stop-button" class="text-button stop-button" type="button">结束本次练习</button></div>
+          <p id="busy-status" class="busy-status" role="status" aria-live="polite"></p>
+          <div id="practice-controls" class="practice-controls"></div>
+          <details id="picturebook-background" class="picturebook-background practice-only" hidden><summary>故事背景</summary></details>
+        </section>
+
+        <aside class="support-column" aria-label="练习帮助与说明">
+          <div id="help-target-field" class="small-card help-target-field" hidden><label for="help-target">想帮助本任务的哪项目标？</label><select id="help-target" aria-describedby="help-target-note" disabled></select><p id="help-target-note" class="muted">只选择本任务目标；帮助会记入对应目标的证据。</p></div>
+          <section class="help-card" aria-labelledby="help-title"><span class="help-symbol" aria-hidden="true">?</span><p class="eyebrow">不用着急</p><h2 id="help-title">需要一点小帮助？</h2><p class="muted">先试着自己说，需要时再点开。</p><div class="help-buttons"><button type="button" data-help="instruction"><span><strong>用中文讲讲任务</strong><small>知道这一轮要做什么</small></span><span aria-hidden="true">↗</span></button><button type="button" data-help="keyword"><span><strong>给我一个关键词</strong><small>一点点提醒</small></span><span aria-hidden="true">↗</span></button><button type="button" data-help="starter"><span><strong>帮我开个头</strong><small>听听句子怎么开始</small></span><span aria-hidden="true">↗</span></button><button type="button" data-help="example"><span><strong>听一个完整示范</strong><small>先听懂，再试试</small></span><span aria-hidden="true">↗</span></button></div><p class="help-footnote">帮助内容固定提供。关键词、句首和示范会记入证据，不会算成无提示完成。</p></section>
+          <p id="help-recommendation" class="message" role="status" hidden>还没听明白也没关系，可以试试上方的固定帮助。</p>
+          <section class="small-card"><h3>每一次尝试都可以</h3><p id="encouragement-note">可以喜欢，也可以不喜欢。没听清或服务出错，都不算你答错。</p><p class="muted">本页只展示服务端许可后的回应。</p><p id="review-status" class="muted">课程状态：开发样例，尚未审核</p></section>
+          <details id="debug-panel" class="debug-card"><summary>开发调试 · 文字输入</summary><p id="debug-description">仅测试任务流程，任何文字输入都不计入口语成果。</p><form id="debug-form"><label for="debug-text">英文测试文本</label><textarea id="debug-text" rows="3" maxlength="2000" placeholder="在这里输入自拟测试文本" aria-describedby="debug-description" disabled></textarea><button id="debug-submit" class="button secondary" type="submit" disabled>提交文字调试</button></form></details>
+        </aside>
+      </div>
+
+
+
+      <section id="cost-panel" class="small-card" aria-labelledby="cost-title" hidden><h2 id="cost-title">费用分开看</h2><p id="one-time-costs"></p><p id="practice-costs" aria-live="polite"></p><p class="muted">按公开原价估算，不等于账户扣费；不包含 Codex 使用或人工审核。免费额度和折扣未计入。</p><details><summary>查看本次练习分项</summary><pre id="cost-details"></pre></details></section>
+
+      <section id="evidence-panel" class="evidence-card" aria-labelledby="evidence-title" hidden><div class="section-heading"><div><h2 id="evidence-title">开发记录与证据</h2><p class="muted">自动识别结果可能有误；交流完成不等于已掌握句式。</p></div><span id="attempt-count" class="badge">0 次尝试</span></div><details><summary>查看尝试记录</summary><div id="attempt-list" class="attempt-list"></div></details><details><summary>查看帮助记录</summary><pre id="help-history"></pre></details><details><summary>查看服务摘要与用量</summary><p class="muted">未提供费用时，费用记为未知；不会当作零费用。</p><pre id="raw-summary"></pre></details><div class="delete-row"><p>删除后无法恢复本会话及其文本、尝试和服务端关联音频。</p><button id="delete-button" class="text-button danger" type="button">删除本次数据</button></div></section>
+      <footer class="footer"><span id="footer-note">和老师一起，勇敢开口。</span><a id="management-link" href="/manage">教师准备</a></footer>
+    </main>
+
+    <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description"><h2 id="delete-title">删除这次练习？</h2><p id="delete-description">将请求服务端删除本会话、原始文本、尝试、回应与关联音频。删除后无法恢复。</p><div class="dialog-actions"><button id="cancel-delete" class="button secondary" type="button" autofocus>保留记录</button><button id="confirm-delete" class="button danger-button" type="button">确认删除</button></div></dialog>
+    <noscript><p class="message error-message">请启用 JavaScript 后使用练习、录音和删除功能。</p></noscript>
+  </body>
+</html>
