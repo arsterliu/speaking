@@ -21,7 +21,7 @@ test('I2 真实密码认证、邀请及工作台隔离', async t => {
     assert.equal(denied.status, 403);
     const bad = await auth.dispatch('/sign-in/username', { username: owner.username, password: 'wrong-password-123' }); assert.equal(bad.status, 401);
     const login = await f.signIn(owner); assert.equal((await auth.session(login.headers)).user.id, owner.authId);
-    assert.equal(await auth.session(new Headers({ cookie: login.cookie.replace(/session_token=[^;]/u, 'session_token=X') })), null);
+    assert.equal(await auth.session(new Headers({ cookie: login.cookie.replace(/session_token=[^;]+/u, 'session_token=X') })), null);
   });
   await t.test('退出撤销服务器会话，复制原 Cookie 也不能重放', async () => {
     const login = await f.signIn(owner);

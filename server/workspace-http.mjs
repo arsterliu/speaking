@@ -19,6 +19,7 @@ import { materialsHttp } from './materials-http.mjs';
 import { createAuthoringModels } from './authoring-models.mjs';
 import { createCourseAuthoring } from './course-authoring.mjs';
 import { authoringHttp } from './authoring-http.mjs';
+import {createCourseArt} from './course-art.mjs';
 import { createCoursePublication } from './course-publication.mjs';
 import { publicationHttp } from './course-publication-http.mjs';
 import { createCourseIssues } from './course-issues.mjs';
@@ -33,6 +34,9 @@ const publicFiles = { '/workspace.js': ['workspace.js', 'text/javascript; charse
 publicFiles['/workspace-teaching.js'] = ['workspace-teaching.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-family.js'] = ['workspace-family.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-learning.js'] = ['workspace-learning.js', 'text/javascript; charset=utf-8'];
+publicFiles['/workspace-preview-report.js'] = ['workspace-preview-report.js', 'text/javascript; charset=utf-8'];
+publicFiles['/practice-conversation.js'] = ['practice-conversation.js', 'text/javascript; charset=utf-8'];
+publicFiles['/preview-notes.js'] = ['preview-notes.js', 'text/javascript; charset=utf-8'];
 publicFiles['/dialogue-label.js'] = ['dialogue-label.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-design.js'] = ['workspace-design.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-guidance.js'] = ['workspace-guidance.js', 'text/javascript; charset=utf-8'];
@@ -46,11 +50,16 @@ publicFiles['/workspace-usage.js'] = ['workspace-usage.js', 'text/javascript; ch
 publicFiles['/workspace-materials.js'] = ['workspace-materials.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-authoring-studio.js'] = ['workspace-authoring-studio.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-authoring.js'] = ['workspace-authoring.js', 'text/javascript; charset=utf-8'];
+publicFiles['/workspace-authoring-progress.js'] = ['workspace-authoring-progress.js', 'text/javascript; charset=utf-8'];
+publicFiles['/workspace-course-art.js'] = ['workspace-course-art.js', 'text/javascript; charset=utf-8'];
+publicFiles['/workspace-art-confirmation.js'] = ['workspace-art-confirmation.js', 'text/javascript; charset=utf-8'];
+publicFiles['/course-art-images.js'] = ['course-art-images.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-token-budget.js'] = ['workspace-token-budget.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-publication.js'] = ['workspace-publication.js', 'text/javascript; charset=utf-8'];
 publicFiles['/course-review-content.js'] = ['course-review-content.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-issues.js'] = ['workspace-issues.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-batches.js'] = ['workspace-batches.js', 'text/javascript; charset=utf-8'];
+publicFiles['/curriculum-art-settings.js'] = ['curriculum-art-settings.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-plan-status.js'] = ['workspace-plan-status.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-plan-progress.js'] = ['workspace-plan-progress.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-home.js'] = ['workspace-home.js', 'text/javascript; charset=utf-8'];
@@ -67,7 +76,7 @@ async function bodyOf(req, limit = 16384) {
   try { const data = JSON.parse(Buffer.concat(chunks).toString()); requireValue(data && typeof data === 'object' && !Array.isArray(data)); return data; }
   catch { throw fault('INVALID_JSON', '请求内容无效。'); }
 }
-export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, catalog, learning, retention, materials, authoring, authoringModels, publication, issues, batches, trustedProxyIps = [] } = {}) {
+export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, catalog, learning, retention, materials, authoring, authoringModels, publication, art, issues, batches, trustedProxyIps = [] } = {}) {
   appOrigin(baseURL);
   const tenants = database && createTenantService(database);
   const invites = database && createInvitationService(database);
@@ -80,6 +89,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
   materials ??= database && createContentMaterials(database);
   authoringModels ??= database && createAuthoringModels(database, { secret });
   publication ??= database && createCoursePublication(database, { enabled: process.env.SPEAKING_CONTENT_PUBLICATION_ENABLED === 'true' });
+  art ??= database && createCourseArt(database,{publication,models:authoringModels});
   authoring ??= database && createCourseAuthoring(database, { materials, models: authoringModels, publication });
   issues ??= database && createCourseIssues(database,{publication,materials,models:authoringModels});
   batches ??= database&&createAuthoringBatches(database,{materials,models:authoringModels,authoring});
@@ -144,10 +154,14 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
     return json(res, { ok: true });
   }
   async function learningRoute(req,res,principal,suffix) {
-    const route=/^(tasks|sessions)(?:\/([^/]+))?(?:\/(submit|help|skip|decide|stop|access|media)(?:\/([^/]+))?)?$/u.exec(suffix);
+    const route=/^(tasks|sessions)(?:\/([^/]+))?(?:\/(submit|help|skip|decide|stop|access|media|images)(?:\/([^/]+))?)?$/u.exec(suffix);
     requireValue(route,'NOT_FOUND','页面不存在。',404);
     const [,resource,id,operation,mediaId]=route;if(id)validId(id);if(mediaId)validId(mediaId);
     const controller=new AbortController();res.once('close',()=>{if(!res.writableEnded)controller.abort();});
+    if(operation==='images'&&id&&mediaId&&req.method==='GET'){
+      await learning.authorizeArt(principal,resource,id,mediaId);const value=await art.readStoredAsset(mediaId);
+      res.writeHead(200,{'Content-Type':value.mimeType,'Content-Length':value.bytes.length,'Cache-Control':'no-store'});return res.end(value.bytes);
+    }
     if(resource==='tasks'&&!id&&req.method==='GET')return json(res,await learning.list(principal));
     if(resource==='sessions'&&!id&&req.method==='POST')return json(res,await learning.start(principal,await bodyOf(req),controller.signal),201);
     if(resource==='sessions'&&id) {
@@ -163,7 +177,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     if (baseURL.startsWith('https:')) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     res.setHeader('Permissions-Policy', 'microphone=(), camera=(), geolocation=()');
     const requestURL = new URL(req.url, baseURL),path=requestURL.pathname;
     const authoringPage=['/admin','/org','/teach'].includes(path)&&
@@ -254,10 +268,10 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
       }
       if (write) requireValue(req.headers['x-csrf-token'] === csrf(login.session), 'CSRF_REJECTED', '页面已过期，请刷新后重试。', 403);
       if (await materialsHttp({ req,res,path,baseURL,login,service:materials,tenants,selected,json,bodyOf,rate })) return;
-      if (await publicationHttp({ req,res,path,login,service:publication,tenants,selected,json,bodyOf,rate })) return;
+      if (await publicationHttp({ req,res,path,login,service:publication,art,tenants,selected,json,bodyOf,rate })) return;
       if (await courseIssuesHttp({req,res,path,login,service:issues,tenants,selected,json,bodyOf,rate})) return;
       if (await authoringBatchesHttp({req,res,path,login,service:batches,tenants,selected,json,bodyOf,rate}))return;
-      if (await authoringHttp({ req,res,path,login,service:authoring,models:authoringModels,tenants,selected,json,bodyOf,rate })) return;
+      if (await authoringHttp({ req,res,path,login,service:authoring,art,models:authoringModels,tenants,selected,json,bodyOf,rate })) return;
       if(req.method==='POST'&&['/api/guardian-invitations/preview','/api/guardian-invitations/accept'].includes(path)) {
         await rate(req,'guardian-accept',30);const input=await bodyOf(req);
         return json(res,path.endsWith('/preview')?await guardians.preview(login.actorId,input.token):await guardians.accept(login.actorId,input.token,{confirmed:input.confirmed}));
@@ -432,6 +446,6 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
     }
   });
   server.requestTimeout = 20000; server.headersTimeout = 10000;
-  server.on('close', () => { server.batchesClosed=batches?.close();server.materialsClosed = materials?.close(); server.authoringClosed = Promise.allSettled([authoring?.close(),authoringModels?.close()]); });
+  server.on('close', () => { server.batchesClosed=batches?.close();server.materialsClosed = materials?.close(); server.authoringClosed = Promise.allSettled([authoring?.close(),authoringModels?.close(),art?.close()]); });
   return server;
 }

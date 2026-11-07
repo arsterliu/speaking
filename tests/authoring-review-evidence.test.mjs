@@ -54,3 +54,18 @@ test('human revision after an unverified review uses the latest candidate, prese
  assert.deepEqual(input.existing,latest);assert.deepEqual(paused.outputs.base,base);assert.equal(input.targetActivity,'first');
  assert.equal(input.requirements.feedback,'补齐人物安排');
 });
+
+test('同一位置的问题换措辞仍会独立核实；连续不同问题也最多自动修订两次',()=>{
+  for(const moving of [false,true]){
+    let state={generate:proposal};let generated=0,verified=false;
+    for(let round=0;round<12;round++){
+      const item={...finding,problem:`第${round}轮的改写意见`,path:moving?`objectives.${round}`:finding.path};
+      const result={ready:false,issues:[item.problem],confirmed:[{...item,issue:item.problem}],findings:[item]};
+      const reviewed=advanceWorkflow('review',result,state);state=reviewed.outputs;
+      if(reviewed.status==='needs_revision'){assert.equal(verified,true);break;}
+      if(state.reviewVerification){verified=true;continue;}
+      state=advanceWorkflow('generate',{...proposal,title:`新版${++generated}`},state).outputs;
+    }
+    assert.equal(verified,true);assert.ok(generated<=2);assert.equal(state.reviewVerification,undefined);
+  }
+});

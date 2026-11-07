@@ -28,8 +28,8 @@ test('制作进度按当前机构服务返回只读能力，恢复后重新开�
 
 test('同一材料创建的独立课程不合并；已停止记录保留，未启用模型给出明确阻碍',async t=>{
   const f=await accountFixture(t),h=await batchFixture(f,{pages:4});t.after(()=>h.close());const actor=f.owner.id,tenant=f.alpha.id;
-  await f.database.query('DELETE FROM speaking.authoring_bindings');await h.materials.prepare(actor,tenant,h.source.id,{version:h.source.version});await h.drain();let m=await h.materials.get(actor,tenant,h.source.id);const old=m.preparation.planId;
-  m=await h.materials.prepare(actor,tenant,m.id,{version:m.version,reviewPages:true});await h.materials.confirmScope(actor,tenant,m.id,{version:m.version,preparationId:m.preparation.id,excludedPages:[1,4]});await h.drain();m=await h.materials.get(actor,tenant,m.id);const latest=m.preparation.planId;
+  await f.database.query('DELETE FROM speaking.authoring_bindings');await h.materials.prepare(actor,tenant,h.source.id,{version:h.source.version});await h.drain();let m=await h.materials.get(actor,tenant,h.source.id);await h.batches.createPlan(actor,tenant,{requestId:randomUUID(),title:'旧课程',materialId:m.id,revision:m.revision,preparationId:m.preparation.id});await h.drain();m=await h.materials.get(actor,tenant,m.id);const old=m.preparation.planId;
+  m=await h.materials.prepare(actor,tenant,m.id,{version:m.version,reviewPages:true});await h.materials.confirmScope(actor,tenant,m.id,{version:m.version,preparationId:m.preparation.id,excludedPages:[1,4]});await h.drain();m=await h.materials.get(actor,tenant,m.id);assert.equal(m.preparation.planId,null);await h.batches.createPlan(actor,tenant,{requestId:randomUUID(),title:'重新设置的课程',materialId:m.id,revision:m.revision,preparationId:m.preparation.id,pages:[2,3]});await h.drain();m=await h.materials.get(actor,tenant,m.id);const latest=m.preparation.planId;
   const list=await h.batches.list(actor,tenant);assert.equal(list.plans.length,2);assert.equal(list.groups.length,2);
   const active=list.groups.find(g=>g.current.id===latest),stopped=list.groups.find(g=>g.current.id===old);
   assert.deepEqual(active.current.pages,[2,3]);assert.equal(active.current.status,'waiting_service');assert.equal(stopped.current.status,'canceled');assert.notEqual(active.curriculumId,stopped.curriculumId);
@@ -54,10 +54,13 @@ test('逐课制作中途采用当前模型保留理解结果，只继续生成�
   const calls=(await f.database.query('SELECT purpose,connection_id FROM speaking.authoring_calls WHERE job_id=$1 ORDER BY created_at',[course.jobId])).rows;assert.deepEqual(calls.map(c=>c.purpose),['understand','generate','review']);assert.equal(calls[0].connection_id,h.connection.id);assert.ok(calls.slice(1).every(c=>c.connection_id===replacement.id));
 });
 
-test('采用新模型不能绕过未知调用用量核实，也不清除原调用和进度',async t=>{
+test('未知用量保留预算预留，明确更换模型后可继续且不清除原调用和进度',async t=>{
   const f=await accountFixture(t);let broken=true;const h=await batchFixture(f,{pages:2,invoke:async args=>{if(broken&&args.input.workflow==='batch-scan')throw Object.assign(Error('transport'),{code:'AUTHORING_OUTCOME_UNKNOWN'});}});t.after(()=>h.close());const actor=f.owner.id,tenant=f.alpha.id,p=await h.batches.createPlan(actor,tenant,h.planInput());await h.drain();let d=await h.batches.getPlan(actor,tenant,p.id);assert.equal(d.jobs[0].status,'unknown');
-  await replaceModel(f,h);const request={requestId:randomUUID(),useCurrentModels:true,retryConfirmed:true};await assert.rejects(h.batches.jobAction(actor,tenant,p.id,d.jobs[0].id,request,'resume'),e=>e.code==='AUTHORING_TOKENS_UNKNOWN');assert.equal((await h.batches.getPlan(actor,tenant,p.id)).jobs[0].status,'unknown');
-  const unknown=(await h.models.usage(f.platform.id)).find(c=>c.plan_job_id===d.jobs[0].id);await h.models.reconcile(f.platform.id,unknown.id,{input:40,output:30,note:'Synthetic verified provider usage'});broken=false;await h.batches.jobAction(actor,tenant,p.id,d.jobs[0].id,request,'resume');await h.drain();d=await h.batches.getPlan(actor,tenant,p.id);assert.equal(d.revision,1);assert.equal(d.budget.used,210);
+  await replaceModel(f,h);const request={requestId:randomUUID(),useCurrentModels:true,retryConfirmed:true};const count=h.calls.length;broken=false;
+  await h.batches.jobAction(actor,tenant,p.id,d.jobs[0].id,request,'resume');await h.drain();d=await h.batches.getPlan(actor,tenant,p.id);
+  assert.equal(d.revision,1);assert.equal(d.budget.used,140);assert.equal(d.budget.reserved,20000);assert.equal(h.calls.length,count+2);
+  const unknown=(await h.models.usage(f.platform.id)).find(c=>c.plan_job_id===d.jobs[0].id&&c.status==='unknown');assert.equal(unknown.token_total,null);
+
 });
 
 test('仅更新全局模型不静默切换已有完整配置，未执行任务也可明确按原模型继续',async t=>{

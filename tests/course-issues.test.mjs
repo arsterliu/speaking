@@ -9,7 +9,7 @@ import { once } from 'node:events';
 const fail=(work,code)=>assert.rejects(work,e=>e.code===code);
 const report=publicationId=>({requestId:randomUUID(),publicationId,activityId:'first',category:'interaction',title:'询问顺序不容易理解',reproduction:'依次描述动作和询问位置，期望伙伴明确提示接下来要询问什么。',privacyConfirmed:true});
 const update=(d,extra={})=>({requestId:randomUUID(),version:d.version,...extra});
-const make=(f,l)=>createCourseIssues(f.database,{publication:l.h.publication,materials:l.h.materials,models:l.h.models});
+const make=(f,l)=>createCourseIssues(f.database,{courseFormat:'task-package-v2',publication:l.h.publication,materials:l.h.materials,models:l.h.models});
 
 test('I8a5 private issue ownership, claim, evidence, reviewed revision, reporter verification and stable learning',async t=>{
   const f=await accountFixture(t),l=await activityFixture(f);t.after(()=>l.close());const s=make(f,l),tenant=f.alpha.id;let issue;

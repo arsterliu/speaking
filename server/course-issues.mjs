@@ -9,7 +9,7 @@ import { requireValue } from './errors.mjs';
 const hash=v=>createHash('sha256').update(stableJson(v)).digest('hex');
 const categories=['material','goals','interaction','feedback'];
 const note=value=>{const n=text(value,2000);requireValue(n.length>=10,'ISSUE_NOTE_REQUIRED','请说明检查步骤、具体结论或需要补充的内容，至少 10 个字。');return n;};
-export function createCourseIssues(database,{publication,materials,models,now=Date.now}={}) {
+export function createCourseIssues(database,{publication,materials,models,now=Date.now,courseFormat='complete-scene-v1'}={}) {
   const scope=(tx,actor,tenant)=>createCoursePublication(within(tx),{now}).access(actor,tenant);
   const transaction=work=>database.transaction(work);
   const manager=ctx=>ctx.manager||ctx.canReview||ctx.canPublish;
@@ -103,7 +103,7 @@ export function createCourseIssues(database,{publication,materials,models,now=Da
         // source's proposal or student dialogue into the model request.
         const localMaterials=createContentMaterials(within(tx),{autoRun:false,now}),localPublication=createCoursePublication(within(tx),{now});
         const localModels={snapshot:async()=>Object.fromEntries((await tx.query('SELECT purpose,connection_id FROM speaking.authoring_bindings')).rows.map(r=>[r.purpose,r.connection_id]))};
-        const authoring=createCourseAuthoring(within(tx),{materials:localMaterials,models:localModels,publication:localPublication,autoRun:false,now});
+        const authoring=createCourseAuthoring(within(tx),{courseFormat,materials:localMaterials,models:localModels,publication:localPublication,autoRun:false,now});
         try{const j=await authoring.create(actor,tenant,{requestId:input.requestId,selectionId:input.selectionId,goal:instructions.slice(0,500)});jobId=j.id;}finally{await authoring.close();await localMaterials.close();}
         message='已从新来源建立关联制作作业，旧发布版和旧任务保留。仍须预演、审核和发布。';
       }else{

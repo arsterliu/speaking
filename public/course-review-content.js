@@ -24,6 +24,14 @@ export function createCourseReviewContent(ui) {
         p('有“伙伴回应范本”时优先回应；进入下一个任务时使用新任务的开场白。这句话由伙伴说，不是学生要照读的答案。', 'form-note')));
   }
   function activity(a) {
+    if(a.package.schemaVersion==='oral-scene-package-v1'){
+      const pkg=a.package,roles=new Map(pkg.roles.map(r=>[r.id,r]));
+      return el('article',{class:'member course-review-activity'},el('div',{class:'member-head'},el('h3',{},a.title),el('span',{class:'badge'},`${a.minutes} 分钟 · 完整情境`)),
+        p('开始练习时选择角色，其余人物由 AI 承担。每个角色有独立目标和完成证据。','form-note'),
+        el('section',{class:'scene-role-overview'},...pkg.roles.map(r=>el('article',{},el('h4',{},r.nameZh),p(r.relationshipZh),p(r.playable?`可选择 · ${pkg.turns.filter(t=>t.speakerRoleId===r.id).length} 次表达机会`:'由 AI 承担','form-note')))),
+        ...pkg.stages.map(s=>el('section',{class:'scene-stage'},el('h4',{},s.titleZh),p(s.contextZh),...pkg.turns.filter(t=>t.stageId===s.id).map(t=>el('div',{class:'scene-dialogue-turn'},p(`${roles.get(t.speakerRoleId).nameZh} → ${roles.get(t.addresseeRoleId).nameZh}`,'eyebrow'),p(t.text,'course-english'),t.goal?disclosure('这个角色的目标与帮助',p(t.goal.meaningZh),p(`关键词：${t.goal.help.keyword}`),p(`句子开头：${t.goal.help.starter}`)):null)))),
+        disclosure('本课范围与结束反馈',p(pkg.fixed.range),p(pkg.fixed.complete),p(pkg.fixed.skipped)));
+    }
     return el('article', { class: 'member course-review-activity' },
       el('div', { class: 'member-head' }, el('h3', {}, a.title), el('span', { class: 'badge' }, `${a.minutes} 分钟 · 对话`)),
       p('对话范本与帮助在制作时生成，审核后随课程版本保存。学生可以用符合目标的其他说法。', 'form-note'),

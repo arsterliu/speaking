@@ -12,8 +12,8 @@ export const courseFeedbackKinds = Object.freeze(['complete', 'skipped', 'range'
 // Called only on newly generated content, never while reading old snapshots.
 export function prepareGeneratedPackage(input) {
   const pkg = structuredClone(input);
-  if (!['oral-task-package-v1', 'oral-task-package-v2'].includes(pkg?.schemaVersion)) return pkg;
-  pkg.schemaVersion = 'oral-task-package-v2';
+  if (!['oral-task-package-v1', 'oral-task-package-v2','oral-scene-package-v1'].includes(pkg?.schemaVersion)) return pkg;
+  if(pkg.schemaVersion!=='oral-scene-package-v1')pkg.schemaVersion = 'oral-task-package-v2';
   pkg.platformTextVersion = platformTextVersion;
   pkg.fixed = Object.fromEntries(courseFeedbackKinds.map(kind => [kind, pkg.fixed?.[kind]]));
   return pkg;

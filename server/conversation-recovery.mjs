@@ -4,6 +4,7 @@ const recoveryVocabulary = words("I'm listening. Could you say that another way?
 export const recoveryTexts = Object.freeze({
   meaning_unclear: 'Could you say that another way?',
   conversation: "I'm listening.",
+  recognition_language: '本次语音被识别为中文，暂未确认英语表达。如果你刚才说的是英语，请再录一次；也可以先查看提示。',
   recognition_failed: '刚才没有识别出你说的话。请再录一次，不算答错。',
   recognition_service: '语音识别暂时没连接好。请稍后再录一次，不算答错。',
   service_error: '刚才没能处理这句话。请稍后再试，不算答错。',
@@ -11,7 +12,7 @@ export const recoveryTexts = Object.freeze({
   audio_service: '这句语音暂时没准备好，可以先看文字继续说。'
 });
 
-export function recoveryFor({ technicalError, stage, understanding = {}, action = {} } = {}) {
+export function recoveryFor({ technicalError, stage, understanding = {}, action = {},inputMode,transcript,practiceLanguage } = {}) {
   if (technicalError) {
     const recognition = stage === 'transcribe' && technicalError === 'ASR_UNCERTAIN';
     return { kind: recognition ? 'recognition_failed' : 'service_error', speaker: 'system',
@@ -19,6 +20,7 @@ export function recoveryFor({ technicalError, stage, understanding = {}, action 
   }
   if (action.type === 'clarification') return { kind: 'missing_information', speaker: 'partner', text: action.baseline };
   if (!['uncertain', 'out_of_scope'].includes(action.type)) return null;
+  if(inputMode==='audio'&&practiceLanguage==='English'&&/[\u3400-\u9fff]/u.test(transcript??'')&&!/[a-z]/iu.test(transcript??''))return {kind:'recognition_language',speaker:'system',text:recoveryTexts.recognition_language};
   const understood = understanding.meaningUnderstood === true || ['answer', 'question', 'out_of_scope'].includes(understanding.intent);
   const kind = understood ? 'conversation' : 'meaning_unclear';
   return { kind, speaker: 'partner', text: recoveryTexts[kind] };

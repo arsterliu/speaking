@@ -45,6 +45,7 @@ export function appendConversation(session, kind, input, timestamp) {
   else if (kind === 'stop') add('system', '结束本次练习');
   if (typeof session.response?.text === 'string' && session.response.text) {
     if (session.response.speaker === 'system') session.conversation.push(message(`${revision}-recovery`, 'system', 'recovery', session.response.text, revision, timestamp));
+    else if(session.response.dialogueTurns?.length)for(const [index,turn]of session.response.dialogueTurns.entries())session.conversation.push(message(`${revision}-assistant-${index}`, 'assistant',kind,turn.text,revision,timestamp,undefined,turn.dialogue));
     else add('assistant', session.response.text, undefined, kind, session.response.dialogue);
   }
   if (session.response?.recovery?.notice) session.conversation.push(message(`${revision}-recovery-notice`, 'system', 'recovery', session.response.recovery.notice, revision, timestamp));

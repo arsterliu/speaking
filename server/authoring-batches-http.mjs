@@ -7,6 +7,8 @@ export async function authoringBatchesHttp({req,res,path,login,service,tenants,s
   const reply=async p=>{json(res,await p);return true;};
   if(!suffix&&req.method==='GET')return reply(service.list(actor,tenant));
   if(suffix==='plans'&&req.method==='POST')return reply(service.createPlan(actor,tenant,await bodyOf(req,20000)));
+  const artSettings=/^plans\/([^/]+)\/art-settings$/u.exec(suffix);
+  if(artSettings&&req.method==='PUT')return reply(service.updateArtSettings(actor,tenant,artSettings[1],await bodyOf(req)));
   const plan=/^plans\/([^/]+)(?:\/(revise|adopt|batches|budget))?$/u.exec(suffix);
   if(plan){if(!plan[2]&&req.method==='GET')return reply(service.getPlan(actor,tenant,plan[1]));if(plan[2]==='budget'&&req.method==='PUT')return reply(service.updateBudget(actor,tenant,plan[1],await bodyOf(req)));if(plan[2]&&plan[2]!=='budget'&&req.method==='POST'){const methods={revise:'revisePlan',adopt:'adoptPlan',batches:'createBatch'};return reply(service[methods[plan[2]]](actor,tenant,plan[1],await bodyOf(req,20000)));}}
   const job=/^plans\/([^/]+)\/jobs\/([^/]+)\/(resume|cancel)$/u.exec(suffix);if(job&&req.method==='POST')return reply(service.jobAction(actor,tenant,job[1],job[2],await bodyOf(req),job[3]));

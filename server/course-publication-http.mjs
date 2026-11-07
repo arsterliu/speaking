@@ -1,6 +1,7 @@
 import { requireValue, fault } from './errors.mjs';
+import {artContains} from './course-art-manifest.mjs';
 
-export async function publicationHttp({req,res,path,login,service,tenants,selected,json,bodyOf,rate}) {
+export async function publicationHttp({req,res,path,login,service,art,tenants,selected,json,bodyOf,rate}) {
   const match=/^\/api\/(platform|org\/([^/]+)|teach\/([^/]+))\/content(?:\/(.*))?$/u.exec(path);if(!match)return false;
   const tenant=match[2]??match[3]??null,actor=login.actorId,suffix=match[4]??'';
   if(tenant){
@@ -17,6 +18,12 @@ export async function publicationHttp({req,res,path,login,service,tenants,select
     if(req.method==='PUT')return respond(service.setPermissions(actor,tenant,await bodyOf(req)));
   }
   if(suffix==='publications'&&req.method==='GET')return respond(service.publishedList(actor,tenant));
+  const picture=/^publications\/([^/]+)\/images\/([^/]+)$/u.exec(suffix);
+  if(picture&&req.method==='GET'){
+    const d=await service.published(actor,tenant,picture[1]);
+    requireValue(Object.values(d.art?.activities??{}).some(a=>artContains(a,picture[2])),'ART_NOT_FOUND','图片不存在或不可访问。',404);
+    const image=await art.readStoredAsset(picture[2]);res.writeHead(200,{'Content-Type':image.mimeType,'Content-Length':image.bytes.length,'Cache-Control':'no-store'});res.end(image.bytes);return true;
+  }
   const item=/^(drafts|publications)\/([^/]+)(?:\/(submit|withdraw|decide|publish|revision|editors|state|preview)(?:\/([^/]+))?)?$/u.exec(suffix);
   if(item){
     const [,kind,id,operation,child]=item;

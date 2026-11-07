@@ -9,6 +9,7 @@ import { createWorkspaceApp } from '../server/workspace-http.mjs';
 import { syntheticProposal } from './helpers/authoring-fixture.mjs';
 import { validateProposal } from '../server/authoring-contract.mjs';
 import sharp from 'sharp';
+import {skipMissingArt} from './helpers/art-preparation.mjs';
 
 const fail=(work,code)=>assert.rejects(work,e=>e.code===code);
 test('I8a3 independent review/publish permission, locked revisions, immutable releases and private scope',async t=>{
@@ -21,6 +22,7 @@ test('I8a3 independent review/publish permission, locked revisions, immutable re
     await fail(p.detail(f.platform.id,null,course.draft.id),'CONTENT_NOT_FOUND');await fail(p.detail(f.other.id,f.beta.id,course.draft.id),'CONTENT_NOT_FOUND');await fail(p.detail(reviewer.id,f.alpha.id,course.draft.id),'CONTENT_NOT_FOUND');await fail(p.access(f.student.id,f.alpha.id),'CONTENT_FORBIDDEN');
   });
   await t.test('machine review and complete actual preview are mandatory; submit is idempotent and fixes a read-only revision',async()=>{
+    await skipMissingArt(db,course.draft.id);
     await fail(p.submit(f.teacher.id,f.alpha.id,course.draft.id,h.submission(1)),'CONTENT_PREVIEW_REQUIRED');
     await h.preview(course);const input=h.submission(1),submissions=await Promise.all(Array.from({length:5},()=>p.submit(f.teacher.id,f.alpha.id,course.draft.id,input)));assert.equal(new Set(submissions.map(x=>x.reviewId)).size,1);s=submissions[0];
     const d=await a.getDraft(f.teacher.id,f.alpha.id,course.draft.id);assert.equal(d.approval,'pending');assert.equal(d.editable,false);

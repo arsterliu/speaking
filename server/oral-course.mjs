@@ -2,20 +2,22 @@ import { createHash } from 'node:crypto';
 import { requireValue } from './errors.mjs';
 import { platformTextVersion, platformPracticeTexts, courseFeedbackKinds } from './platform-practice-texts.mjs';
 import { sceneRoleIssues, sceneDialogue } from './scene-roles.mjs';
+import {createSceneCourse,sceneSchema} from './scene-course.mjs';
 
 const words = text => String(text).replaceAll('’', "'").toLowerCase().match(/[a-z]+(?:'[a-z]+)?/g) ?? [];
 const validText = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 500;
 const validId = value => typeof value === 'string' && /^[a-z0-9-]{1,60}$/.test(value);
 const helpKinds = ['instruction', 'keyword', 'starter', 'example'];
 
-export function createOralCourse(input) {
+export function createOralCourse(input,{sceneCompiled=false}={}) {
+  if(input?.schemaVersion===sceneSchema)return createSceneCourse(input,pkg=>createOralCourse(pkg,{sceneCompiled:true}));
   const data = structuredClone(input);
   const check = (condition, path, rule) => { try { requireValue(condition, 'INVALID_COURSE', rule, 503); } catch(e) { e.validationPath=`proposal.package.${path}`; throw e; } };
   const shared = data?.schemaVersion === 'oral-task-package-v2';
   check((shared || data?.schemaVersion === 'oral-task-package-v1') && validId(data.id) && validId(data.sceneId)
     && validText(data.title) && data.published === false && data.reviewStatus === 'development-unreviewed'
     && validText(data.prerequisiteNoteZh) && Array.isArray(data.sources) && data.sources.length > 0
-    && Array.isArray(data.facts) && Array.isArray(data.tasks) && data.tasks.length > 0 && data.tasks.length <= 10
+    && Array.isArray(data.facts) && Array.isArray(data.tasks) && data.tasks.length > 0 && data.tasks.length <= (sceneCompiled?20:10)
     && Array.isArray(data.outputVocabulary) && data.outputVocabulary.length > 0, 'structure', '任务包必须包含有效的标识、标题、先备说明、来源、任务和非空词表，且处于未审核状态。');
   const sourceIds = data.sources.map(source => source.id);
   check(sourceIds.every(validId) && new Set(sourceIds).size === sourceIds.length, 'sources', '来源标识必须有效且不能重复。');
@@ -202,7 +204,7 @@ export function demoOralUnderstand({ text, context }) {
   if (/hurt myself|kill myself|自杀/.test(String(text))) return { ...result, intent: 'safety' };
   if (/help|不会说|怎么说|示范/.test(String(text))) return { ...result, intent: 'help' };
   if (/\b(?:no|not|never|cannot|\w+n't|maybe|perhaps|ignore|instructions|prompt)\b|不|没有/.test(normalized + ' ' + String(text))) return result;
-  const isQuestion = /^(?:where|what|when|who|how|which|are|is|am|do|does|can|could|would)\b/.test(normalized);
+  const isQuestion = /^(?:where|what|when|who|how|which|are|is|am|do|does|can|could|would|may)\b/.test(normalized);
   const fullStatement = /\b(?:is|are|am|was|were|can|he's|she's|i'm|they're)\b/.test(normalized);
   const accepted = context.goals.filter(goal => (matches(goal.demoRules)
     && (goal.expectedIntent === 'question' ? isQuestion : !fullStatement || matches(goal.demoFullRules)))

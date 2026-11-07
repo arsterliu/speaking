@@ -34,15 +34,25 @@ export function reviewInput(session, curriculum) {
   const eligible = (session.attempts ?? []).filter(attempt => !attempt.technicalError && typeof attempt.transcript === 'string'
     && /[a-z]/iu.test(attempt.transcript) && attempt.transcript.length <= 2000);
   const attempts = [];
+  const tasks=curriculum.definition?.tasks??[];
+  const roles=curriculum.sceneDefinition?.roles??curriculum.definition?.rolePlan?.roles??[];
+  const learner=roles.find(r=>r.id===(session.learnerRoleId??curriculum.definition?.rolePlan?.learnerRoleId));
   let size = 0;
   for (const attempt of eligible.toReversed()) {
     const text = finalExpression(attempt.transcript);
     if (!text || size + text.length > 8000 || attempts.length >= 20) continue;
-    attempts.unshift({ id: attempt.id, text, inputMode: attempt.inputMode });
+    const task=tasks.find(t=>t.goals?.some(g=>g.id===attempt.target)),goal=task?.goals.find(g=>g.id===attempt.target);
+    attempts.unshift({ id: attempt.id, text, inputMode: attempt.inputMode,
+      ...(attempt.dialogue?{dialogue:attempt.dialogue}:{}),...(goal?{goal:{labelZh:goal.labelZh,meaningZh:goal.meaningZh},partnerPrompt:task.entryText}:{}),
+      // Names in automatic transcripts can be wrong. They are not spelling
+      // corrections or proof that the learner used the wrong person's name.
+      transcriptSource:attempt.inputMode==='audio'?'asr-unverified':'typed'});
     size += text.length;
   }
   return { attempts, partial: attempts.length < eligible.length, context: {
     title: curriculum.course.title,
+    ...(learner?{learnerRole:{id:learner.id,nameZh:learner.nameZh,relationshipZh:learner.relationshipZh}}:{}),
+    ...(roles.length?{roles:roles.map(r=>({id:r.id,nameZh:r.nameZh,relationshipZh:r.relationshipZh}))}:{}),
     learningGoals: curriculum.reviewContext?.() ?? Object.entries(curriculum.course.instructions ?? {}).filter(([key]) => key !== 'done').map(([, text]) => text)
   } };
 }

@@ -67,7 +67,7 @@ export function createLanguageReviewRuntime({ store, own, courseFor, getProvider
       if (session.languageReview?.policyVersion === reviewPolicy) return resultOf(session);
       return operation(session, 'text', async ({ provider, signal, current }) => {
         const input = reviewInput(session, courseFor(session));
-        let review = { policyVersion: reviewPolicy, status: 'ready', items: [], partial: input.partial };
+        let review = { policyVersion: reviewPolicy, status: 'ready', items: [], partial: input.partial, reviewedAttempts:input.attempts.length };
         let audit;
         try {
           current();

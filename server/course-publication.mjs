@@ -5,11 +5,16 @@ import { createOralCourse } from './oral-course.mjs';
 import { requireValue } from './errors.mjs';
 import { within, learningAudit, courseRuntimeHash, isCourseRuntimeCompatible } from './learning-catalog.mjs';
 import { shape, text, uuid, stableJson, validateProposal } from './authoring-contract.mjs';
+import {courseDialogueIssues} from './course-dialogue-checks.mjs';
+import {courseArtManifest} from './course-art-manifest.mjs';
+import {courseArtPreparation} from './course-art-preparation.mjs';
+import {freezeDraftArtSettings} from './curriculum-art-settings.mjs';
 
 const hash = value => createHash('sha256').update(stableJson(value)).digest('hex');
 export function restorePublishedActivities(snapshot) {
   requireValue(snapshot?.schemaVersion === 'published-dialogue-course-v1' && Array.isArray(snapshot.runtime?.activities), 'CONTENT_RUNTIME_CHANGED', '运行能力已变化，请先验证兼容性。', 409);
   const packages = snapshot.runtime.activities.map(a => JSON.parse(a.packageSource));
+  requireValue(!courseDialogueIssues({activities:packages.map(pkg=>({package:pkg}))}).length,'CONTENT_DIALOGUE_INVALID','这份课程存在台词归属冲突，请由教师修订后再练习；历史记录保留。',409);
   const legacy = packages.every(pkg => pkg.schemaVersion === 'oral-task-package-v1' && !pkg.rolePlan);
   const preRoles = packages.every(pkg => ['oral-task-package-v1','oral-task-package-v2'].includes(pkg.schemaVersion) && !pkg.rolePlan);
   requireValue(isCourseRuntimeCompatible(snapshot.runtime.hash, legacy, preRoles), 'CONTENT_RUNTIME_CHANGED', '运行能力已变化，请先验证兼容性。', 409);
@@ -79,14 +84,18 @@ export function createCoursePublication(database, { enabled = false, now = Date.
     const selected = await source(tx, d, { publish, publicUse });
     validateProposal(d.proposal, selected.sources);
     requireValue(d.review.ready === true && d.review.issues.length === 0, 'CONTENT_REVIEW_REQUIRED', '机器复核仍有问题，请先修订。', 409);
+    const art=await courseArtManifest(tx,d),preparation=await courseArtPreparation(tx,d,{manifest:art});
+    requireValue(preparation.ready,'ART_CONFIRM_REQUIRED','请先确认课程配图，或明确选择本课暂不配图，再完成正式预演。',409);
     const completed = (await tx.query("SELECT * FROM speaking.authoring_previews WHERE draft_id=$1 AND revision=$2 AND state->>'status'='completed' ORDER BY updated_at DESC", [d.id, d.revision])).rows;
-    const previews = d.proposal.activities.map(a => {
+    const previews = d.proposal.activities.flatMap(a => {
       const adapter = createOralCourse(a.package);
-      const p = completed.find(p => p.activity_id === a.id && previewVerified(p,adapter));
-      requireValue(p, 'CONTENT_PREVIEW_REQUIRED', `请先完成“${a.title}”当前修订的学生体验仿真，包括全部目标和语音验证。`, 409);
-      return { id: p.id, actorId: p.actor_id, activityId: p.activity_id, revision: p.revision, kind: 'student-runtime', verification:p.state.previewVerification, status: p.state.status, completedGoals: p.state.completedGoals, conversation: p.state.conversation, updatedAt: p.updated_at };
+      return (adapter.availableRoles??[{id:null,nameZh:''}]).map(role=>{
+        const p = completed.find(p => p.activity_id === a.id && (!role.id||p.state.learnerRoleId===role.id) && previewVerified(p,adapter,preparation.signature));
+        requireValue(p, 'CONTENT_PREVIEW_REQUIRED', `请先完成“${a.title}${role.nameZh?' · '+role.nameZh:''}”当前修订的学生体验仿真，包括全部目标和语音验证。`, 409);
+        return { id: p.id, actorId: p.actor_id, activityId: p.activity_id, learnerRoleId:p.state.learnerRoleId, revision: p.revision, kind: 'student-runtime', verification:p.state.previewVerification, status: p.state.status, completedGoals: p.state.completedGoals, conversation: p.state.conversation, updatedAt: p.updated_at };
+      });
     });
-    return { selected, previews, contentHash: hash({ proposal: d.proposal, selected }) };
+    return { selected, previews, art, contentHash: hash({ proposal: d.proposal, selected, ...(Object.keys(art.activities).length?{art}:{}) }) };
   }
   async function event(tx, ctx, action, input, dId, pId, work) {
     uuid(input.requestId); const fingerprint = hash({ tenant: ctx.tenant, action, input, draftId: dId, publicationId: pId });
@@ -103,6 +112,7 @@ export function createCoursePublication(database, { enabled = false, now = Date.
     return database.transaction(async tx => { const ctx = await access(tx, actor, tenant, true), d = await draft(tx, ctx, id, 'edit');
       return event(tx, ctx, 'content.submitted', input, id, null, async () => {
         requireValue(d.revision === input.revision && ['unreviewed','returned'].includes(d.approval), 'CONTENT_CHANGED', '课程修订或审核状态已变化，请刷新。', 409);
+        await freezeDraftArtSettings(tx,d);
         const checked = await check(tx, d), reviewId = randomUUID();
         await tx.query('INSERT INTO speaking.authoring_reviews(id,draft_id,revision,owner_tenant_id,submitted_by,content_hash,source_snapshot,previews_snapshot,state,submission_note) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,\'pending\',$9)', [reviewId, id, d.revision, tenant, actor, checked.contentHash, JSON.stringify(checked.selected), JSON.stringify(checked.previews), input.note?.trim() || '已核对引用材料与教学适用性，已查看学生体验仿真记录。']);
         await tx.query("UPDATE speaking.authoring_drafts SET approval='pending',updated_at=now() WHERE id=$1", [id]); return { reviewId, revision: d.revision, state: 'pending' };
@@ -144,7 +154,7 @@ export function createCoursePublication(database, { enabled = false, now = Date.
         requireValue(d.approval === 'approved' && d.revision === input.revision && r?.state === 'approved' && r.revision === d.revision, 'CONTENT_REVIEW_REQUIRED', '请先审核当前修订，审核与发布分别确认。', 409);
         const checked = await check(tx, d, { publish: true, publicUse: tenant === null }); requireValue(checked.contentHash === r.content_hash, 'CONTENT_CHANGED', '来源状态或内容已变化，请重新提交审核。', 409);
         const publicationId = randomUUID(), snapshot = { schemaVersion: 'published-dialogue-course-v1', proposal: d.proposal, source: checked.selected, review: { id: r.id, revision: r.revision, note: r.decision_note, decidedBy: r.decided_by, decidedAt: r.decided_at },
-          previews: r.previews_snapshot, runtime: { hash: courseRuntimeHash, integration: 'activity-learning-v1', activities: d.proposal.activities.map(a => {
+          art:checked.art, previews: r.previews_snapshot, runtime: { hash: courseRuntimeHash, integration: 'activity-learning-v1', activities: d.proposal.activities.map(a => {
             const pkg = structuredClone(a.package); pkg.id = `c-${id.replaceAll('-','')}-${hash(a.id).slice(0,12)}`; pkg.sceneId = pkg.id;
             const adapter = createOralCourse(pkg); return { id: a.id, courseKey: adapter.course.id, engineVersion: adapter.course.version, packageSource: JSON.stringify(pkg) };
           }) } };
@@ -178,7 +188,7 @@ export function createCoursePublication(database, { enabled = false, now = Date.
       const history = (await tx.query('SELECT action,details,created_at FROM speaking.content_workflow_events WHERE draft_id=$1 ORDER BY created_at DESC LIMIT 50', [id])).rows;
       const editorIds = ctx.manager ? (await tx.query('SELECT membership_id FROM speaking.authoring_draft_editors WHERE draft_id=$1', [id])).rows.map(r=>r.membership_id) : undefined;
       return { id: d.id, revision: d.revision, state: d.approval, proposal: selected.valid ? d.proposal : null, source: selected.valid ? selected : { title: selected.title, state: selected.state, revision: selected.revision, valid: false },
-        machineReview: selected.valid ? d.review : null, latestReview, reviews: safeReviews, publications, history, editorIds, capabilities: { edit: d.canEdit && ctx.writable, review: ctx.canReview && ctx.writable, publish: ctx.canPublish && ctx.writable, manage: ctx.manager, publicationEnabled: enabled }, writable: ctx.writable };
+        art:selected.valid?await courseArtManifest(tx,d):null,machineReview: selected.valid ? d.review : null, latestReview, reviews: safeReviews, publications, history, editorIds, capabilities: { edit: d.canEdit && ctx.writable, review: ctx.canReview && ctx.writable, publish: ctx.canPublish && ctx.writable, manage: ctx.manager, publicationEnabled: enabled }, writable: ctx.writable };
     });
   }
   async function queue(actor, tenant) {
@@ -224,7 +234,7 @@ export function createCoursePublication(database, { enabled = false, now = Date.
       const isHistorical = versions[0].id !== row.id, currentPublicationId = versions.find(p => p.state === 'active')?.id ?? null;
       const editable = row.owner_tenant_id === tenant && ctx.canAuthor && (ctx.manager || (await tx.query('SELECT 1 FROM speaking.authoring_drafts d WHERE d.id=$1 AND (d.created_by=$2 OR EXISTS(SELECT 1 FROM speaking.authoring_draft_editors e WHERE e.draft_id=d.id AND e.membership_id=$3))', [row.draft_id, actor, ctx.membershipId ?? null])).rows.length > 0);
       return { id: row.id, draftId: row.draft_id, revision: row.revision, visibility: row.visibility, title: row.snapshot.proposal.title, publishedAt: row.published_at, state: revoked ? 'revoked' : row.state, version: row.version,
-        reason: row.reason, sourceState: selected.state, proposal: revoked ? null : row.snapshot.proposal, source: revoked ? null : row.snapshot.source, assignable: !revoked && row.state === 'active' && selected.state === 'active', runtimeIntegration: 'activity-learning-v1',
+        art:revoked?null:row.snapshot.art??null,reason: row.reason, sourceState: selected.state, proposal: revoked ? null : row.snapshot.proposal, source: revoked ? null : row.snapshot.source, assignable: !revoked && row.state === 'active' && selected.state === 'active', runtimeIntegration: 'activity-learning-v1',
         isHistorical, currentPublicationId, latestPublicationId: versions[0].id, history: versions.slice(1),
         canRestore: !isHistorical && row.state === 'stopped' && selected.valid && selected.state === 'active' && ctx.canPublish && ctx.writable && row.owner_tenant_id === tenant,
         canManage: ctx.canPublish && ctx.writable && row.owner_tenant_id === tenant, canCreateRevision: editable && ctx.writable && selected.valid };
@@ -261,5 +271,9 @@ export function createCoursePublication(database, { enabled = false, now = Date.
       return { ...selected, pages: selected.pages.map(p=>({...p,state:'ready',excluded:false})), id: selected.materialId, selectionId: d.selection_id, allowAdapt: true, selectedPages: selected.pages.map(p=>p.number) };
     });
   }
-  return { access: (actor,tenant) => database.transaction(tx => access(tx,actor,tenant)), submit, withdraw, decide, publish, createRevision, detail, queue, permissions, setPermissions, editors, publishedList, published, changeState, previewAsset, sourceForEditor };
+  async function artAccess(tx,actor,tenant,id,write=false){
+    const ctx=await access(tx,actor,tenant,write),d=await draft(tx,ctx,id,write?'edit':'read');
+    await source(tx,d);if(write)assertDraftEditable(d);return{...d,canEdit:d.canEdit&&ctx.writable,artManager:ctx.manager};
+  }
+  return { artAccess,access: (actor,tenant) => database.transaction(tx => access(tx,actor,tenant)), submit, withdraw, decide, publish, createRevision, detail, queue, permissions, setPermissions, editors, publishedList, published, changeState, previewAsset, sourceForEditor };
 }

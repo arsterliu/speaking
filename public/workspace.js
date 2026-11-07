@@ -451,7 +451,7 @@ const homeViews=createWorkspaceHomeViews({el,p,section,heading,api,dateText});
 const learningViews=createLearningViews({issues:issueViews,el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText});
 const materialViews=createMaterialViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText});
 const publicationViews=createPublicationViews({issues:issueViews,el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText});
-const authoringViews=createAuthoringViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,publication:publicationViews});
+const authoringViews=createAuthoringViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,publication:publicationViews,noteActor:()=>ctx?.username});
 const familyViews=createFamilyViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,authLayout,getContext:()=>ctx,setContext:value=>{ctx=value;}});
 const teachingViews=createTeachingViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,learningViews,familyViews});
 window.addEventListener('pagehide',()=>familyViews.clear());

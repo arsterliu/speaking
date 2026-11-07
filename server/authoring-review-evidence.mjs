@@ -1,6 +1,15 @@
 // Evidence checks establish that a critique refers to the current candidate.
 // They do not prove a pedagogical judgement true.
+import {courseDialogueIssues} from './course-dialogue-checks.mjs';
 export function assessReview(review, proposal) {
+  const result=assessEvidence(review,proposal),detected=courseDialogueIssues(proposal);
+  if(!detected.length)return result;
+  const confirmed=[...detected.map(f=>({...f,issue:f.problem})),...(result.confirmed??[])];
+  const unique=[...new Map(confirmed.map(f=>[JSON.stringify([f.path,f.quote,f.issue]),f])).values()];
+  return{...result,ready:false,confirmed:unique,suggestions:result.suggestions??[],unverified:result.unverified??[],
+    issues:[...new Set([...unique.map(f=>f.issue),...(result.issues??[])])],findings:[...(review.findings??[]),...detected]};
+}
+function assessEvidence(review, proposal) {
   if(!review.findings){
     if(review.ready)return review;
     return {...review,confirmed:[],suggestions:[],unverified:review.issues.map(issue=>({issue,reason:'旧格式意见没有位置与原文证据，需要人工核实。'}))};

@@ -13,6 +13,8 @@ import { messageLabel } from '../public/practice-view.js';
 import { restoreCurriculum, preRoleCourseRuntimeHash, legacyCourseRuntimeHash } from '../server/learning-catalog.mjs';
 import { restorePublishedActivities } from '../server/course-publication.mjs';
 import { prepareGeneratedPackage } from '../server/platform-practice-texts.mjs';
+import {practiceRoleCast,practiceSessionView} from '../server/practice-session-view.mjs';
+import {practiceIdentity} from '../public/workspace-learning.js';
 
 const validate = proposal => validateProposal(proposal, proposal.activities[0].package.sources, {generated:true});
 const request = (session, extra={}) => ({revision:session.revision,requestId:crypto.randomUUID(),...extra});
@@ -22,6 +24,28 @@ function setup() {
   const engine=createEngine({store,courses,providerFactory:()=>provider});
   return {proposal,adapter,engine,provider,store,courses};
 }
+
+test('共享角色区兼容一个AI扮演多人：展示全部伙伴、当前交流对象和结束后的实际交流人物',async()=>{
+  const {adapter,engine}=setup(),cast=practiceRoleCast(adapter.definition);
+  assert.deepEqual(cast.partners.map(r=>r.nameZh),['主人','妈妈']);assert.equal(cast.learner.nameZh,'客人');
+  assert.ok(!JSON.stringify(cast).includes('爸爸'),'背景人物不能被展示为AI对话人物');
+  let s=await engine.createSession('owner',{courseId:adapter.course.id});
+  const display=()=>practiceIdentity(practiceSessionView(s,{id:s.id},adapter.definition));
+  assert.deepEqual(display().partners.map(r=>r.nameZh),['主人','妈妈']);assert.equal(display().partnerRoleZh,'主人');
+  s=await engine.submit('owner',s.id,request(s,{text:'Hello!'}));
+  assert.equal(s.response.dialogue.speakerRoleId,'host','上句仍由主人介绍妈妈');
+  assert.equal(display().partnerRoleZh,'妈妈','下一轮学生应对妈妈说话');assert.match(display().roleTransitionZh,/主人介绍/);
+  assert.equal(display().learnerRoleZh,'客人');
+  for(const text of ['Nice to meet you.','Where are you?'])s=await engine.submit('owner',s.id,request(s,{text}));
+  assert.equal(s.status,'completed');assert.deepEqual(display().encounteredPartners.map(r=>r.nameZh),['主人','妈妈']);
+  assert.equal(display().learnerRoleZh,'客人');assert.deepEqual(display().partners.map(r=>r.nameZh),['主人','妈妈']);
+});
+
+test('旧课包从实际任务提取AI人物，身份不统一时不推断固定学生角色',()=>{
+  const pkg=visitingFamilyProposal().activities[0].package;delete pkg.rolePlan;
+  assert.deepEqual(practiceRoleCast(pkg).partners.map(r=>r.nameZh),['主人','妈妈']);
+  pkg.tasks[1].learnerRoleZh='妈妈';assert.equal(practiceRoleCast(pkg),null);
+});
 test('新制作必须声明人物方案，历史无人物方案的原稿仍可读取',()=>{
   const proposal=visitingFamilyProposal(),pkg=proposal.activities[0].package;
   assert.equal(validate(proposal).activities.length,1);
@@ -39,6 +63,18 @@ test('人物引用、学生身份和切换依据受到结构校验约束',()=>{
     const proposal=visitingFamilyProposal();change(proposal.activities[0].package);
     assert.throws(()=>validate(proposal),e=>e.validationIssues?.length>0);
   }
+});
+
+test('学生身份冲突给修复请求提供实际角色、固定角色和任务位置，不把换人误当作名称不同',()=>{
+  const proposal=visitingFamilyProposal(),pkg=proposal.activities[0].package;
+  pkg.tasks[1].learnerRoleZh='主人';
+  assert.throws(()=>validate(proposal),error=>{
+    const issue=error.validationIssues.find(x=>x.path.endsWith('tasks.1.learnerRoleZh'));
+    assert.equal(issue.code,'LEARNER_ROLE_CHANGED');assert.equal(issue.taskIndex,1);
+    assert.equal(issue.expectedRoleZh,'客人');assert.equal(issue.actualRoleZh,'主人');
+    assert.equal(issue.learnerRoleId,'guest');assert.equal(issue.taskId,'meet-mum');
+    assert.match(issue.summary,/固定.*客人.*主人/);return true;
+  });
 });
 for(const mode of ['fixed','dynamic'])test(`${mode}：同一活动从主人切到妈妈，回复与历史保留真实人物归属`,async()=>{
   const {engine,adapter,provider,store,courses}=setup();let supplied;
@@ -81,7 +117,7 @@ test('跳过、求助、停止分别保留目标人物和平台提示归属',asy
 });
 test('各制作入口共用人物原则，允许回答目标的必要回应，不强拆多人故事',()=>{
   for(const input of [{},{workflow:'batch-scan'},{workflow:'batch-plan'}])for(const stage of ['understand','generate','review']){
-    const prompt=authoringPrompt(stage,input);assert.ok(prompt.includes(sceneRolePolicy));
+    const prompt=authoringPrompt(stage,input);assert.ok(input.workflow?prompt.includes('学生在练习开始时选择一个人物'):prompt.includes(sceneRolePolicy));
     assert.doesNotMatch(prompt,/一次对话活动内双方角色应明确、前后一致|只制作学生与AI伙伴的一对一|回答目标 partnerReply=null/);
   }
   assert.match(authoringPrompt('generate'),/rolePlan/);

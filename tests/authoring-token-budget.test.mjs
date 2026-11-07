@@ -10,7 +10,7 @@ test('课程 token 预算贯穿修改与发布更新，追加仅影响目标课�
   const f=await accountFixture(t);let invalid=false,missing=false;
   const h=await batchFixture(f,{pages:2,invoke:async args=>{
     if(invalid&&args.purpose==='generate')return{data:{invalid:true},tokens:{input:40,output:30}};
-    if(missing&&args.purpose==='generate')return{data:{invalid:true}};
+    if(missing&&args.purpose==='generate')throw Object.assign(new Error('synthetic interrupted'),{code:'AUTHORING_OUTCOME_UNKNOWN'});
   }});t.after(()=>h.close());const actor=f.owner.id,tenant=f.alpha.id;
   const selected=await h.materials.select(actor,tenant,h.source.id,{requestId:randomUUID(),revision:h.source.revision,pages:[1]});
   const create=()=>h.authoring.create(actor,tenant,{requestId:randomUUID(),selectionId:selected.id});
@@ -46,16 +46,16 @@ test('课程 token 预算贯穿修改与发布更新，追加仅影响目标课�
   assert.equal((await h.authoring.getDraft(actor,tenant,draft.id)).budget.used,1050);
   const fresh=await create();assert.equal((await h.authoring.get(actor,tenant,fresh.id)).budget.used,0);
   missing=true;await h.authoring.runNext();await h.authoring.runNext();const pending=await h.authoring.get(actor,tenant,fresh.id);
-  assert.equal(pending.budget.remaining,null);assert.equal(pending.budget.unresolved,1);
-  await h.authoring.runNext();assert.equal((await h.authoring.get(actor,tenant,fresh.id)).status,'waiting_service');
-  await h.authoring.resume(actor,tenant,fresh.id,{retryConfirmed:true});const before=h.calls.length;await h.authoring.runNext();assert.equal(h.calls.length,before);
-  const paused=await h.authoring.get(actor,tenant,fresh.id);assert.equal(paused.status,'waiting_service');assert.match(paused.reason,/token/);
+  assert.equal(pending.status,'unknown');assert.equal(pending.budget.remaining,449930);assert.equal(pending.budget.unresolved,1);assert.equal(pending.budget.reserved,50000);
   const unknown=(await h.models.usage(f.platform.id)).find(c=>c.job_id===fresh.id&&c.token_total===null);
+  const before=h.calls.length;missing=false;await h.authoring.resume(actor,tenant,fresh.id,{retryConfirmed:true});await h.drain(h.authoring);
+  const continued=await h.authoring.get(actor,tenant,fresh.id);assert.equal(continued.status,'reviewable');assert.equal(h.calls.length,before+2);
+  assert.equal(continued.budget.used,210);assert.equal(continued.budget.reserved,50000);assert.equal(continued.budget.unresolved,1);
+  assert.equal((await h.models.usage(f.platform.id)).find(c=>c.id===unknown.id).token_total,null,'未知实际用量始终保留，继续制作无需编造用量');
   await assert.rejects(h.models.reconcile(actor,unknown.id,{input:1,output:2,note:'fixture evidence'}),{code:'AUTHORING_FORBIDDEN'});
   await h.models.reconcile(f.platform.id,unknown.id,{input:40,output:30,note:'Synthetic request ledger verified'});
   await assert.rejects(h.models.reconcile(f.platform.id,unknown.id,{input:40,output:30,note:'same'}),{code:'AUTHORING_CHANGED'});
-  missing=false;await h.authoring.resume(actor,tenant,fresh.id,{});await h.drain(h.authoring);
-  assert.equal((await h.authoring.get(actor,tenant,fresh.id)).budget.used,280);
+  const reconciled=await h.authoring.get(actor,tenant,fresh.id);assert.equal(reconciled.budget.used,280);assert.equal(reconciled.budget.reserved,0);
   assert.equal((await f.database.query("SELECT count(*)::int AS n FROM speaking.audit_events WHERE action='authoring.tokens_reconciled'")).rows[0].n,1);
 });
 
@@ -76,7 +76,7 @@ test('最后一次响应可超出阈值，取消后进程中断的调用可恢�
   const next=await h.authoring.create(actor,tenant,{requestId:randomUUID(),selectionId:selected.id}),callId=randomUUID();
   await f.database.transaction(tx=>h.models.beginCall(tx,{id:callId,connectionId:h.connection.id,purpose:'understand',jobId:next.id,actor,tenant}));
   await h.authoring.cancel(actor,tenant,next.id);
-  await f.database.query("UPDATE speaking.authoring_calls SET created_at=now()-interval '4 minutes' WHERE id=$1",[callId]);
+  await f.database.query("UPDATE speaking.authoring_calls SET created_at=now()-interval '4 minutes',deadline_at=now()-interval '1 second' WHERE id=$1",[callId]);
   await h.authoring.recover();assert.equal((await h.models.usage(f.platform.id)).find(c=>c.id===callId).status,'unknown');
   await h.models.finishCall(callId,'succeeded',{input:40,output:30});
   await h.models.finishCall(callId,'succeeded',{input:100,output:100});

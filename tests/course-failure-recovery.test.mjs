@@ -6,6 +6,7 @@ import {courseFailureGuidance} from '../server/course-failure-guidance.mjs';
 import {callDiagnostic} from '../server/authoring-call-diagnostics.mjs';
 import {recoverySummary,productionHint} from '../public/workspace-course-state.js';
 import {authoringPrompt} from '../server/authoring-provider.mjs';
+import {visitingFamilyProposal} from './helpers/scene-roles.mjs';
 
 test('invalid task types produce an actionable internal rule without leaking model content',()=>{
  const candidate=syntheticProposal();candidate.activities[0].package.tasks[0].type='role_play';
@@ -28,7 +29,7 @@ test('production and review pauses explain current work and give the next action
  assert.match(productionHint({status:'running',stage:'generate',review:{ready:false}}),/根据检查结果修正/);
  assert.equal(productionHint({status:'failed',stage:'generate'}),'');
  const state=recoverySummary({status:'needs_revision',stage:'review'});
- assert.equal(state.action,'人工接手');assert.match(state.nextStep,/填写处理意见/);assert.match(state.nextStep,/不会直接发布/);
+ assert.equal(state.action,'处理意见并修改');assert.match(state.nextStep,/填写处理意见/);assert.match(state.nextStep,/不会直接发布/);
 });
 
 test('提议目标的错误类型与缺失概念分别定位，旧失败记录恢复时也携带精确修正依据',()=>{
@@ -53,4 +54,24 @@ test('提议目标的错误类型与缺失概念分别定位，旧失败记录�
  goal.completionCheck.concepts=[{id:'target',terms:['drawing']}];
  assert.doesNotThrow(()=>validateWorkflowStage('generate',candidate,sources));
  const prompt=authoringPrompt('generate');assert.match(prompt,/expectedIntent 只能是 answer 或 question/);assert.match(prompt,/不能只有 speechAct/);
+});
+
+test('角色切换失败改为重建目标场景人物安排，最新人工意见优先，不能只改学生角色标签凑过检查',()=>{
+  const sources=[{id:'page-1',kind:'self-authored'}],base=visitingFamilyProposal(),candidate=structuredClone(base);
+  candidate.activities[0].package.tasks[1].learnerRoleZh='主人';
+  const failure={stage:'generate',data:candidate,field:'proposal',rule:'旧笼统错误'},outputs={base,generate:base,failedResponse:failure};
+  const feedback='妈妈先说 Nice to meet you，客人再回复 Nice to meet you, too。';
+  const input=workflowInput({sources},{feedback},outputs,'generate','first');
+  assert.equal(input.structureRepair.strategy,'rebuild-scene-roles');
+  assert.equal(input.requirements.feedback,feedback);assert.equal(input.targetActivity,'first');
+  const issue=input.structureRepair.validationIssues.find(x=>x.code==='LEARNER_ROLE_CHANGED');
+  assert.equal(issue.expectedRoleZh,'客人');assert.equal(issue.actualRoleZh,'主人');
+  const prompt=authoringPrompt('generate',input);
+  assert.match(prompt,/最新.*人工修改要求.*优先/);assert.match(prompt,/不能只改.*角色名称/);
+  assert.match(prompt,/整体重建.*人物方案.*任务/);assert.match(prompt,/AI.*主人.*妈妈/);
+  assert.match(prompt,/不能强行让学生.*换身份/);
+  assert.equal(JSON.stringify(outputs.failedResponse),JSON.stringify(failure),'构造修复请求不改写失败证据');
+  const ordinary=syntheticProposal(sources);ordinary.activities[0].package.tasks[0].type='invalid';
+  const plain=workflowInput({sources},{},{failedResponse:{stage:'generate',data:ordinary}},'generate');
+  assert.equal(plain.structureRepair.strategy,undefined,'非人物错误维持原来的结构修复路径');
 });

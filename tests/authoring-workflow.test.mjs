@@ -85,7 +85,7 @@ test('相同候选、重复问题、预算用尽、澄清及网络异常会停�
     });
     if(mode==='budget'){const p=(await h.models.list(h.platform.id)).policy;await h.models.updatePolicy(h.platform.id,{version:p.version,enabled:false,defaultTokenBudget:100});}
     const input=await h.start();const result=await h.done(input.requestId);assert.equal(result.passed,false);
-    const counts={unchanged:5,'same-issues':6,budget:1,questions:1,network:1,'missing-usage':1};assert.equal(h.calls.length,counts[mode]);
+    const counts={unchanged:5,'same-issues':6,budget:1,questions:1,network:1,'missing-usage':5};assert.equal(h.calls.length,counts[mode]);
     await h.models.validateWorkflow(h.platform.id,h.c.id,input,h.sample);assert.equal(h.calls.length,counts[mode]);
     assert.equal((await h.models.list(h.platform.id)).connections[0].validations.length,0);
   });
@@ -159,7 +159,7 @@ test('真实制作自动修订保存逐步产物；后续修改继承要求、�
   const init=await h.start();await h.done(init.requestId);reviews=0;generation=0;seen=[];
   for(const use of ['understand','generate','review'])await h.models.activate(h.platform.id,h.c.id,use);
   const policy=(await h.models.list(h.platform.id)).policy;await h.models.updatePolicy(h.platform.id,{version:policy.version,enabled:true,defaultTokenBudget:500000});
-  const materials=createContentMaterials(h.database,{autoRun:false}),service=createCourseAuthoring(h.database,{materials,models:h.models,autoRun:false});t.after(()=>service.close());t.after(()=>materials.close());
+  const materials=createContentMaterials(h.database,{autoRun:false}),service=createCourseAuthoring(h.database,{courseFormat:'task-package-v2',materials,models:h.models,autoRun:false});t.after(()=>service.close());t.after(()=>materials.close());
   const source=await materials.create(h.owner.id,h.alpha.id,{requestId:randomUUID(),title:'自编',kind:'text',text:'The robot is drawing.',files:[],usageNote:'自编',allowAdapt:true,allowDownload:false});
   const selection=await materials.select(h.owner.id,h.alpha.id,source.id,{requestId:randomUUID(),revision:1,pages:[1]});
   const j=await service.create(h.owner.id,h.alpha.id,{requestId:randomUUID(),selectionId:selection.id,ageNotes:'三年级',abilityNotes:'刚开始学习',goal:'主动提问',minutes:12});

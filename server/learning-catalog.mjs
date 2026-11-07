@@ -10,6 +10,7 @@ import { feedbackDto } from './learning-feedback.mjs';
 import { assertPublicationUsable } from './course-publication.mjs';
 import { selectActivities,materializeActivities,assignmentHash,readTaskActivities,taskProgress,publicationAvailability } from './learning-activities.mjs';
 import { readCourseUpdate } from './course-updates.mjs';
+import {courseDialogueIssues} from './course-dialogue-checks.mjs';
 
 export const within = tx => ({ query: (...args) => tx.query(...args), transaction: work => work(tx) });
 export function learningId(value) { requireValue(typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(value),'INVALID_ID','标识无效。'); return value; }
@@ -19,6 +20,7 @@ export async function learningAudit(tx,actor,tenant,action,target,details={}) {
 }
 export function restoreCurriculum(version) {
   const pkg = version.definition.kind === 'oral' ? JSON.parse(version.definition.packageSource) : null;
+  requireValue(!pkg||!courseDialogueIssues({activities:[{package:pkg}]}).length,'COURSE_DIALOGUE_INVALID','这份课程存在台词归属冲突，请由教师修订后再练习；历史记录保留。',409);
   const legacy = version.definition.kind === 'fruit' || pkg?.schemaVersion === 'oral-task-package-v1' && !pkg.rolePlan;
   const preRoles = version.definition.kind === 'fruit' || ['oral-task-package-v1','oral-task-package-v2'].includes(pkg?.schemaVersion) && !pkg.rolePlan;
   requireValue(isCourseRuntimeCompatible(version.definition.runtimeHash, legacy, preRoles),'COURSE_VERSION_UNAVAILABLE','课程引擎已升级，这份历史版本仅供回顾，请由老师布置新版本。',409);
@@ -29,7 +31,7 @@ export function restoreCurriculum(version) {
   return adapter;
 }
 const versionDto = row => ({id:row.id,...row.metadata,publishedAt:row.published_at});
-const runtimeHash=createHash('sha256').update(['course.mjs','oral-course.mjs','policy.mjs','engine.mjs','platform-practice-texts.mjs','scene-roles.mjs','conversation.mjs'].map(name=>readFileSync(new URL(name,import.meta.url),'utf8').replace(/\r\n/gu,'\n')).join('\n')).digest('hex');
+const runtimeHash=createHash('sha256').update(['course.mjs','oral-course.mjs','scene-course.mjs','policy.mjs','engine.mjs','platform-practice-texts.mjs','scene-roles.mjs','conversation.mjs'].map(name=>readFileSync(new URL(name,import.meta.url),'utf8').replace(/\r\n/gu,'\n')).join('\n')).digest('hex');
 export const courseRuntimeHash = runtimeHash;
 // This exact prior runtime keeps v1 semantics; do not broadly accept old hashes.
 export const legacyCourseRuntimeHash = '0460d04f719dc8caa00009d8a3f756de3f3384c2fd838ae7610e51f7cf137226';
@@ -83,7 +85,7 @@ export function createLearningCatalog(database,{courses=createCourses(),now=Date
       for(const p of publications){const availability=await publicationAvailability(tx,p.id,tenant);if(!availability.canStart)continue;
         current.push({id:p.id,publicationId:p.id,visibility:p.visibility,revision:p.revision,title:p.snapshot.proposal.title,description:p.snapshot.proposal.description,publishedAt:p.published_at,
           activities:p.snapshot.proposal.activities.map(a=>({id:a.id,title:a.title,minutes:a.minutes,prerequisites:a.prerequisites})),learnerNotes:p.snapshot.proposal.learnerNotes,
-          steps:p.snapshot.proposal.activities.length,preview:p.snapshot.proposal.activities.flatMap(a=>a.package.tasks.map(t=>({instruction:`${a.title}：${t.instructionZh}`,opening:t.entryText})))});}
+          steps:p.snapshot.proposal.activities.length,preview:p.snapshot.proposal.activities.flatMap(a=>a.package.stages?a.package.stages.map(s=>({instruction:`${a.title}：${s.titleZh}`,opening:s.contextZh})):a.package.tasks.map(t=>({instruction:`${a.title}：${t.instructionZh}`,opening:t.entryText})))});}
       return [...current,...legacy];
     }),
     assign: (actor,tenant,input,scope='teach')=>transaction(async tx=>{

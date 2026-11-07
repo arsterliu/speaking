@@ -9,7 +9,8 @@ export function createTokenBudgetPanel(ui) {
     const box=section(title,
       p(`已用 ${tokenText(budget.used)} / ${tokenText(budget.limit)}`,'step-note'),
       el('progress',{max:String(budget.limit),value:String(Math.min(budget.used,budget.limit)),'aria-label':title,style:'width:100%'}),
-      p(budget.unresolved?`有 ${budget.unresolved} 条用量待核实，剩余额度暂不能确定。${url?.startsWith('/api/platform')?'请在模型服务的 token 用量中核实后继续。':'请联系平台核对后继续。'}`:budget.used>=budget.limit?'预算已用完。追加预算后，可继续尚未完成的阶段。':`剩余 ${tokenText(budget.remaining)}${budget.running?' · 当前请求的用量尚未返回':''}`,'form-note'),
+      budget.reserved?p(`另有 ${tokenText(budget.reserved)} 暂占预算，用于尚未返回用量的请求；这不是实际用量，无需填写核实。`,'form-note'):null,
+      p((budget.charged??budget.used)>=budget.limit?'预算已用完（含预留）。调整预算后，可继续尚未完成的阶段。':`可用 ${tokenText(budget.remaining)}${budget.running?' · 正在处理当前请求':''}`,'form-note'),
       p('输入与输出合计，修改和重试持续累计。每次请求前检查预算，最后一次可能超出；调用次数不限。','form-note'));
     if(canManage&&url)box.append(actionPanel({label:'调整 token 预算',title,description:'设置本课的累计总预算，已消耗用量会保留。保存后，回到进度继续当前阶段。',content:form('保存预算',[
       field('总预算（万 token）','limit',{type:'number',min:'0.0001',max:'100000',step:'0.0001',value:String(budget.limit/10000)})

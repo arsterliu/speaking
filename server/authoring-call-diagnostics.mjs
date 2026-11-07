@@ -1,6 +1,8 @@
 import {randomUUID} from 'node:crypto';
 
 const reasons={
+  timeout:['模型在等待上限内未完成，本次制作已暂停。','可继续尝试；如反复超时，请在模型服务中调长等待上限。'],
+  codex:['无法启动 Codex 客户端。','检查服务所在机器的 Codex 安装、程序路径和运行账号。'],
   network:['连接中断或超时，未取得完整响应。','检查服务地址、网络与超时设置；先核实远端请求结果和用量。'],
   response:['未能读取完整的模型响应。','核实供应商请求结果和用量后，再决定是否手动重试。'],
   http:['模型服务返回了 HTTP 错误。','核对服务地址、模型 ID、密钥所属平台及账户状态。'],
@@ -21,8 +23,8 @@ const paths=new Set(['summary','facts','facts.source','questions','assumptions',
 export function callDiagnostic(error){
   let kind=error?.outputIssue;
   if(!['truncated','empty','json'].includes(kind)){
-    if(error?.code==='AUTHORING_OUTCOME_UNKNOWN')kind=error?.responseUnreadable?'response':Number.isInteger(error?.providerHttpStatus)?'http':'network';
-    else kind=({AUTHORING_INVALID:'schema',BATCH_INVALID:'schema',INVALID_COURSE:'schema',AUTHORING_OUTPUT_INVALID:'json',SOURCE_INVALID:'source',AUTHORING_VALIDATION_VISION:'vision',AUTHORING_VALIDATION_QUESTIONS:'questions',AUTHORING_VALIDATION_REVIEW:'review'})[error?.code]??'unknown';
+    if(error?.code==='AUTHORING_OUTCOME_UNKNOWN')kind=error?.timedOut?'timeout':error?.responseUnreadable?'response':Number.isInteger(error?.providerHttpStatus)?'http':'network';
+    else kind=({AUTHORING_CODEX_UNAVAILABLE:'codex',AUTHORING_INVALID:'schema',BATCH_INVALID:'schema',INVALID_COURSE:'schema',AUTHORING_OUTPUT_INVALID:'json',SOURCE_INVALID:'source',AUTHORING_VALIDATION_VISION:'vision',AUTHORING_VALIDATION_QUESTIONS:'questions',AUTHORING_VALIDATION_REVIEW:'review'})[error?.code]??'unknown';
   }
   const httpStatus=Number.isInteger(error?.providerHttpStatus)&&error.providerHttpStatus>=100&&error.providerHttpStatus<=599?error.providerHttpStatus:null;
   if(httpStatus===401||httpStatus===403)kind='auth';else if(httpStatus===404)kind='missing';else if(httpStatus===429||httpStatus===402)kind='limit';

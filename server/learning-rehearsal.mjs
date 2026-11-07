@@ -4,7 +4,8 @@ import { automaticAssessmentReference } from './institution-pronunciation.mjs';
 // Store only curriculum state needed to repeat a turn, never audio or prior transcripts.
 export function capturePracticeContext(state,adapter) {
   const fields=Object.keys(adapter.initialState()).filter(key=>!['attempts','helpHistory'].includes(key));
-  return {state:Object.fromEntries(fields.filter(key=>Object.hasOwn(state,key)).map(key=>[key,structuredClone(state[key])])),prompt:state.response?.text??adapter.start};
+  return {state:Object.fromEntries(fields.filter(key=>Object.hasOwn(state,key)).map(key=>[key,structuredClone(state[key])])),prompt:state.response?.text??adapter.start,
+    ...(state.response?.dialogue?{dialogue:structuredClone(state.response.dialogue)}:{}),...(state.response?.dialogueTurns?{dialogueTurns:structuredClone(state.response.dialogueTurns)}:{})};
 }
 export function prepareRehearsal(source,attemptId,adapter,feedback) {
   const attempt=source.state?.attempts?.find(item=>item.id===attemptId);

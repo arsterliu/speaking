@@ -6,12 +6,28 @@ import {publicationFixture} from './helpers/publication-fixture.mjs';
 import {previewRuntimeOptions,syntheticAudio} from './helpers/preview-runtime.mjs';
 import {createCourseAuthoring} from '../server/course-authoring.mjs';
 import {loadConfig} from '../server/providers.mjs';
+import {skipMissingArt} from './helpers/art-preparation.mjs';
+
+test('预演反馈覆盖所有录音：未送评测与服务无法评测独立展示，诊断保留且读取不重发',async t=>{
+  const f=await accountFixture(t);let text='Hello there.',assessments=0;
+  const options=previewRuntimeOptions({pronunciation:true,asrText:()=>text});
+  options.assessorFactory=async()=>({assess:async()=>{assessments++;return {status:'unassessable',segments:[],issues:['no-match']};}});
+  const h=await publicationFixture(f,{previewOptions:options});t.after(()=>h.close());const c=await h.make(),actor=c.actor.id,tenant=c.tenant,id=c.draft.id;await skipMissingArt(h.db,id);
+  let p=await h.authoring.preview(actor,tenant,id,{revision:1,activityId:'first',confirmed:true,requestId:randomUUID()});
+  const turn=()=>h.authoring.preview(actor,tenant,id,{revision:1,activityId:'first',previewId:p.id,turnRevision:p.turnRevision,requestId:randomUUID(),action:'submit',audio:syntheticAudio});
+  p=await turn();assert.equal(p.practiceView.feedback[0].status,'not_requested');assert.equal(assessments,0);
+  text='The robot is drawing.';p=await turn();await h.authoring.previewDrain();
+  p=await h.authoring.preview(actor,tenant,id,{previewId:p.id});assert.deepEqual(p.practiceView.feedback.map(f=>f.status),['not_requested','unassessable']);assert.equal(p.practiceView.feedback[1].reason,'no_match');
+  const usage=(await h.db.query("SELECT metrics FROM speaking.authoring_preview_usage WHERE preview_id=$1 AND stage='pronunciation'",[p.id])).rows[0];assert.equal(usage.metrics.reason,'no_match');
+  await h.authoring.preview(actor,tenant,id,{previewId:p.id});assert.equal(assessments,1);
+});
 
 test('学生体验仿真：真实运行协议、覆盖门槛、隔离、恢复与中断（合成供应商）',async t=>{
   const f=await accountFixture(t);let calls=0,hold;
   const options=previewRuntimeOptions({pronunciation:true,onCall:()=>calls++,beforeCall:async(body,signal)=>{if(hold)await hold(body,signal);}});
   const h=await publicationFixture(f,{previewOptions:options});t.after(()=>h.close());
   const course=await h.make(),a=h.authoring,actor=course.actor.id,tenant=course.tenant,id=course.draft.id;
+  await skipMissingArt(h.db,id);
   const start=()=>({revision:1,activityId:'first',confirmed:true,requestId:randomUUID()});
   const read=p=>a.preview(actor,tenant,id,{previewId:p.id});
   const turn=(p,body)=>a.preview(actor,tenant,id,{revision:1,activityId:'first',previewId:p.id,turnRevision:p.turnRevision,requestId:randomUUID(),action:'submit',...body});
@@ -24,6 +40,15 @@ test('学生体验仿真：真实运行协议、覆盖门槛、隔离、恢复�
     const mediaId=p.practiceView.response.audioUrl.split('/').at(-1);
     assert.ok((await a.previewMedia(actor,tenant,id,p.id,mediaId)).bytes.length);
     await assert.rejects(a.previewMedia(f.owner.id,tenant,id,p.id,mediaId),{code:'AUTHORING_NOT_FOUND'});
+  });
+  await t.test('四种帮助各生成一次可读取语音，重复请求沿用结果',async()=>{
+    for(const kind of ['instruction','keyword','starter','example']){
+      const input={revision:1,activityId:'first',previewId:p.id,turnRevision:p.turnRevision,requestId:randomUUID(),action:'help',kind},before=calls;
+      p=await a.preview(actor,tenant,id,input);assert.equal(calls,before+1);
+      assert.ok(p.practiceView.response.text);assert.ok(p.practiceView.response.audioUrl);
+      const audio=await a.previewMedia(actor,tenant,id,p.id,p.practiceView.response.audioUrl.split('/').at(-1));assert.ok(audio.bytes.length);
+      await a.preview(actor,tenant,id,input);assert.equal(calls,before+1);
+    }
   });
   await t.test('真实协议接受规则外表达；纯文字完成仍不能提交审核',async()=>{
     for(const text of ['The robot is sketching.','Where are you?','What are you doing?'])p=await turn(p,{text});
@@ -41,8 +66,15 @@ test('学生体验仿真：真实运行协议、覆盖门槛、隔离、恢复�
     const stages=(await h.db.query('SELECT stage FROM speaking.authoring_preview_usage WHERE preview_id=$1',[p.id])).rows.map(r=>r.stage);
     for(const stage of ['asr','tts','understand','check','pronunciation'])assert.ok(stages.includes(stage),stage);
     assert.equal((await h.db.query('SELECT count(*)::int n FROM speaking.learning_sessions')).rows[0].n,0);
-    assert.equal((await a.getDraft(actor,tenant,id)).previewProgress[0].completed,true);
+    const progress=(await a.getDraft(actor,tenant,id)).previewProgress[0];assert.equal(progress.completed,true);assert.equal(progress.verifiedPreviewId,p.id);
     const stopped=await a.preview(actor,tenant,id,{previewId:p.id,action:'stop'});assert.equal(stopped.status,'completed');
+  });
+  await t.test('回看既有预演补齐目标与反馈及原始发言的关联，不改写历史或产生服务调用',async()=>{
+    const before=calls,stored=(await h.db.query('SELECT public_view FROM speaking.authoring_previews WHERE id=$1',[p.id])).rows[0].public_view;
+    const result=await read(p),goal=result.practiceView.completionEvidence.find(g=>g.id==='draw'),evidence=goal.evidence.find(e=>e.inputMode==='audio');
+    assert.equal(evidence.attemptId,result.practiceView.feedback[0].attemptId);
+    assert.ok(result.practiceView.conversation.some(m=>m.id===evidence.messageId&&m.role==='user'&&m.text===evidence.text));
+    assert.deepEqual((await h.db.query('SELECT public_view FROM speaking.authoring_previews WHERE id=$1',[p.id])).rows[0].public_view,stored);assert.equal(calls,before);
   });
   await t.test('旧版文字记录保留但不能代替仿真验证',async()=>{
     await h.db.query("UPDATE speaking.authoring_previews SET runtime_version='limited-text-v1',public_view=NULL WHERE draft_id=$1",[id]);
@@ -50,7 +82,7 @@ test('学生体验仿真：真实运行协议、覆盖门槛、隔离、恢复�
     await assert.rejects(h.publication.submit(actor,tenant,id,h.submission(1)),{code:'CONTENT_PREVIEW_REQUIRED'});
   });
   await t.test('没有语音服务时不启用规则模拟或产生调用',async()=>{
-    const service=createCourseAuthoring(h.db,{materials:h.materials,models:h.models,publication:h.publication,autoRun:false,previewOptions:{config:loadConfig({}),assessmentConfig:()=>({})}});
+    const service=createCourseAuthoring(h.db,{courseFormat:'task-package-v2',materials:h.materials,models:h.models,publication:h.publication,autoRun:false,previewOptions:{config:loadConfig({}),assessmentConfig:()=>({})}});
     try{const n=calls;assert.equal((await service.previewStatus(actor,tenant,id)).ready,false);await assert.rejects(service.preview(actor,tenant,id,start()),{code:'PREVIEW_SERVICE_UNAVAILABLE'});assert.equal(calls,n);}finally{await service.close();}
   });
   await t.test('中断的调用不自动重发，终止后不能继续或取媒体',async()=>{

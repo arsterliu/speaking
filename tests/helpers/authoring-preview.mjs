@@ -21,7 +21,7 @@ await materials.setAuthor(f.owner.id,f.alpha.id,{membershipId:f.teacherMember.id
 const source=await materials.create(f.platform.id,null,{requestId:randomUUID(),title:'教室伙伴 · 自编公共材料',kind:'text',text:'The robot is drawing. The phone conversation is a teaching simulation.',files:[],usageNote:'平台自编，仅作合成验收。',allowAdapt:true,allowDownload:false});
 await materials.changeState(f.platform.id,null,source.id,{version:source.version,action:'share',confirmed:true});
 for(const [actor,tenant]of [[f.owner,f.alpha.id],[f.teacher,f.alpha.id],[f.platform,null]])await materials.select(actor.id,tenant,source.id,{requestId:randomUUID(),revision:1,pages:[1]});
-const authoring=createCourseAuthoring(f.database,{materials,models});
+const authoring=createCourseAuthoring(f.database,{courseFormat:'task-package-v2',materials,models});
 const server=createWorkspaceApp({...f,database:f.database,materials,authoring,authoringModels:models});
 server.listen(Number(new URL(f.baseURL).port),'127.0.0.1',()=>process.stdout.write(`I8a2 UI QA: ${f.baseURL}\nSynthetic accounts: teacher_alpha / owner_alpha / platform_admin\n`));
 async function close(){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await server.authoringClosed;await server.materialsClosed;for(const cleanup of cleanups.reverse())await cleanup();process.exit(0);}

@@ -33,15 +33,15 @@ export function createWorkflowValidation(database, models, access) {
           if(r.status!=='queued')return null;
           callId=randomUUID();
           const c=await models.beginCall(tx,{id:callId,connectionId:r.config_snapshot[r.stage],purpose:r.stage,actor:r.created_by,validation:true,validationBudgetId:r.budget_id});
-          await tx.query("UPDATE speaking.authoring_workflow_tests SET status='running',active_call=$2,lease_until=now()+interval '2 minutes',updated_at=now() WHERE id=$1",[id,callId]);
+          await tx.query("UPDATE speaking.authoring_workflow_tests SET status='running',active_call=$2,lease_until=(SELECT deadline_at FROM speaking.authoring_calls WHERE id=$2),updated_at=now() WHERE id=$1",[id,callId]);
           return {r,c};
         });
         if(!work)return;
         const {r,c}=work, {sources,pages,requirements}=r.source_snapshot;
         const input=workflowInput({sources,pages:pages.map(p=>({...p,hasImage:sample.images.length>0&&c.vision,visualContentOmitted:sample.images.length>0&&!c.vision}))},requirements,r.outputs,r.stage);
         const images=c.vision?sample.images:[];
-        const returned=await models.execute(c,r.stage,input,images,AbortSignal.timeout(90000),{validation:true});tokens=returned.tokens;
-        const result=validateWorkflowStage(r.stage,returned.data,sources,r.outputs);
+        const returned=await models.execute(c,r.stage,input,images,undefined,{validation:true});tokens=returned.tokens;
+        const result=validateWorkflowStage(r.stage,returned.data,sources,r.outputs,undefined,requirements);
         // Persist each schema-checked course artifact, never provider envelopes.
         await database.query('INSERT INTO speaking.authoring_call_outputs(call_id,output) VALUES($1,$2::jsonb)',[callId,JSON.stringify(result)]);
         await models.finishCall(callId,'succeeded',tokens);
@@ -75,7 +75,7 @@ export function createWorkflowValidation(database, models, access) {
     const configs=input.purpose?await models.snapshot():{};
     for(const use of authoringPurposes)configs[use]=use===input.purpose?connectionId:configs[use]??connectionId;
     let vision=false;
-    for(const id of new Set(Object.values(configs))){const c=await models.connection(id);vision=vision||c.vision;}
+    for(const id of new Set(Object.values(configs))){const c=await models.connection(id);requireValue(c.capability==='text','AUTHORING_CAPABILITY','完整制作流程需要文字模型服务。');vision=vision||c.vision;}
     const r=await database.transaction(async tx=>{
       await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`authoring-workflow-test:${input.requestId}`]);
       const old=(await tx.query('SELECT * FROM speaking.authoring_workflow_tests WHERE id=$1',[input.requestId])).rows[0];

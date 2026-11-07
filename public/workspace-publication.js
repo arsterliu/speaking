@@ -2,12 +2,23 @@ import { courseStatus } from './workspace-course-state.js';
 import { createDesignHelpers } from './workspace-design.js';
 import { createCourseReviewContent } from './course-review-content.js';
 import { authoringGuidance } from './workspace-guidance.js';
+import {createArtImages} from './course-art-images.js';
 
 export const contentStates = { unreviewed:'编辑中',pending:'待审核',returned:'已退回',approved:'审核通过',published:'已发布',withdrawn:'已撤回',invalidated:'原审核已失效',active:'已上线',stopped:'已下线',revoked:'已强制撤销' };
 export function createPublicationViews(ui) {
   const {el,p,button,field,form,section,heading,api,current,render,notice,dateText}=ui;
   const {disclosure,confirmAction,actionPanel}=createDesignHelpers({el,p});
   const courseContent=createCourseReviewContent(ui);
+  const artImages=createArtImages(ui);
+  function artPanel(d,published=false){
+    const box=section('采用的课程插画',p('核对人物、场景和教学适用性。发布后固定保存这一组图片。','form-note'));
+    const endpoint=published?`${base()}/publications/${d.id}/images`:`${base().replace(/content$/u,'authoring')}/drafts/${d.id}/art/assets`;
+    for(const a of d.proposal?.activities??[]){const images=d.art?.activities?.[a.id];if(!images)continue;
+      box.append(el('h3',{},a.title),artImages.picture(images.background,id=>api(`${endpoint}/${id}`,{binary:true}),{background:true}),el('div',{class:'art-role-picker'},...Object.entries(images.avatars??{}).map(([id,asset])=>{const r=(a.package.roles??a.package.rolePlan?.roles??[]).find(r=>r.id===id);return el('div',{class:'art-role-option'},artImages.picture(asset,id=>api(`${endpoint}/${id}`,{binary:true}),{name:r?.nameZh??id}),p(r?.nameZh??id));})));
+    }
+    if(!Object.keys(d.art?.activities??{}).length)box.append(p('本课暂未采用插画，练习将使用默认展示。'));
+    return box;
+  }
   const area=()=>location.pathname==='/admin'?'platform':location.pathname==='/org'?'org':'teach';
   const base=()=>area()==='platform'?'/api/platform/content':`/api/${area()}/${current().tenant.id}/content`;
   const route=(view='review',extra='')=>{const q=new URLSearchParams(location.search);return `${location.pathname}?view=${view}${extra}${['issue','batch'].filter(k=>q.get(k)).map(k=>`&${k}=${encodeURIComponent(q.get(k))}`).join('')}`;};
@@ -59,7 +70,7 @@ export function createPublicationViews(ui) {
         cap.edit?el('a',{class:'button-link',href:route('authoring',`&draft=${id}&repair=review`)},'按退回意见修改课程'):p('已退回编课人处理。重新提交后会再次进入审核队列。')));
     }
     if(d.proposal){main.append(section('教学目标',el('ul',{},...d.proposal.objectives.map(x=>el('li',{},x))),p(d.proposal.learnerNotes),...d.proposal.assumptions.map(x=>p(`教学假设：${x}`))));
-      main.append(await sourcePanel(d));for(const a of d.proposal.activities)main.append(activity(a));main.append(courseContent.platformNote());
+      main.append(await sourcePanel(d));for(const a of d.proposal.activities)main.append(activity(a));main.append(courseContent.platformNote(),artPanel(d));
       const evidence=d.latestReview?.previews_snapshot??[];
       main.append(disclosure('提交时的预演记录',p('按记录标注核对实际验证范围；旧版文字模拟记录不代表学生体验已验证。','form-note'),...evidence.map(e=>el('article',{class:'member'},el('h3',{},e.activityId),p(e.kind==='student-runtime'?'学生体验仿真 · 对话与语音已验证'+(e.verification?.pronunciation?' · 发音反馈已验证':' · 发音反馈未配置'):'历史有限文字模拟'),p(`修订 ${e.revision} · 全部目标完成 · ${dateText(e.updatedAt)}`),...e.conversation.filter(m=>m.text).map(m=>p(`${m.role==='assistant'?'伙伴':m.role==='user'?'学生':'提示'}：${m.text}`))))));
     }
@@ -107,7 +118,7 @@ export function createPublicationViews(ui) {
     if(d.assignable&&area()!=='platform'&&current()?.serviceAvailable)main.append(el('a',{class:'button-link',href:area()==='org'?'/org?view=classes':'/teach'},'选择班级并布置活动'));
     if(ui.issues)main.append(ui.issues.reportForm({publicationId:d.id,activities:d.proposal?.activities??[],recipient:d.visibility==='platform_shared'?'platform':'institution'}));
     if(d.sourceState==='retired')main.append(stamp('引用材料已停止新使用，本课不能用于新的布置；原版本和记录保留。'));
-    if(d.proposal){main.append(section('固定教学目标',p(d.proposal.description),el('ul',{},...d.proposal.objectives.map(x=>el('li',{},x)))));for(const a of d.proposal.activities)main.append(activity(a));main.append(courseContent.platformNote(),await sourcePanel(d,true));}
+    if(d.proposal){main.append(section('固定教学目标',p(d.proposal.description),el('ul',{},...d.proposal.objectives.map(x=>el('li',{},x)))));for(const a of d.proposal.activities)main.append(activity(a));main.append(courseContent.platformNote(),artPanel(d,true),await sourcePanel(d,true));}
     else main.append(p('该版本已撤销或引用来源不可使用；保留版本及处置记录。来源撤销后，可选用有效材料制作新草稿。','step-note'));
     if(d.canManage&&d.state!=='revoked'){
       for(const [action,label,explanation]of [...(d.state==='active'?[['stop','下线当前正式版','停止新的布置，保留原发布快照和历史记录。']]:d.canRestore?[['restore','重新上线当前正式版','重新核对来源，恢复这门课程最新正式版的使用。']]:[]),['revoke','强制撤销','阻断该版本后续使用，保留历史和原因。撤销后须发布经审核的新修订。']])main.append(disclosure(label,form(label,[note('处理原因','reason')],async data=>{if(!await confirmAction(`${label}？`,explanation,label))return;await api(`${base()}/publications/${id}/state`,{method:'POST',body:{requestId:crypto.randomUUID(),version:d.version,action,reason:data.reason,confirmed:true}});await render();notice('正式版状态已更新。');})));

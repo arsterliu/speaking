@@ -42,7 +42,7 @@ export async function authoringWorkflowSample() {
     images:[],
   };
 }
-export async function authoringHttp({ req, res, path, login, service, models, tenants, selected, json, bodyOf, rate }) {
+export async function authoringHttp({ req, res, path, login, service, art, models, tenants, selected, json, bodyOf, rate }) {
   if (/^\/api\/platform\/authoring-models(?:\/|$)/u.test(path)) {
     const suffix = path.slice('/api/platform/authoring-models'.length).replace(/^\//u, '');
     // Models service independently checks platform access for every operation.
@@ -53,6 +53,12 @@ export async function authoringHttp({ req, res, path, login, service, models, te
     if (/^[0-9a-f-]{36}$/iu.test(suffix) && req.method === 'PUT') return respond(models.edit(login.actorId,suffix,await bodyOf(req)));
     if (suffix === 'policy' && req.method === 'PUT') return respond(models.updatePolicy(login.actorId, await bodyOf(req)));
     if (suffix === 'usage' && req.method === 'GET') return respond(models.usage(login.actorId));
+    const timeout=/^([^/]+)\/timeout$/u.exec(suffix);
+    if(timeout&&req.method==='PUT')return respond(models.setTimeoutSeconds(login.actorId,timeout[1],await bodyOf(req)));
+    const imageTest=/^image-tests\/([^/]+)$/u.exec(suffix);
+    if(imageTest&&req.method==='GET')return respond(models.imageTestStatus(login.actorId,imageTest[1]));
+    const imageStart=/^([^/]+)\/validate-image$/u.exec(suffix);
+    if(imageStart&&req.method==='POST')return respond(models.validateImage(login.actorId,imageStart[1],await bodyOf(req)));
     const workflow=/^workflow-tests\/([^/]+)$/u.exec(suffix);
     if(workflow&&req.method==='GET')return respond(models.workflowStatus(login.actorId,workflow[1]));
     const workflowStart=/^([^/]+)\/validate-workflow$/u.exec(suffix);
@@ -89,8 +95,14 @@ export async function authoringHttp({ req, res, path, login, service, models, te
     // polling must not exhaust the budget used by creation and student turns.
     const reading=Boolean(previewInput?.previewId)&&['get','access'].includes(previewInput.action??'get');
     await rate(req,reading?'authoring-preview-read':'authoring-write',reading?180:40,actor);
-  }else if (!['GET','HEAD'].includes(req.method)) await rate(req, 'authoring-write', 40, actor);
+  }else if (!['GET','HEAD'].includes(req.method)) await rate(req, suffix.includes('/art')?'authoring-art-write':'authoring-write', suffix.includes('/art')?120:40, actor);
   const respond = async (promise, status = 200) => { json(res, await promise, status); return true; };
+  const artRoute=/^drafts\/([^/]+)\/art(?:\/assets\/([^/]+))?$/u.exec(suffix);
+  if(artRoute){
+    if(artRoute[2]&&req.method==='GET'){const value=await art.asset(actor,tenant,artRoute[1],artRoute[2]);res.writeHead(200,{'Content-Type':value.mimeType,'Content-Length':value.bytes.length,'Cache-Control':'no-store'});res.end(value.bytes);return true;}
+    if(!artRoute[2]&&req.method==='GET')return respond(art.get(actor,tenant,artRoute[1]));
+    if(!artRoute[2]&&req.method==='POST')return respond(art.action(actor,tenant,artRoute[1],await bodyOf(req,28*1024*1024)));
+  }
   if (!suffix && req.method === 'GET') return respond(service.list(actor, tenant));
   if (!suffix && req.method === 'POST') return respond(service.create(actor, tenant, await bodyOf(req, 16384)), 202);
   const item = /^([^/]+)(?:\/(resume|cancel|adopt|budget))?$/u.exec(suffix);

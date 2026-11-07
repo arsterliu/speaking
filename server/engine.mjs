@@ -12,6 +12,7 @@ import { fixedChinese, validChinese } from './chinese-translations.mjs';
 import { verifyOralEvidence } from './oral-model-contract.mjs';
 import { recoveryFor, recoveryContext, checkRecoveryCandidate, recoveryTexts } from './conversation-recovery.mjs';
 import { createLanguageReviewRuntime } from './language-review-runtime.mjs';
+import { synthesizeRoleSpeech } from './role-speech.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const clone = value => structuredClone(value);
@@ -116,7 +117,8 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
   const media = new Map();
   const budget = { used: 0 };
   function courseFor(session) {
-    const curriculum=courses.get(session.courseId || course.id);
+    const selected=courses.get(session.courseId || course.id);
+    const curriculum=selected?.forRole&&(!selected.selectedRoleId||selected.selectedRoleId!==session.learnerRoleId)?selected.forRole(session.learnerRoleId):selected;
     requireValue(curriculum && curriculum.course.version === session.courseVersion, 'COURSE_UNAVAILABLE', '这次练习的课程版本不可用，请保留记录并重新开始。', 409);
     return curriculum;
   }
@@ -208,6 +210,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
     session.response.audioUrl = `/api/sessions/${session.id}/media/${mediaId}`;
     session.response.audioSource = audio.source || 'live-synthesis';
     session.response.audioReviewStatus = audio.reviewStatus || 'unreviewed';
+    if(audio.segments)session.response.audioSegments=clone(audio.segments);
   }
 
   function addReviewAudio(session, item, audio) {
@@ -243,7 +246,11 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
       return existing || null;
     }
     if (recovered && existing) return existing;
-    try { return await provider.synthesize({ text: response.text }, signal); }
+    try {
+      const curriculum=courses.get(courseId),roles=curriculum?.sceneDefinition?.roles??curriculum?.definition?.rolePlan?.roles;
+      if(response.dialogueTurns?.length||roles?.length&&response.dialogue?.speakerRoleId&&response.dialogue.speakerRoleId!=='platform')return await synthesizeRoleSpeech(provider,response,roles,config,signal);
+      return await provider.synthesize({ text: response.text }, signal);
+    }
     catch (error) {
       if (recovered) {
         response.fallbackReason = response.fallbackReason || error.code || 'synthesis_failed';
@@ -283,7 +290,8 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
       return pending.promise;
     }
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(config.timeoutMs), AbortSignal.timeout(Math.max(1, session.createdAt + sessionDurationMs - now()))]);
+    const turnTimeout=courseFor(session).sceneMode?Math.min(115000,config.timeoutMs*10):config.timeoutMs;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turnTimeout), AbortSignal.timeout(Math.max(1, session.createdAt + sessionDurationMs - now()))]);
     const assertCurrent = () => {
       const current = store.get(id);
       if (current) expireIfNeeded(current);
@@ -339,13 +347,15 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
       for (const [id, task] of translating) if (!store.get(id)) task.controller.abort();
       for (const id of providers.keys()) if (!store.get(id) && !running.has(id)) { providers.delete(id); purgeMedia(id); }
     },
-    async createSession(owner, { mode = 'fixed', provider = 'demo', courseId = course.id } = {}, { requireSpeech = false, classroom = false } = {}) {
+    async createSession(owner, { mode = 'fixed', provider = 'demo', courseId = course.id, roleId } = {}, { requireSpeech = false, classroom = false } = {}) {
       requireValue(['fixed', 'dynamic'].includes(mode) && ['demo', 'live'].includes(provider), 'INVALID_MODE', '练习模式无效。');
-      const curriculum=courses.get(courseId);
+      const selected=courses.get(courseId);
+      const curriculum=selected?.forRole&&(!selected.selectedRoleId||selected.selectedRoleId!==roleId)?selected.forRole(roleId):selected;
       requireValue(curriculum && !curriculum.archived, 'INVALID_COURSE', '所选课程不可用或已归档，请返回场景页选择。');
       for (const id of providers.keys()) if (!store.get(id) && !running.has(id)) { providers.delete(id); purgeMedia(id); }
       const session = { ...curriculum.initialState(), id: newSessionId(), owner, mode, provider, courseId, courseVersion: curriculum.course.version, revision: 0, status: 'active', createdAt: now(), requests: {}, usage: [], skipped: [], playbackEvents: [], response: { text: curriculum.start, source: 'fixed', fallbackReason: null, audioUrl: null } };
       if (curriculum.initialDialogue) session.response.dialogue = clone(curriculum.initialDialogue);
+      if(curriculum.initialDialogueTurns)session.response.dialogueTurns=clone(curriculum.initialDialogueTurns);
       session.conversation = [];
       session.classroom = classroom;
       session.conversationIncomplete = false;
@@ -353,7 +363,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
       const adapter = getProvider(session);
       if (!adapter.capabilities.text) { providers.delete(session.id); throw fault('PROVIDER_NOT_CONFIGURED', '真实模型尚未配置，请先在本机填写密钥。', 503); }
       if (requireSpeech && (provider !== 'live' || !adapter.capabilities.speech)) { providers.delete(session.id); throw fault('PROVIDER_NOT_CONFIGURED', '真实语音服务尚未配置，请大人帮忙准备一下。', 503); }
-      const audio = await prepareAudio(adapter, session.response, AbortSignal.timeout(config.timeoutMs), curriculum.start, courseId);
+      const audio = await prepareAudio(adapter, session.response, AbortSignal.timeout(session.response.dialogueTurns?.length>1?Math.min(115000,config.timeoutMs*session.response.dialogueTurns.length):config.timeoutMs), curriculum.start, courseId);
       attachMedia(session, audio);
       session.usage.push(...clone(adapter.usage || []));
       store.set(session);
@@ -470,7 +480,9 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
             const audio = await normalizeAudio(input.audio, signal);
             assertCurrent();
             understandingStage = 'transcribe';
-            text = (await provider.transcribe(audio, signal, { step: session.step })).text;
+            const roles=curriculum.sceneDefinition?.roles??curriculum.definition?.rolePlan?.roles??[];
+            const namedEntities=[...new Set(roles.flatMap(r=>String(r.nameZh??'').match(/[A-Za-z][A-Za-z'-]{0,39}/gu)??[]))].slice(0,12);
+            text = (await provider.transcribe(audio, signal, { step: session.step,...(isOral?{practiceLanguage:'English',namedEntities}:{}) })).text;
             requireValue(typeof text === 'string' && text.trim().length > 0 && text.length <= 2000, 'ASR_UNCERTAIN', '本次语音未形成可用识别结果。', 502);
             text = text.trim();
           }
@@ -496,7 +508,8 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
         const before = clone(session);
         const decision = curriculum.actionFor(understanding, session);
         decision.understanding = understanding;
-        decision.recovery = recoveryFor({ technicalError, stage: understandingStage, understanding, action: decision.action });
+        decision.recovery = recoveryFor({ technicalError, stage: understandingStage, understanding, action: decision.action,
+          inputMode:input.audio?'audio':'text',transcript:text,practiceLanguage:isOral?'English':undefined });
         if (decision.recovery?.kind === 'conversation') decision.next.unknownCount = 0;
         const evidenceTarget = decision.evidenceTarget || session.step;
         const relevantHelp = session.helpHistory.filter(help => (help.target === evidenceTarget || !isFruit && understanding.goalIds?.includes(help.target)) && ['keyword', 'starter', 'example', 'material', 'translation'].includes(help.kind));
@@ -544,10 +557,11 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
         const baseline = decision.recovery?.text ?? curriculum.fixedResponse(decision.action);
         session.response = technicalError
           ? { text: baseline, source: 'fallback', fallbackReason: technicalError, speaker: 'system', recovery: { kind: decision.recovery.kind } }
-          : session.mode === 'dynamic' ? await produceResponse(provider, text, decision, before, signal, curriculum, assertCurrent)
+          : session.mode === 'dynamic'&&!decision.action.dialogueTurns ? await produceResponse(provider, text, decision, before, signal, curriculum, assertCurrent)
           : { text: baseline, source: 'fixed', fallbackReason: null, ...(decision.recovery ? { speaker: decision.recovery.speaker, recovery: { kind: decision.recovery.kind } } : {}) };
         if (curriculum.responseDialogue) session.response.dialogue = session.response.speaker === 'system' || ['stop','safety','help'].includes(understanding.intent)
           ? curriculum.platformDialogue() : curriculum.responseDialogue(before, decision);
+        if(!technicalError&&!decision.recovery&&decision.action.dialogueTurns)session.response.dialogueTurns=clone(decision.action.dialogueTurns);
         assertCurrent();
         const audio = session.status === 'stopped' || session.status === 'active' && Object.keys(session.requests).length + 1 >= maxTurns ? null : await prepareAudio(provider, session.response, signal, baseline, curriculum.course.id);
         const { audit, ...approved } = session.response;
@@ -585,6 +599,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
           if(decision.next.endReason) session.endReason=decision.next.endReason;
           const text=curriculum.fixedResponse(decision.action);
           session.response={text,source:'fixed',fallbackReason:null};
+          if(decision.action.dialogueTurns)session.response.dialogueTurns=clone(decision.action.dialogueTurns);
           if (curriculum.responseDialogue) session.response.dialogue=curriculum.responseDialogue(session,decision);
           return prepareAudio(provider,session.response,signal,text,curriculum.course.id);
         }

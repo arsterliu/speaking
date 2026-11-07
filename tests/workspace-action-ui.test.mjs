@@ -34,9 +34,19 @@ function fixture(t,{path='/org',search='',serviceAvailable=true,respond}){
     form:(label,fields,work)=>el('form',{work},...fields,el('button',{type:'submit'},label)),
     section:(title,...nodes)=>el('section',{class:'section'},el('h2',{},title),...nodes),heading:(...s)=>el('header',{class:'page-heading'},...s),empty:(...s)=>el('div',{},...s),dateText:()=>'',
     current:()=>({tenant:{id:'alpha',name:'合成机构'},membership:{roles:['org_owner']},serviceAvailable}),render:async()=>{},notice(){},
-    api:async(url,options={})=>{calls.push([url,options.method??'GET']);return respond(url);}};
+    api:async(url,options={})=>{calls.push([url,options.method??'GET']);return respond(url,options);}};
   return {root,ui,calls};
 }
+
+test('模型等待上限单独保存，用量未知仅显示记录而不再要求手填核实',async t=>{
+ const c={id:'model',name:'课程文字服务',model:'default',protocol:'codex',capability:'text',timeoutSeconds:600,validations:[]};
+ const config={connections:[c],bindings:[],policy:{enabled:true,default_token_budget:500000,batch_max_courses:10,batch_concurrency:2},environment:{keyRefs:[],protocol:'openai-compatible'},studentDialogue:{model:'student'}};
+ let submitted;const f=fixture(t,{path:'/admin',search:'?view=models',respond:(url,options)=>{if(options.method==='PUT')submitted=options.body;return url.endsWith('/usage')?[{id:'call',budget_kind:'course',purpose:'generate',status:'unknown',token_total:null}]:config;}}),view=createAuthoringViews(f.ui);t.after(()=>view.clear());
+ await view.modelView(f.root);assert.ok(controls(f.root).includes('保存等待上限'));assert.equal(controls(f.root).includes('核实 token 用量'),false);assert.match(text(f.root),/用量未返回/);
+ const editor=walk(f.root).find(n=>n.tagName==='FORM'&&n.querySelector('[name=timeoutMinutes]'));assert.equal(editor.querySelector('input').value,'10');
+ await editor.work({timeoutMinutes:'20'});
+ const writes=f.calls.filter(([,method])=>method!=='GET');assert.equal(writes.length,1);assert.deepEqual(writes[0],['/api/platform/authoring-models/model/timeout','PUT']);assert.deepEqual(submitted,{timeoutSeconds:1200});
+});
 
 test('材料慢查询不重叠，旧页面迟到失败不会停掉新材料的进度查询',async t=>{
   const originalSet=globalThis.setInterval,originalClear=globalThis.clearInterval,ticks=[],cleared=[];
@@ -159,7 +169,7 @@ test('拆课候选在只读时保留内容但隐藏采用操作',async t=>{
   }
 });
 
-test('旧拆课暂停在模型启用后显示等待继续；预算、权限与未知用量不会被当作可恢复',async t=>{
+test('暂停的拆课只在课程管理恢复，材料页不查询或展示分析进度',async t=>{
   for(const mode of ['ready','missing','budget','unresolved','running','readonly','unknown']){
     const available=mode!=='missing';
     const plan={id:'plan',title:'合成方案',revision:0,writable:mode!=='readonly',sourceAvailable:true,
@@ -171,9 +181,9 @@ test('旧拆课暂停在模型启用后显示等待继续；预算、权限与�
       pages:[{number:1,text:'Hello',state:'ready'}],preparation:{status:'planning',planId:'plan',excludedPages:[]}};
     const f=fixture(t,{path:'/admin',search:'?view=materials&material=m',respond:url=>url.endsWith('/access')?{writable:true}:url.endsWith('/duplicates')?[]:url.includes('/authoring-batches/')?plan:source});
     await createMaterialViews(f.ui).view(f.root);
-    assert.equal(text(f.root).includes('模型已就绪，等待继续分析'),mode==='ready',mode);
-    assert.equal(controls(f.root,'a').includes('继续分析'),mode==='ready',mode);
-    assert.equal(controls(f.root,'a').includes('检查模型服务与课程制作开关'),!available,mode);
+    assert.equal(text(f.root).includes('模型已就绪，等待继续分析'),false,mode);
+    assert.equal(controls(f.root,'a').includes('继续分析'),false,mode);
+    assert.equal(controls(f.root,'a').includes('检查模型服务与课程制作开关'),false,mode);assert.equal(f.calls.some(([url])=>url.includes('authoring-batches')),false);
     const b=fixture(t,{path:'/admin',search:'?view=authoring&batchPlan=plan',respond:()=>plan});
     await createBatchViews(b.ui).view(b.root);
     assert.equal(text(b.root).includes('模型已就绪，等待继续分析'),mode==='ready',mode);
@@ -204,12 +214,34 @@ test('活动不可开始时提示与按钮一致，服务恢复后重新显示�
   }
 });
 
+test('学生开始完整情境前明确选角，已有练习直接续用本次身份',async t=>{
+  for(const activeSessionId of [undefined,'ongoing']){
+    const f=fixture(t,{path:'/learn',respond:()=>({enabled:true,records:[],tasks:[{id:'task',title:'做客',status:'active',courseStatus:'active',classStatus:'active',enrollmentStatus:'active',availability:{canStart:true,canContinue:true},
+      progress:{completed:false,completedActivities:0,totalActivities:1,activities:[{id:'visit',title:'做客',ready:true,blockedBy:[],activeSessionId,roles:[{id:'host',nameZh:'主人'},{id:'guest',nameZh:'客人'}]}]}}]})});
+    let submitted,navigated;f.ui.api=async(url,options={})=>options.method==='POST'?(submitted=options.body,{id:'new'}):({enabled:true,records:[],tasks:[{id:'task',title:'做客',status:'active',courseStatus:'active',classStatus:'active',enrollmentStatus:'active',availability:{canStart:true,canContinue:true},progress:{completed:false,completedActivities:0,totalActivities:1,activities:[{id:'visit',title:'做客',ready:true,blockedBy:[],activeSessionId,roles:[{id:'host',nameZh:'主人'},{id:'guest',nameZh:'客人'}]}]}}]});
+    location.assign=url=>{navigated=url;};await createLearningViews(f.ui).learner(f.root);
+    const start=walk(f.root).find(n=>n.tagName==='BUTTON'&&['开始活动','继续这个活动'].includes(text(n))),select=f.root.querySelector('[name=roleId]');
+    if(activeSessionId){assert.equal(select,null);await start.work();assert.equal(submitted,undefined);assert.match(navigated,/session=ongoing/u);}
+    else{assert.equal(start.disabled,true);assert.equal(select.value,'');select.value='guest';select.listeners.change();assert.equal(start.disabled,false);await start.work();assert.equal(submitted.roleId,'guest');assert.equal(submitted.activityId,'visit');assert.match(navigated,/session=new/u);}
+  }
+});
+
 test('只读或停止使用的材料入口不承诺整理、选用或制作',async t=>{
   for(const writable of [false,true]){
     const f=fixture(t,{search:'?view=materials&scope=public',respond:url=>url.endsWith('/access')?{writable}:url.endsWith('/selections')?[{id:'s',materialId:'retired',title:'选用记录',state:'retired',pages:[1]}]:
       {items:[{id:'retired',title:'已停止材料',state:'retired',kind:'pdf',canEdit:true},{id:'active',title:'可用材料',state:'active',kind:'pdf',canEdit:false,allowAdapt:true}]}});
-    await createMaterialViews(f.ui).view(f.root);const links=controls(f.root,'a');assert.equal(links.includes('查看与整理'),false);assert.equal(links.includes('查看并选用'),writable);
-    assert.equal(links.includes('前往课程制作'),writable);assert.ok(links.includes('查看选用版本'));
+    await createMaterialViews(f.ui).view(f.root);const links=controls(f.root,'a');assert.equal(links.includes('查看与整理'),false);assert.equal(links.includes('查看并选用'),false);
+    assert.equal(links.includes('前往课程制作'),false);assert.equal(links.includes('查看选用版本'),false);assert.doesNotMatch(text(f.root),/历史材料选用记录/);assert.equal(f.calls.some(([url])=>url.endsWith('/selections')),false);
+  }
+});
+
+test('清空课程后只提供新建入口，旧选页链接和不存在的课程不会显示修改或直接制作表单',async t=>{
+  for(const query of ['', '&selection=removed', '&curriculum=removed']){
+    const f=fixture(t,{path:'/admin',search:`?view=authoring${query}`,respond:url=>url.includes('/authoring-batches')?{groups:[]}:{courses:[],writable:true}});
+    const view=createAuthoringViews(f.ui);await view.view(f.root);
+    assert.equal(f.root.querySelector('form'),null);assert.ok(controls(f.root,'a').includes('新建课程'));assert.doesNotMatch(text(f.root),/手动指定单课材料|调整小节划分|生成修改候选/);
+    assert.equal(f.calls.some(([url])=>url.includes('/selections')),false);assert.ok(f.calls.every(([,method])=>method==='GET'));
+    assert.match(text(f.root),query.includes('curriculum')?/课程记录已不存在/:/还没有课程/);view.clear();
   }
 });
 
@@ -221,17 +253,17 @@ test('新建课程仅选择材料，不查询或引导已有课程，同一材�
   assert.match(text(f.root),/选择课程材料/);assert.doesNotMatch(text(f.root),/历史材料选用记录/);
   const links=walk(f.root).filter(n=>n.tagName==='A');
   assert.equal(links.filter(n=>text(n)==='使用这份材料继续').length,2);
-  assert.ok(links.some(n=>n.href.includes('intent=create-course&material=old')));
-  assert.ok(links.some(n=>n.href.includes('intent=create-course&material=new')));
+  assert.ok(links.some(n=>n.href==='/admin?view=authoring&batchStart=old'));
+  assert.ok(links.some(n=>n.href==='/admin?view=authoring&batchStart=new'));
   assert.equal(f.calls.some(([url])=>url.includes('authoring-batches')),false);
   assert.doesNotMatch(text(f.root),/继续已有课程/);
-  assert.ok(links.filter(n=>text(n).includes('材料')&&!text(n).includes('返回课程')).every(n=>n.href.includes('intent=create-course')));
+  assert.equal(links.some(n=>n.href.includes('intent=create-course&material=')),false);
   await walk(f.root).find(n=>n.tagName==='FORM'&&text(n).includes('查找材料')).work({search:'新'});
   assert.match(destination,/intent=create-course.*search=/);
   assert.ok(f.calls.every(([,method])=>method==='GET'));view.clear();
 });
 
-test('新建课程上传后保留新建上下文并要求确认范围，禁止静默保存为不可改编材料',async t=>{
+test('新建课程上传后直接设置课程，禁止静默保存为不可改编材料',async t=>{
   let destination, payload;
   const f=fixture(t,{path:'/admin',search:'?view=materials&intent=create-course',respond:url=>url.endsWith('/access')?{writable:true}:url.endsWith('/authoring-batches')?{groups:[]}:{items:[]}});
   globalThis.location.assign=url=>destination=url;
@@ -246,32 +278,67 @@ test('新建课程上传后保留新建上下文并要求确认范围，禁止�
   const read=g.ui.api;g.ui.api=async(url,options)=>{if(options?.method==='POST'){payload=options.body;return{id:'uploaded',files:[]};}return read(url,options);};
   const next=createMaterialViews(g.ui);await next.view(g.root);
   const form=walk(g.root).find(n=>n.tagName==='FORM'&&n.elements.files);form.elements.files.files=[];await form.work(data);
-  assert.equal(payload.prepareCourses,true);assert.equal(payload.reviewPages,true);
-  assert.equal(destination,'/admin?view=materials&intent=create-course&material=uploaded');next.clear();
+  assert.equal(payload.prepareCourses,undefined);assert.equal(payload.reviewPages,undefined);
+  assert.equal(destination,'/admin?view=authoring&batchStart=uploaded');next.clear();
 });
 
-test('共享材料按可用状态提供下一步，准备入口在材料详情之前，查看不触发模型',async t=>{
+test('材料就绪状态在课程设置同页呈现，未就绪时可填写但不能开始分析',async t=>{
   for(const [writable,ready]of [[true,true],[true,false],[false,true]]){
     const source={id:'m',title:'共享材料',kind:'text',state:'active',canEdit:false,writable,allowAdapt:true,revision:1,pageCount:1,files:[],pages:[{number:1,text:'Hello',state:ready?'ready':'failed'}]};
-    const f=fixture(t,{search:'?view=materials&intent=create-course&material=m',respond:url=>url.endsWith('/access')?{writable}:source});
-    const view=createMaterialViews(f.ui);await view.view(f.root);
-    assert.equal(controls(f.root,'a').includes('设置课程名称与分析范围'),writable&&ready);
-    const sections=f.root.children.filter(n=>n.tagName==='SECTION');assert.match(text(sections[0]),/^下一步：设置课程/);
+    const f=fixture(t,{search:'?view=authoring&batchStart=m',respond:()=>source});
+    const view=createBatchViews(f.ui);await view.view(f.root);
+    assert.match(text(f.root.querySelector('.course-material-summary')),writable&&ready?/材料已就绪.*1 页可用/:writable?/尚未就绪/:/不能用于课程制作/);
+    const setup=f.root.querySelector('form');assert.equal(Boolean(setup),writable);
+    if(setup){assert.ok(setup.elements.title);assert.equal(setup.querySelector('button[type=submit]').disabled,!ready);}
     if(writable&&!ready)assert.match(text(f.root),/联系材料提供者/);
+    assert.doesNotMatch(text(f.root),/确认课程材料|下一步：设置课程/);
     assert.ok(f.calls.every(([,method])=>method==='GET'));view.clear();
   }
 });
 
-test('新建时忽略材料已有方案，始终进入本次课程设置且不调用旧方案',async t=>{
-  for(const planned of [false,true]){
-    const source={id:'m',title:'新课程',kind:'text',state:'active',canEdit:true,writable:true,allowAdapt:true,revision:1,pageCount:1,files:[],pages:[{number:1,text:'Hello',state:'ready'}],preparation:{status:planned?'planning':'awaiting_pages',excludedPages:[],...(planned?{planId:'plan'}:{})}};
-    const f=fixture(t,{path:'/admin',search:'?view=materials&intent=create-course&material=m',respond:url=>url.endsWith('/access')?{writable:true}:url.endsWith('/duplicates')?[]:url.includes('/authoring-batches/')?{id:'plan',jobs:[],proposal:{lessons:[{id:'lesson'}]}}:source});
-    const view=createMaterialViews(f.ui);await view.view(f.root);
-    assert.ok(controls(f.root,'a').includes('设置课程名称与分析范围'));
-    assert.equal(controls(f.root,'a').includes('查看课程小节'),false);
-    assert.equal(f.calls.some(([url])=>url.includes('authoring-batches')),false);
-    assert.match(text(f.root.children.find(n=>n.tagName==='SECTION')),/^下一步：设置课程/);
-    assert.ok(f.calls.every(([,method])=>method==='GET'));view.clear();
+test('旧材料确认链接直接替换为课程设置，不再展示中间步骤',async t=>{
+  for(const path of ['/admin','/org','/teach']){
+    let destination;
+    const f=fixture(t,{path,search:'?view=materials&intent=create-course&material=m',respond:()=>{throw Error('不应查询材料');}});location.replace=url=>{destination=url;};
+    const view=createMaterialViews(f.ui);await view.view(f.root);assert.equal(destination,`${path}?view=authoring&batchStart=m`);assert.equal(f.root.children.length,0);assert.equal(f.calls.length,0);view.clear();
+  }
+});
+
+test('新建时材料状态和可选只读预览与课程信息同页，材料维护仍在材料库',async t=>{
+  const source={id:'m',title:'已选教材',kind:'pdf',state:'active',canEdit:true,writable:true,allowAdapt:true,revision:4,pageCount:1,files:[],pages:[{number:1,text:'Preview only sentence.',state:'ready'}],job:{status:'succeeded',progress:{completed:1,total:1}}};
+  const f=fixture(t,{path:'/admin',search:'?view=authoring&batchStart=m',respond:()=>source});
+  const view=createBatchViews(f.ui);await view.view(f.root);
+  assert.match(text(f.root.querySelector('.course-material-summary')),/已选教材.*修订 4.*共 1 页.*材料已就绪/);
+  assert.ok(f.root.querySelector('form').elements.title);assert.equal(f.root.querySelector('form').elements.title.value,'');assert.equal(f.root.querySelector('button[type=submit]').disabled,false);
+  assert.equal(text(f.root).includes('重新整理全部页面'),false);assert.equal(text(f.root).includes('Preview only sentence.'),false);
+  const preview=f.root.querySelector('.course-material-preview');assert.equal(preview.open,false);assert.match(text(preview.querySelector('summary')),/可选/);
+  preview.open=true;await preview.listeners.toggle();assert.match(text(preview),/Preview only sentence/);assert.equal(preview.querySelector('form'),null);assert.equal(preview.querySelector('textarea'),null);assert.equal(preview.querySelector('input'),null);
+  assert.ok(walk(f.root).some(n=>n.href==='/admin?view=materials&intent=create-course'&&text(n).includes('重新选择材料')));assert.ok(f.calls.every(([,method])=>method==='GET'));view.clear();
+  const g=fixture(t,{path:'/admin',search:'?view=materials&material=m',respond:url=>url.endsWith('/access')?{writable:true}:url.endsWith('/duplicates')?[]:source});
+  const management=createMaterialViews(g.ui);await management.view(g.root);assert.ok(controls(g.root).includes('重新整理全部页面'));assert.ok(controls(g.root).includes('保存这页'));management.clear();
+});
+
+test('材料整理进度就地更新，保留课程输入且不会并发查询或自动开始分析',async t=>{
+  const originalSet=globalThis.setInterval,originalClear=globalThis.clearInterval,ticks=[],cleared=[];
+  globalThis.setInterval=fn=>{ticks.push(fn);return ticks.length;};globalThis.clearInterval=id=>cleared.push(id);
+  t.after(()=>{globalThis.setInterval=originalSet;globalThis.clearInterval=originalClear;});
+  let reads=0,resolveStatus;
+  const source={id:'m',title:'上传教材',kind:'pdf',state:'active',canEdit:true,writable:true,allowAdapt:true,revision:1,pageCount:2,files:[{uploaded:true}],pages:[],job:{status:'running',progress:{completed:0,total:2}}};
+  const f=fixture(t,{path:'/admin',search:'?view=authoring&batchStart=m',respond:()=>++reads===1?source:new Promise(resolve=>{resolveStatus=resolve;})});
+  const view=createBatchViews(f.ui);await view.view(f.root);t.after(()=>view.clear());
+  const setup=f.root.querySelector('form'),submit=setup.querySelector('button[type=submit]');setup.elements.title.value='四年级口语';setup.elements.goal.value='完整情境表达';
+  assert.equal(submit.disabled,true);await assert.rejects(setup.work({title:'四年级口语',pages:'',minutes:'10'}),/等待材料就绪/);
+  const pending=ticks[0]();await ticks[0]();assert.equal(reads,2);
+  resolveStatus({...source,revision:2,pages:[{number:1,state:'ready'},{number:2,state:'ready'}],job:{status:'succeeded'}});await pending;
+  assert.equal(f.root.querySelector('form'),setup);assert.equal(setup.elements.title.value,'四年级口语');assert.equal(setup.elements.goal.value,'完整情境表达');assert.equal(submit.disabled,false);
+  assert.match(text(f.root.querySelector('.course-material-summary')),/修订 2.*材料已就绪.*2 页可用/);assert.ok(cleared.includes(1));assert.ok(f.calls.every(([,method])=>method==='GET'));
+});
+
+test('课程设置保留缺文件、候选待确认和全部排除的阻止状态，旧方案不替代新课程表单',async t=>{
+  const source={id:'m',title:'教材',kind:'pdf',state:'active',canEdit:true,writable:true,allowAdapt:true,revision:1,pageCount:1,files:[{uploaded:true}],pages:[{number:1,state:'ready'}],preparation:{id:'old',status:'planned',planId:'old-plan'}};
+  for(const override of [{},{files:[{uploaded:false}]},{pages:[{number:1,state:'ready',candidateText:'待核对'}]},{pages:[{number:1,state:'ready',excluded:true}]}]){
+    const f=fixture(t,{path:'/admin',search:'?view=authoring&batchStart=m',respond:()=>({...source,...override})}),view=createBatchViews(f.ui);await view.view(f.root);
+    const setup=f.root.querySelector('form');assert.ok(setup);assert.equal(setup.elements.title.value,'');assert.equal(setup.querySelector('button[type=submit]').disabled,Object.keys(override).length>0);assert.doesNotMatch(text(f.root),/查看本次课程分析/);assert.ok(f.calls.every(([url,method])=>method==='GET'&&!url.includes('authoring-batches')));view.clear();
   }
 });
 
@@ -286,11 +353,126 @@ test('材料整理已完成时不指向不存在的继续按钮；可续做时�
 
 test('设置课程提交独立名称与要求，沿用材料但不绑定已有课程',async t=>{
   let saved,destination;
-  const f=fixture(t,{path:'/admin',search:'?view=authoring&batchStart=m',respond:()=>({id:'m',title:'共享教材',revision:3,pageCount:10,writable:true,state:'active',allowAdapt:true})});
+  const f=fixture(t,{path:'/admin',search:'?view=authoring&batchStart=m',respond:()=>({id:'m',title:'共享教材',revision:3,pageCount:10,writable:true,state:'active',allowAdapt:true,pages:Array.from({length:10},(_,i)=>({number:i+1,state:'ready'}))})});
   const read=f.ui.api;f.ui.api=async(url,options)=>{if(options?.method==='POST'){saved=options.body;return{id:'new-plan'};}return read(url,options);};globalThis.location.assign=url=>destination=url;
   const view=createBatchViews(f.ui);await view.view(f.root);
   const form=walk(f.root).find(n=>n.tagName==='FORM');await form.work({title:'口语提高班',pages:'3-6',goal:'完整回答',minutes:'10'});
   assert.equal(saved.title,'口语提高班');assert.equal(saved.materialId,'m');assert.equal(saved.curriculumId,undefined);assert.deepEqual(saved.pages,[3,4,5,6]);assert.match(destination,/batchPlan=new-plan/);view.clear();
+});
+
+test('材料库查看与整理只维护材料，即使有关联课程记录也不查询或展示课程流程',async t=>{
+  for(const preparation of [null,{id:'prep',status:'awaiting_pages',excludedPages:[1]},{id:'prep',status:'planned',planId:'plan',excludedPages:[]}]){
+    const source={id:'m',title:'共享教材',kind:'text',state:'active',canEdit:true,writable:true,allowAdapt:true,revision:2,version:3,pageCount:1,files:[],pages:[{number:1,text:'Hello',state:'ready'}],preparation};
+    const f=fixture(t,{path:'/admin',search:'?view=materials&material=m',respond:url=>{assert.equal(url.includes('authoring'),false);return url.endsWith('/access')?{writable:true}:url.endsWith('/duplicates')?[]:source;}});
+    const view=createMaterialViews(f.ui);await view.view(f.root);
+    assert.doesNotMatch(text(f.root),/课程准备|准备课程建议|课程小节|设置课程|分析范围|拆课/);assert.equal(f.root.querySelector('[name=excludedPages]'),null);
+    assert.ok(controls(f.root).includes('保存这页'));assert.ok(f.calls.every(([,method])=>method==='GET'));view.clear();
+  }
+});
+
+test('材料库上传只安排文件整理，改编许可不创建课程意图，重试沿用同一整理请求',async t=>{
+  for(const adapt of ['on','']){
+    let destination,failParse=true;const writes=[];
+    const f=fixture(t,{path:'/admin',search:'?view=materials',respond:url=>url.endsWith('/access')?{writable:true}:{items:[]}});
+    const read=f.ui.api;f.ui.api=async(url,options={})=>{
+      if(options.method){writes.push({url,method:options.method,body:options.body});
+        if(url.endsWith('/parse')){if(failParse){failParse=false;throw Error('temporary local response failure');}return{id:'parse-job'};}
+        return options.method==='PUT'?{ok:true}:{id:'saved',version:7,files:[{id:'file'}]};
+      }return read(url,options);
+    };location.assign=url=>{destination=url;};
+    const view=createMaterialViews(f.ui);await view.view(f.root);const upload=walk(f.root).find(n=>n.tagName==='FORM'&&n.elements.files);
+    upload.elements.files.files=[{name:'source.pdf',type:'application/pdf',size:8}];const data={kind:'pdf',title:'材料原件',usageNote:'自编',adapt};
+    await assert.rejects(upload.work(data),/temporary local response/);await upload.work(data);
+    const created=writes.filter(x=>x.url==='/api/platform/materials');assert.equal(created.length,1);assert.equal(created[0].body.prepareCourses,undefined);assert.equal(created[0].body.reviewPages,undefined);assert.equal(created[0].body.allowAdapt,adapt==='on');
+    const parses=writes.filter(x=>x.url.endsWith('/parse'));assert.equal(parses.length,2);assert.equal(parses[0].body.requestId,parses[1].body.requestId);assert.equal(parses[0].body.version,7);assert.deepEqual(parses[0].body.pages,[]);
+    assert.ok(writes.every(x=>!x.url.includes('authoring')&&!x.url.endsWith('/prepare')&&!x.url.endsWith('/scope')));assert.equal(destination,'/admin?view=materials&material=saved');view.clear();
+  }
+});
+
+test('材料库补传原件后只进入文件整理，不进入课程准备',async t=>{
+  const source={id:'m',title:'待补传材料',kind:'pdf',state:'active',canEdit:true,writable:true,allowAdapt:true,version:4,revision:1,pageCount:0,pages:[],files:[{id:'file',name:'source.pdf',expected_size:8,uploaded:false}]},writes=[];
+  const f=fixture(t,{path:'/admin',search:'?view=materials&material=m',respond:url=>url.endsWith('/access')?{writable:true}:url.endsWith('/duplicates')?[]:source});
+  const read=f.ui.api;f.ui.api=async(url,options={})=>{if(options.method){writes.push({url,...options});return{ok:true};}return read(url,options);};
+  const view=createMaterialViews(f.ui);await view.view(f.root);const file=f.root.querySelector('#resume-material-files');file.files=[{name:'source.pdf',size:8}];const form=walk(f.root).find(n=>n.tagName==='FORM'&&n.contains(file));await form.work();
+  assert.deepEqual(writes.map(x=>[x.url,x.method]),[['/api/platform/materials/m/files/file','PUT'],['/api/platform/materials/m/parse','POST']]);assert.equal(writes[1].body.version,4);assert.deepEqual(writes[1].body.pages,[]);view.clear();
+});
+
+test('设置课程带回已选范围，名称必填且不会用材料名替代，确认后才发送分析请求',async t=>{
+  let saved,destination;const source={id:'m',title:'共享教材',revision:2,pageCount:6,writable:true,state:'active',allowAdapt:true,pages:Array.from({length:6},(_,i)=>({number:i+1,state:'ready'})),preparation:{id:'prep',status:'awaiting_pages',excludedPages:[1,6]}};
+  const f=fixture(t,{path:'/admin',search:'?view=authoring&batchStart=m&preparation=prep',respond:()=>source});
+  const read=f.ui.api;f.ui.api=async(url,options={})=>{if(options.method==='POST'){saved=options.body;return{id:'new-plan'};}return read(url,options);};location.assign=url=>{destination=url;};
+  const view=createBatchViews(f.ui);await view.view(f.root);const form=walk(f.root).find(n=>n.tagName==='FORM');
+  assert.equal(form.elements.title.value,'');assert.equal(form.elements.title.required,true);assert.equal(form.elements.pages.value,'2-5');assert.equal(saved,undefined);
+  await assert.rejects(form.work({title:'  ',pages:'2-5',minutes:'12'}),/请先填写课程名称/);assert.equal(saved,undefined);
+  await form.work({title:'完整做客口语',pages:'2-5',ageNotes:'四年级',goal:'完整情境',minutes:'12'});
+  assert.equal(saved.title,'完整做客口语');assert.equal(saved.preparationId,'prep');assert.deepEqual(saved.pages,[2,3,4,5]);assert.equal(saved.ageNotes,'四年级');assert.equal(saved.minutes,12);assert.match(destination,/batchPlan=new-plan/);view.clear();
+});
+
+test('新建课程可一次选择整课配图设置，改变画风不提前分析或生图',async t=>{
+  const f=fixture(t,{path:'/admin',search:'?view=authoring&batchStart=m',respond:()=>({id:'m',title:'教材',revision:1,pageCount:4,pages:[1,2,3,4].map(number=>({number,state:'ready'})),writable:true,state:'active',allowAdapt:true})});
+  let saved;const read=f.ui.api;f.ui.api=async(url,options={})=>{if(options.method==='POST'){saved=options.body;return{id:'plan'};}return read(url,options);};location.assign=()=>{};
+  const view=createBatchViews(f.ui);t.after(()=>view.clear());await view.view(f.root);const form=f.root.querySelector('form');
+  assert.equal(form.elements.artEnabled.value,'off');form.elements.artEnabled.value='on';form.elements.artEnabled.listeners.change();assert.equal(saved,undefined);
+  await form.work({title:'课程',pages:'1-4',minutes:'10',artEnabled:'on',artStyleId:'soft-watercolor-v1',artAvatarKB:'15',artBackgroundKB:'250'});
+  assert.deepEqual(saved.artSettings,{enabled:true,styleId:'soft-watercolor-v1',limits:{avatarKB:15,backgroundKB:250}});
+});
+
+test('课程详情补设图片只更新课程设置，不重新分析或创建小节批次',async t=>{
+  const artSettings={version:1,enabled:false,styleId:'warm-storybook-v1',style:'温暖儿童绘本',limits:{avatarKB:20,backgroundKB:300},styles:[{id:'warm-storybook-v1',name:'温暖儿童绘本'},{id:'clean-cartoon-v1',name:'清爽卡通'}]};
+  const plan={id:'plan',title:'课程',revision:0,writable:true,sourceAvailable:true,source:{revision:1,unready:[]},jobs:[],artSettings};
+  const f=fixture(t,{path:'/admin',search:'?view=authoring&batchPlan=plan',respond:()=>plan});document.body=f.root;
+  const writes=[],read=f.ui.api;f.ui.api=async(url,options={})=>{if(options.method==='PUT'){writes.push({url,body:options.body});plan.artSettings={...artSettings,...options.body,version:2};return plan.artSettings;}return read(url,options);};
+  const view=createBatchViews(f.ui);t.after(()=>view.clear());await view.view(f.root);assert.equal(writes.length,0);
+  const host=f.root.querySelector('.curriculum-settings');assert.match(text(host),/未启用自动配图/);await walk(host).find(n=>n.tagName==='BUTTON'&&text(n)==='课程图片设置').click();
+  const editor=host.querySelector('form');await editor.work({artEnabled:'on',artStyleId:'clean-cartoon-v1',artAvatarKB:'15',artBackgroundKB:'200'});
+  assert.equal(writes.length,1);assert.equal(writes[0].url,'/api/platform/authoring-batches/plans/plan/art-settings');assert.equal(writes[0].body.version,1);assert.equal(writes[0].body.enabled,true);assert.match(text(host),/已启用自动配图/);
+});
+
+test('批次页专注制作进度，不提供整课图片配置表单',async t=>{
+  const f=fixture(t,{path:'/admin',search:'?view=authoring&batch=batch',respond:()=>({id:'batch',planId:'plan',title:'课程',total:1,state:'active',status:'working',sourceAvailable:true,writable:true,warnings:[],courses:[{id:'lesson',title:'小节',pages:[1,2],status:'running',jobId:'job'}]})});
+  const view=createBatchViews(f.ui);t.after(()=>view.clear());await view.view(f.root);assert.match(text(f.root),/逐课进度/);assert.doesNotMatch(text(f.root),/课程图片设置|保存画风|头像上限/);assert.equal(f.root.querySelector('form'),null);
+});
+
+test('开始分析后返回原课程设置页只提供已有进度，不重复创建课程',async t=>{
+  const f=fixture(t,{path:'/admin',search:'?view=authoring&batchStart=m&preparation=prep',respond:()=>({id:'m',title:'教材',revision:2,pageCount:6,writable:true,state:'active',allowAdapt:true,preparation:{id:'prep',status:'planned',planId:'saved-plan'}})});
+  const view=createBatchViews(f.ui);await view.view(f.root);assert.equal(f.root.querySelector('form'),null);assert.ok(controls(f.root,'a').includes('查看本次课程分析'));assert.ok(walk(f.root).some(n=>n.href==='/admin?view=authoring&batchPlan=saved-plan'));assert.ok(f.calls.every(([,method])=>method==='GET'));view.clear();
+});
+
+test('拆课结构问题可直接自动修复，无需填写人工意见',async t=>{
+  const plan={id:'plan',title:'口语课',revision:0,writable:true,sourceAvailable:true,source:{revision:1,unready:[]},proposal:null,
+    models:{enabled:true,savedAvailable:true,currentAvailable:true,changed:false,missing:[]},budget:{remaining:1000,running:0,unresolved:0},
+    jobs:[{id:'job',status:'failed',stage:'synthesize',completedSegments:17,totalSegments:17,retryMayInvoke:true,recovery:{attempts:0,maximum:2,feedback:'',issues:['第 75 页被遗漏。']}}]};
+  const f=fixture(t,{path:'/admin',search:'?view=authoring&batchPlan=plan',respond:()=>plan});document.body=f.root;
+  const writes=[],read=f.ui.api;f.ui.api=async(url,options={})=>{if(options.method==='POST')writes.push({url,body:options.body});return read(url,options);};
+  const view=createBatchViews(f.ui);t.after(()=>view.clear());await view.view(f.root);const panel=f.root.querySelector('.plan-recovery');
+  assert.match(text(panel),/尚未执行自动修复/);assert.equal(panel.querySelector('form').elements.feedback.value,'');assert.equal(writes.length,0);
+  await walk(panel).find(n=>n.tagName==='BUTTON'&&text(n)==='自动修复并继续').click();
+  assert.equal(writes.length,1);assert.equal(writes[0].url,'/api/platform/authoring-batches/plans/plan/jobs/job/resume');assert.equal(writes[0].body.retryConfirmed,true);assert.equal(writes[0].body.feedback,undefined);
+});
+
+test('首份拆课汇总失败保留可选教学意见入口，意见确认后继续同一任务',async t=>{
+  const plan={id:'plan',title:'口语课',revision:0,writable:true,sourceAvailable:true,source:{revision:1,unready:[]},proposal:null,
+    models:{enabled:true,savedAvailable:true,currentAvailable:true,changed:false,missing:[]},budget:{remaining:1000,running:0,unresolved:0},
+    jobs:[{id:'job',status:'failed',stage:'synthesize',completedSegments:17,totalSegments:17,retryMayInvoke:true,recovery:{attempts:1,maximum:2,feedback:'保留完整情境',issues:['第 75 页被遗漏。']}}]};
+  const f=fixture(t,{path:'/admin',search:'?view=authoring&batchPlan=plan',respond:()=>plan});document.body=f.root;
+  const writes=[],read=f.ui.api;f.ui.api=async(url,options={})=>{if(options.method==='POST')writes.push({url,body:options.body});return read(url,options);};
+  const view=createBatchViews(f.ui);t.after(()=>view.clear());await view.view(f.root);
+  const panel=f.root.querySelector('.plan-recovery');assert.match(text(panel),/第 75 页被遗漏.*17 段材料分析已保留/);
+  const launch=walk(panel).find(n=>n.tagName==='BUTTON'&&text(n)==='补充教学要求后继续（可选）');assert.ok(launch);await launch.click();
+  const editor=panel.querySelector('form');assert.equal(editor.elements.feedback.value,'保留完整情境');assert.equal(writes.length,0);
+  const pending=editor.work({feedback:'将第75页纳入对应主题'});assert.equal(writes.length,0);
+  walk(f.root.querySelector('.confirm-dialog')).find(n=>n.tagName==='BUTTON'&&text(n)==='提交意见并继续').click();await pending;
+  assert.equal(writes.length,1);assert.equal(writes[0].url,'/api/platform/authoring-batches/plans/plan/jobs/job/resume');assert.equal(writes[0].body.feedback,'将第75页纳入对应主题');assert.equal(writes[0].body.retryConfirmed,true);assert.equal(writes[0].body.useCurrentModels,false);
+});
+
+test('拆课修复只读或预算受限时仍显示问题和上次意见，不开放付费恢复入口',async t=>{
+  for(const mode of ['readonly','budget','models']){
+    const plan={id:'plan',title:'口语课',revision:0,writable:mode!=='readonly',sourceAvailable:true,source:{revision:1,unready:[]},proposal:null,
+      models:{enabled:true,savedAvailable:mode!=='models',currentAvailable:mode!=='models',changed:false,missing:[]},budget:{remaining:mode==='budget'?0:1000,running:0,unresolved:mode==='unresolved'?1:0},
+      jobs:[{id:'job',status:'failed',stage:'synthesize',completedSegments:17,totalSegments:17,recovery:{attempts:2,maximum:2,feedback:'保留原意见',issues:['需要说明共用页用途。']}}]};
+    const f=fixture(t,{path:'/admin',search:'?view=authoring&batchPlan=plan',respond:()=>plan}),view=createBatchViews(f.ui);await view.view(f.root);
+    assert.match(text(f.root.querySelector('.plan-recovery')),/需要说明共用页用途.*保留原意见/);assert.equal(controls(f.root).includes('自动修复并继续'),false);assert.equal(controls(f.root).includes('补充教学要求后继续（可选）'),false);assert.ok(f.calls.every(([,method])=>method==='GET'));view.clear();
+  }
 });
 
 test('当前制作或待处理批次直接可见，已完成批次折叠且保留进度入口',async t=>{
@@ -399,15 +581,15 @@ test('首次制作暂停时直达当前工作稿和人工处理，最新状态�
   const draft={id:'draft',proposal:syntheticProposal(),revision:1,selectionId:'selection',review,writable:true,editable:true,approval:'unreviewed',previews:[]};
   const f=fixture(t,{path:'/admin',search:'?view=authoring&course=course',respond:url=>url.endsWith('/job')?job:url.includes('/drafts/')?draft:{courses:[{id:'course',jobId:'job',state:'running',curriculumId:'curriculum'}],jobs:[]}});
   const views=createAuthoringViews(f.ui);t.after(()=>views.clear());await views.view(f.root);
-  const handoff=f.root.querySelector('.studio-handoff');assert.ok(handoff);handoff.querySelector('summary').click();
-  assert.equal(handoff.open,true);assert.match(text(f.root.querySelector('.studio-header')),/需要核对问题/);
+  const handoff=f.root.querySelector('.studio-compose');assert.ok(handoff);
+  assert.match(text(handoff),/处理意见并修改/);assert.match(text(f.root.querySelector('.studio-header')),/需要核对问题/);
   assert.doesNotMatch(text(f.root),/正在制作|查看课程与继续完善/);
   globalThis.location.search='?view=authoring&draft=draft&handoff=review';
   f.ui.api=async(url)=>{f.calls.push([url,'GET']);return url.includes('/drafts/')?draft:{jobs:[]};};
   f.root.replaceChildren();const draftViews=createAuthoringViews(f.ui);t.after(()=>draftViews.clear());await draftViews.view(f.root);
-  const dialog=f.root.querySelector('.studio-handoff');
-  assert.equal(dialog.open,true);assert.match(text(dialog),/参观任务需要核对角色/);
-  assert.ok(dialog.querySelector('textarea'));assert.match(text(dialog),/提交处理意见/);
+  const dialog=f.root.querySelector('.studio-compose');
+  assert.match(text(f.root),/参观任务需要核对角色/);
+  assert.ok(dialog.querySelector('textarea'));assert.match(text(dialog),/生成修改候选/);assert.equal(f.root.querySelector('.studio-handoff'),null);
   assert.ok(f.calls.every(([,method])=>method==='GET'));
 });
 
@@ -416,7 +598,7 @@ test('修改候选暂停也有同名人工接手入口，包含最新方案与�
   const job={id:'job',title:'候选课程',operation:'revise',status:'needs_revision',stage:'review',draftId:'draft',writable:true,review,candidate:syntheticProposal(),models:{savedAvailable:true,currentAvailable:true,changed:false}};
   const f=fixture(t,{path:'/admin',search:'?view=authoring&job=job',respond:()=>job});const views=createAuthoringViews(f.ui);t.after(()=>views.clear());await views.view(f.root);
   const dialog=f.root.querySelector('.studio-handoff');assert.ok(dialog);dialog.querySelector('summary').click();assert.equal(dialog.open,true);
-  assert.match(text(dialog),/请核对角色/);assert.match(text(dialog),/对照当前方案/);assert.match(text(dialog),/提交处理意见/);
+  assert.match(text(dialog),/请核对角色/);assert.match(text(dialog),/对照当前方案/);assert.match(text(dialog),/生成修改候选/);
   assert.ok(f.calls.every(([,method])=>method==='GET'));
 });
 
@@ -430,8 +612,8 @@ test('复核用语翻译后仍展示原疑点并保留人工入口，不因技�
     assert.doesNotMatch(text(f.root),/demoRules|demoFullRules|platformTextVersion|schemaVersion|系统生成结构|原始复核记录/);
     if(mixed)assert.match(text(f.root),/伙伴回应与学生提问不对应/);
     assert.match(text(f.root),/需要人工核对/);assert.match(text(f.root),/预演中的表达识别方式/);
-    const dialog=f.root.querySelector('.studio-handoff');assert.ok(dialog);dialog.querySelector('summary').click();assert.equal(dialog.open,true);
-    assert.match(text(dialog),/只匹配 welcome/);assert.match(text(dialog),/修改意见（必填）/);
+    const dialog=f.root.querySelector('.studio-compose');assert.ok(dialog);
+    assert.match(text(f.root),/只匹配 welcome/);assert.match(text(dialog),/具体修改要求/);assert.equal(f.root.querySelector('.studio-handoff'),null);
     const radios=walk(dialog).filter(n=>n.tagName==='INPUT'&&n.type==='radio');
     assert.deepEqual(radios.map(n=>n.value),['fix','keep','custom']);
     assert.ok(radios.every(n=>!n.checked));assert.doesNotMatch(text(dialog),/先重新核实|补充说明（选填）/);
@@ -447,18 +629,25 @@ test('复核用语翻译后仍展示原疑点并保留人工入口，不因技�
   }
 });
 
-test('课程制作首屏可直接进入课时，课程规划保留独立入口和筛选',async t=>{
+test('课程制作首屏展示整门课程和制作中的课时，两类搜索互不影响',async t=>{
   const list={writable:true,courses:[{id:'lesson-a',materialId:'book',title:'Unit 1 做客',state:'unreviewed'},
     {id:'lesson-b',materialId:'book',title:'Unit 1 待客',state:'failed',needsAttention:true}]};
   const plans={groups:[{materialId:'book',title:'英语四年级',current:{id:'plan',lessonCount:25,status:'reviewable'},history:[]}]};
   const f=fixture(t,{path:'/admin',search:'?view=authoring',respond:url=>url.endsWith('/authoring-batches')?plans:list});
   const views=createAuthoringViews(f.ui);t.after(()=>views.clear());await views.view(f.root);
-  assert.equal(f.root.querySelector('.section').querySelectorAll('.course-row').length,2);
+  const lessons=walk(f.root).find(n=>n.tagName==='SECTION'&&text(n.querySelector('h2'))==='正在制作的课时');
+  const courses=walk(f.root).find(n=>n.tagName==='SECTION'&&text(n.querySelector('h2'))==='整门课程');
+  assert.ok(courses);assert.ok(!courses.closest('details'));
+  assert.equal(lessons.querySelectorAll('.course-row').length,2);
   assert.match(text(f.root),/显示 1 \/ 1 门课程/);assert.match(text(f.root),/英语四年级/);
   assert.ok(walk(f.root).some(n=>n.tagName==='A'&&n.href.includes('course=lesson-a')));
   assert.ok(walk(f.root).some(n=>n.tagName==='A'&&n.href.includes('curriculum=book')));
-  const search=f.root.querySelector('input');search.value='不存在';search.listeners.input();
-  assert.equal(f.root.querySelector('.section').querySelectorAll('.course-row').length,0);assert.match(text(f.root),/暂无匹配课时/);
+  const search=f.root.querySelector('[aria-label="搜索制作中的课时"]');search.value='不存在';search.listeners.input();
+  assert.equal(lessons.querySelectorAll('.course-row').length,0);assert.match(text(lessons),/暂无匹配课时/);
+  assert.equal(courses.querySelectorAll('.course-row').length,1);
+  search.value='';search.listeners.input();
+  const courseSearch=f.root.querySelector('[aria-label="搜索课程"]');courseSearch.value='不存在';courseSearch.listeners.input();
+  assert.equal(courses.querySelectorAll('.course-row').length,0);assert.equal(lessons.querySelectorAll('.course-row').length,2);
   assert.ok(f.calls.every(([,method])=>method==='GET'));
 });
 
@@ -519,4 +708,20 @@ test('工作台有运行提醒时保留提醒与处理入口，无待办时显�
   const f=fixture(t,{respond:()=>data});await createWorkspaceHomeViews(f.ui).view(f.root,'platform');
   assert.match(text(f.root),/运行提醒/);assert.match(text(f.root),/服务到期/);assert.match(text(f.root),/目前没有待处理事项/);
   assert.doesNotMatch(text(f.root),/继续工作|不应再重复展示/);assert.ok(f.root.querySelector('.home-columns'));
+});
+
+
+test('模型服务表单按文字和图片分开选择，Codex 隐藏地址密钥并提交正确用途',async t=>{
+  const posts=[],textService={id:'text',name:'Codex文字',model:'default',protocol:'codex',capability:'text',credentialSource:'codex',validations:[]},imageService={id:'image',name:'Codex配图',model:'image_gen',protocol:'codex',capability:'image',credentialSource:'codex',validations:[],imageTest:{id:'test',status:'passed'}};
+  const config={connections:[textService,imageService],bindings:[],policy:{enabled:true,default_token_budget:500000,batch_max_courses:10,batch_concurrency:2},environment:{keyRefs:[],protocol:'openai-compatible',model:'gateway-model',baseURL:'https://example.invalid'},studentDialogue:{model:'student'}};
+  const f=fixture(t,{path:'/admin',search:'?view=models',respond:(url,options)=>{if(options.method==='POST')posts.push(options.body);return url.endsWith('/usage')?[]:config;}});
+  const view=createAuthoringViews(f.ui);t.after(()=>view.clear());await view.modelView(f.root);
+  const cards=walk(f.root).filter(n=>n.class==='config-purpose'),imageCard=cards.find(c=>text(c.children[0])==='图片生成');
+  assert.match(text(imageCard),/Codex配图/);assert.doesNotMatch(text(imageCard),/Codex文字/);
+  for(const card of cards.filter(c=>c!==imageCard)){assert.match(text(card),/Codex文字/);assert.doesNotMatch(text(card),/Codex配图/);}
+  const add=walk(f.root).find(n=>n.tagName==='FORM'&&n.elements.protocol&&n.elements.name.value===''),fields=add.elements;
+  fields.protocol.value='codex';fields.protocol.listeners.change({});assert.equal(fields.baseURL.required,false);assert.equal(fields.apiKey.required,false);assert.equal(fields.model.value,'default');assert.equal(fields.baseURL.closest('.form-field').hidden,true);
+  fields.capability.value='image';fields.capability.listeners.change({});assert.equal(fields.model.value,'image_gen');assert.equal(fields.model.readOnly,true);assert.equal(fields.vision.closest('.check-field').hidden,true);
+  await add.work({name:'图片服务',capability:'image',model:'image_gen'});assert.deepEqual(posts.at(-1),{name:'图片服务',capability:'image',protocol:'codex',model:'image_gen',vision:false});
+  fields.capability.value='text';fields.capability.listeners.change({});assert.equal(fields.model.value,'default');fields.protocol.value='openai-compatible';fields.protocol.listeners.change({});assert.equal(fields.baseURL.required,true);assert.equal(fields.apiKey.required,true);assert.equal(fields.vision.closest('.check-field').hidden,false);
 });

@@ -40,7 +40,7 @@ test('I6 真实 PostgreSQL：双机构隔离、十连接竞争、幂等与清除
   const objects = await database.query("SELECT count(*)::int AS n FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public'");
   assert.equal(schemas.rows[0].n + objects.rows[0].n, 0, '仅允许全新的空数据库，不会清空已有库。');
   const migrations = await Promise.all([migrateDatabase(database), migrateDatabase(database)]);
-  assert.deepEqual(migrations.map(item => item.applied.length).sort((a,b) => a-b), [0, 20]);
+  assert.deepEqual(migrations.map(item => item.applied.length).sort((a,b) => a-b), [0, migrations[0].version]);
   const pids = await Promise.all(Array.from({ length: 10 }, () => database.query('SELECT pg_backend_pid() AS pid, pg_sleep(0.1)')));
   assert.ok(new Set(pids.map(result => result.rows[0].pid)).size >= 2, '必须使用不同 PostgreSQL 后端连接。');
   // Fixture owns normal auth and service calls; outer lifecycle owns this pool.
@@ -160,7 +160,7 @@ test('I6 真实 PostgreSQL：双机构隔离、十连接竞争、幂等与清除
   await t.test('I8a2 十次请求幂等、双工作进程领取、固定模型与预演恢复',async()=>{
     const materials=createContentMaterials(database,{autoRun:false});let invokes=0;
     const models=createAuthoringModels(database,{secret:f.secret,env:{},invoke:async args=>{invokes++;return{data:args.purpose==='understand'?syntheticUnderstanding:args.purpose==='generate'?syntheticProposal(args.input.sources):syntheticReview,tokens:{input:40,output:30}};}});
-    const one=createCourseAuthoring(database,{materials,models,previewOptions:previewRuntimeOptions(),autoRun:false}),two=createCourseAuthoring(database,{materials,models,previewOptions:previewRuntimeOptions(),autoRun:false});
+    const one=createCourseAuthoring(database,{courseFormat:'task-package-v2',materials,models,previewOptions:previewRuntimeOptions(),autoRun:false}),two=createCourseAuthoring(database,{courseFormat:'task-package-v2',materials,models,previewOptions:previewRuntimeOptions(),autoRun:false});
     try{
       const c=await models.save(f.platform.id,{name:'Isolated fixture connection',protocol:'openai-compatible',baseURL:'https://example.com',model:'synthetic',vision:false,apiKey:'fixture-not-a-real-key'});
       for(const use of ['understand','generate','review']){await models.validate(f.platform.id,c.id,use,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await models.activate(f.platform.id,c.id,use);}
@@ -217,7 +217,7 @@ test('I6 真实 PostgreSQL：双机构隔离、十连接竞争、幂等与清除
     }finally{await a.h.close();}
   });
   await t.test('I8a5 公共课程问题并发提交/认领、换来源修订发布、机构验证与不可变历史',async()=>{
-    const h=await publicationFixture(f),s=createCourseIssues(database,{publication:h.publication,materials:h.materials,models:h.models});
+    const h=await publicationFixture(f),s=createCourseIssues(database,{courseFormat:'task-package-v2',publication:h.publication,materials:h.materials,models:h.models});
     try{
       const course=await h.make({actor:f.platform,tenant:null,shared:true});await h.preview(course);const review=await h.approve(course),original=await h.publication.publish(f.platform.id,null,course.draft.id,h.publishInput(1,review.reviewId,null));
       const input={requestId:randomUUID(),publicationId:original.publicationId,activityId:'first',category:'material',title:'需要核对替换来源',reproduction:'按文字材料进入教室任务，核对引用范围与目标示例，希望替换为有效材料。',privacyConfirmed:true};
@@ -234,13 +234,16 @@ test('I6 真实 PostgreSQL：双机构隔离、十连接竞争、幂等与清除
       assert.equal((await h.publication.published(f.teacher.id,f.alpha.id,original.publicationId)).state,'revoked');assert.equal((await h.publication.published(f.teacher.id,f.alpha.id,published.publicationId)).assignable,true);
     }finally{await h.close();}
   });
-  await t.test('上传自动准备课程：多连接只建一份方案和预算，所有页分析且不会自动生成草稿',async()=>{
-    const h=await batchFixture(f,{pages:4}),other=createAuthoringBatches(database,{materials:h.materials,models:h.models,authoring:h.authoring,autoRun:false});
+  await t.test('上传后等待课程设置：多连接确认只建一份具名方案和预算，不自动分析或生成草稿',async()=>{
+    const h=await batchFixture(f,{pages:4}),other=createAuthoringBatches(database,{courseFormat:'task-package-v2',materials:h.materials,models:h.models,authoring:h.authoring,autoRun:false});
     try{
       const bytes=tinyPdf(4),actor=f.owner.id,tenant=f.alpha.id,source=await h.materials.create(actor,tenant,{requestId:randomUUID(),title:'合成自动准备教材',kind:'pdf',files:[{name:'auto.pdf',mimeType:'application/pdf',size:bytes.length}],usageNote:'Synthetic local PDF',allowAdapt:true,allowDownload:false,prepareCourses:true});
       await h.materials.upload(actor,tenant,source.id,source.files[0].id,bytes);
       await Promise.all([h.batches.runNext(),other.runNext()]);await h.drain(h.materials);
       await Promise.all([h.batches.runNext(),other.runNext()]);await h.drain();
+      const prepared=await h.materials.get(actor,tenant,source.id);assert.equal(prepared.preparation.status,'awaiting_pages');assert.equal(prepared.preparation.planId,null);assert.equal(h.calls.length,0);
+      const start={requestId:randomUUID(),title:'显式确认的口语课程',materialId:source.id,revision:prepared.revision,preparationId:prepared.preparation.id};
+      const started=await Promise.all([h.batches.createPlan(actor,tenant,start),other.createPlan(actor,tenant,start)]);assert.equal(started[0].id,started[1].id);await h.drain();
       const saved=await h.materials.get(actor,tenant,source.id),plan=await h.batches.getPlan(actor,tenant,saved.preparation.planId);assert.equal(plan.revision,1);assert.equal(plan.source.requestedPages.length,4);
       await Promise.all(Array.from({length:10},()=>h.materials.prepare(actor,tenant,source.id,{version:saved.version})));await h.drain();
       assert.equal((await database.query('SELECT count(*)::int n FROM speaking.authoring_plans WHERE material_id=$1',[source.id])).rows[0].n,1);
@@ -250,7 +253,9 @@ test('I6 真实 PostgreSQL：双机构隔离、十连接竞争、幂等与清除
       await h.materials.upload(actor,tenant,held.id,held.files[0].id,bytes);await h.drain();await h.drain(h.materials);await Promise.all([h.batches.runNext(),other.runNext()]);await h.drain();
       const ready=await h.materials.get(actor,tenant,held.id);assert.equal(ready.preparation.status,'awaiting_pages');assert.equal(h.calls.filter(c=>c.input.workflow==='batch-scan').length,1);
       const scope={version:ready.version,preparationId:ready.preparation.id,excludedPages:[1,4]};await Promise.all(Array.from({length:10},()=>h.materials.confirmScope(actor,tenant,held.id,scope)));
-      await Promise.all([h.batches.runNext(),other.runNext()]);await h.drain();const chosen=await h.materials.get(actor,tenant,held.id),scoped=await h.batches.getPlan(actor,tenant,chosen.preparation.planId);
+      await Promise.all([h.batches.runNext(),other.runNext()]);await h.drain();const scopedSettings=await h.materials.get(actor,tenant,held.id);assert.equal(scopedSettings.preparation.planId,null);assert.equal(h.calls.filter(c=>c.input.workflow==='batch-scan').length,1);
+      const scopeStart={requestId:randomUUID(),title:'确认范围后命名的课程',materialId:held.id,revision:scopedSettings.revision,preparationId:scopedSettings.preparation.id,pages:[2,3]};await Promise.all([h.batches.createPlan(actor,tenant,scopeStart),other.createPlan(actor,tenant,scopeStart)]);await h.drain();
+      const chosen=await h.materials.get(actor,tenant,held.id),scoped=await h.batches.getPlan(actor,tenant,chosen.preparation.planId);
       assert.deepEqual(scoped.source.requestedPages,[2,3]);assert.equal(scoped.budget.used,140);assert.equal((await database.query('SELECT count(*)::int n FROM speaking.authoring_plans WHERE material_id=$1',[held.id])).rows[0].n,1);
       const unfinished=await h.batches.createPlan(actor,tenant,h.planInput());await h.batches.runNext();let progress=await h.batches.getPlan(actor,tenant,unfinished.id);const originalBudget=progress.budget.id;
       const replacement=await h.models.save(f.platform.id,{name:'Synthetic replacement',protocol:'openai-compatible',baseURL:'https://example.com',model:'replacement',vision:false,apiKey:'synthetic-replacement-only'});
@@ -262,7 +267,7 @@ test('I6 真实 PostgreSQL：双机构隔离、十连接竞争、幂等与清除
   });
   await t.test('I8a6 多连接拆课/批次幂等、并发限额、独立草稿和范围恢复',async()=>{
     let release,entered,block=false;const started=new Promise(r=>entered=r),hold=new Promise(r=>release=r);const h=await batchFixture(f,{pages:4,invoke:async args=>{if(block&&args.purpose==='understand'&&args.input.requirements?.coursePlan){block=false;entered();await hold;}}});
-    const other=createAuthoringBatches(database,{materials:h.materials,models:h.models,authoring:h.authoring,autoRun:false}),worker=createCourseAuthoring(database,{materials:h.materials,models:h.models,publication:h.publication,autoRun:false});
+    const other=createAuthoringBatches(database,{courseFormat:'task-package-v2',materials:h.materials,models:h.models,authoring:h.authoring,autoRun:false}),worker=createCourseAuthoring(database,{courseFormat:'task-package-v2',materials:h.materials,models:h.models,publication:h.publication,autoRun:false});
     try{const input=h.planInput(),plans=await Promise.all(Array.from({length:10},()=>h.batches.createPlan(f.owner.id,f.alpha.id,input)));assert.equal(new Set(plans.map(p=>p.id)).size,1);const p=plans[0];await Promise.all([h.batches.runNext(),other.runNext()]);await h.drain();assert.equal((await h.batches.getPlan(f.owner.id,f.alpha.id,p.id)).revision,1);assert.equal(h.calls.filter(c=>c.input.workflow==='batch-scan').length,1);
       const policy=(await h.models.list(f.platform.id)).policy;await h.models.updatePolicy(f.platform.id,{version:policy.version,enabled:true,defaultTokenBudget:500000,batchConcurrency:1});const req={requestId:randomUUID(),revision:1,lessonIds:['lesson-1','lesson-2']},created=await Promise.all(Array.from({length:10},()=>h.batches.createBatch(f.owner.id,f.alpha.id,p.id,req)));assert.equal(new Set(created.map(b=>b.id)).size,1);const batch=created[0];block=true;const active=h.authoring.runNext();await started;const before=h.calls.length;assert.equal(await worker.runNext(),false);assert.equal(h.calls.length,before);assert.equal((await database.query("SELECT count(*)::int AS n FROM speaking.authoring_calls WHERE batch_id=$1 AND status='running'",[batch.id])).rows[0].n,1);release();await active;await h.drain(h.authoring);const result=await h.batches.getBatch(f.owner.id,f.alpha.id,batch.id);assert.equal(result.completed,2);assert.ok(result.courses.every(c=>c.approval==='unreviewed'));await assert.rejects(other.getBatch(f.other.id,f.beta.id,batch.id),{code:'BATCH_NOT_FOUND'});const copied=await other.getBatch(f.owner.id,f.alpha.id,batch.id);assert.deepEqual(copied.courses,result.courses);assert.equal((await database.query('SELECT count(*)::int AS n FROM speaking.authoring_calls WHERE batch_id=$1',[batch.id])).rows[0].n,6);
     }finally{release();await worker.close();await other.close();await h.close();}
@@ -289,7 +294,7 @@ test('I6 真实 PostgreSQL：双机构隔离、十连接竞争、幂等与清除
   });
   await t.test('同一拆课方案不同请求并发建批次，只创建一份未完成制作',async()=>{
     const h=await batchFixture(f,{pages:2});
-    const other=createAuthoringBatches(database,{materials:h.materials,models:h.models,authoring:h.authoring,autoRun:false});
+    const other=createAuthoringBatches(database,{courseFormat:'task-package-v2',materials:h.materials,models:h.models,authoring:h.authoring,autoRun:false});
     try{
       const p=await h.batches.createPlan(f.owner.id,f.alpha.id,h.planInput());await h.drain();
       const attempts=await Promise.allSettled(Array.from({length:6},(_,i)=>(i%2?other:h.batches).createBatch(f.owner.id,f.alpha.id,p.id,{requestId:randomUUID(),revision:1,lessonIds:['lesson-1']})));

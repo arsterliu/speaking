@@ -6,7 +6,7 @@ const id = value => typeof value === 'string' && /^[a-z0-9-]{1,60}$/u.test(value
 const fields = (value, allowed) => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => allowed.includes(key));
 
 export function sceneRoleIssues(pkg, { required = false } = {}) {
-  const issues = [], add = (path, rule) => issues.push({ path, rule, summary: rule });
+  const issues = [], add = (path, rule, details={}) => issues.push({ path, rule, summary: rule, ...details });
   const plan = pkg.rolePlan;
   if (plan === undefined) {
     if (required) add('rolePlan', '新生成活动必须声明人物、固定的学生身份及各任务的交流对象。');
@@ -29,7 +29,11 @@ export function sceneRoleIssues(pkg, { required = false } = {}) {
   for (const [index, task] of (pkg.tasks ?? []).entries()) {
     const partner = roles.get(task.partnerRoleId), path = `tasks.${index}`;
     if (partner?.kind !== 'partner') add(`${path}.partnerRoleId`, '当前交流对象必须引用已定义的AI人物，不能引用学生或背景人物。');
-    if (learner && task.learnerRoleZh !== learner.nameZh) add(`${path}.learnerRoleZh`, '学生角色必须与本活动固定人物的nameZh一致。');
+    if (learner && task.learnerRoleZh !== learner.nameZh) add(`${path}.learnerRoleZh`, '学生角色必须与本活动固定人物的nameZh一致。', {
+      code:'LEARNER_ROLE_CHANGED',taskIndex:index,taskId:task.id,learnerRoleId:plan.learnerRoleId,
+      expectedRoleZh:learner.nameZh,actualRoleZh:task.learnerRoleZh,
+      summary:`本场景固定学生扮演“${learner.nameZh}”，但此任务让学生扮演“${task.learnerRoleZh}”，发生了学生身份切换。`,
+    });
     if (partner && task.partnerRoleZh !== partner.nameZh) add(`${path}.partnerRoleZh`, '伙伴角色必须与当前交流人物的nameZh一致。');
     if (typeof task.roleTransitionZh !== 'string' || task.roleTransitionZh.length > 500
       || index > 0 && task.partnerRoleId !== pkg.tasks[index - 1].partnerRoleId && !task.roleTransitionZh.trim()) add(`${path}.roleTransitionZh`, '每个任务提供roleTransitionZh；切换AI人物时必须说明情境依据，不切换时可为空字符串。');

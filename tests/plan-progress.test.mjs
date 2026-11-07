@@ -89,9 +89,7 @@ test('失败汇总修订传入原候选和校验意见，所选课程继续共�
     }
   }});t.after(()=>h.close());
   const p=await h.batches.createPlan(f.owner.id,f.alpha.id,h.planInput());await h.drain();
-  let d=await h.batches.getPlan(f.owner.id,f.alpha.id,p.id);assert.equal(d.jobs[0].status,'failed');
-  await h.batches.jobAction(f.owner.id,f.alpha.id,p.id,d.jobs[0].id,{requestId:randomUUID(),retryConfirmed:true},'resume');await h.drain();
-  d=await h.batches.getPlan(f.owner.id,f.alpha.id,p.id);assert.equal(d.jobs[0].status,'reviewable');assert.equal(d.proposal.lessons[0].questions.length,0);
+  const d=await h.batches.getPlan(f.owner.id,f.alpha.id,p.id);assert.equal(d.jobs[0].status,'reviewable');assert.equal(d.proposal.lessons[0].questions.length,0);assert.equal(attempts,2);
   const batch=await h.batches.createBatch(f.owner.id,f.alpha.id,p.id,{requestId:randomUUID(),revision:1,lessonIds:['lesson-1']});
   const row=(await f.database.query('SELECT requirements FROM speaking.authoring_jobs WHERE batch_id=$1',[batch.id])).rows[0];
   assert.match(row.requirements.coursePlan.materialDecisions[0].reason,/不使用听力答案/);

@@ -355,10 +355,9 @@ export function createContentMaterials(database, { parser = parseMaterialFile, n
       const linked=p.parse_job_id?(await tx.query('SELECT revision FROM speaking.material_jobs WHERE id=$1',[p.parse_job_id])).rows[0]:null;
       requireValue(r.revision===(linked?.revision??p.source_revision),'MATERIAL_CHANGED','材料已有新修订，请重新核对范围。',409);
       const excluded=numbers(input.excludedPages,r.page_count,true,materialLimits.pdfPages);
-      if(p.status==='pending'&&!p.review_pages&&JSON.stringify(p.excluded_pages)===JSON.stringify(excluded))return detail(tx,ctx,row);
       requireValue(p.status==='awaiting_pages','MATERIAL_CHANGED','当前不能修改分析范围，请刷新查看最新进度。',409);
       requireValue(r.pages.some(x=>!excluded.includes(x.number)&&!x.excluded),'MATERIAL_NOT_READY','至少保留一页材料用于课程分析。',409);
-      await tx.query("UPDATE speaking.material_course_preparations SET status='pending',review_pages=false,excluded_pages=$2::jsonb,actor_id=$3,reason=NULL,updated_at=now() WHERE id=$1",[p.id,JSON.stringify(excluded),actor]);
+      await tx.query("UPDATE speaking.material_course_preparations SET review_pages=true,excluded_pages=$2::jsonb,actor_id=$3,reason=NULL,updated_at=now() WHERE id=$1",[p.id,JSON.stringify(excluded),actor]);
       await audit(tx,actor,tenant,'material.analysis_scope_confirmed',id,{preparationId:p.id,revision:r.revision,excludedPages:excluded});return detail(tx,ctx,row);
     }),
     list: (actor, tenant, { scope = tenant ? 'private' : 'all', search = '' } = {}) => transaction(async tx => {

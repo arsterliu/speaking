@@ -36,7 +36,7 @@ export function reviewGroups(review,proposal){
   const groups=new Map();
   for(const [index,opinion] of review.issues.entries()){
     const technical=isSystemReviewIssue(opinion);
-    const activities=proposal.activities.filter(a=>opinion.includes(a.id)||opinion.includes(a.title)||a.package.tasks.some(t=>opinion.includes(t.id)||opinion.includes(t.titleZh)));
+    const activities=proposal.activities.filter(a=>opinion.includes(a.id)||opinion.includes(a.title)||(a.package.tasks??a.package.stages??[]).some(t=>opinion.includes(t.id)||opinion.includes(t.titleZh)));
     const topic=technical?'系统规则核对':activities.length===1?activities[0].title:activities.length>1?'跨场景核对':'整课教学安排';
     const key=technical?'system':activities.map(a=>a.id).join('|');
     if(!groups.has(key))groups.set(key,{key,technical,topic,activities,items:[]});

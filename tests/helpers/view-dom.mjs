@@ -26,6 +26,7 @@ export class ViewNode {
   getAttribute(key){if(key==='class')return this.class??null;if(key==='id')return this.id??null;return this.attrs[key]??null;}
   removeAttribute(key){delete this.attrs[key];if(['hidden','disabled','open','checked','required'].includes(key))this[key]=false;else delete this[key];}
   addEventListener(name,fn){const previous=this.listeners[name];this.listeners[name]=event=>{previous?.(event);return fn(event);};}
+  dispatchEvent(event){this.listeners[event.type]?.(event);return true;}
   click(){if(this.disabled)return;const event={target:this,currentTarget:this,preventDefault(){}};this.listeners.click?.(event);if(this.tagName==='SUMMARY'&&this.parent?.tagName==='DETAILS')this.parent.open=!this.parent.open;return (this.onclick??this.work)?.(event);}
   focus(){document.activeElement=this;}
   showModal(){this.open=true;}

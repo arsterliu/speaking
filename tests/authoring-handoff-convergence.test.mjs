@@ -8,6 +8,41 @@ import {syntheticProposal} from './helpers/authoring-fixture.mjs';
 const advisory={category:'language',severity:'suggestion',path:'activities.0.package.tasks.0.goals.0.demoRules',quote:'[{"exact":"drink"}]',problem:'预演表达可以进一步完善',impact:'仅涉及模拟',suggestion:'按需要完善'};
 const oldReview={ready:false,issues:[advisory.problem],summary:'仅有可选建议',findings:[advisory],confirmed:[],suggestions:[],unverified:[{...advisory,issue:advisory.problem,reason:'位置或引文与当前课程不符，不能据此自动修改。'}]};
 
+test('继续候选可改变局部范围，保留候选其他内容并以原稿计算采用差异',async t=>{
+ let mode='initial';
+ const f=await accountFixture(t),h=await batchFixture(f,{pages:1,invoke:async args=>{
+  if(args.purpose==='generate'){
+   const proposal=mode==='resume'?structuredClone(args.input.existing):syntheticProposal(args.input.sources);
+   if(mode!=='resume'){
+    proposal.activities.push({...structuredClone(proposal.activities[0]),id:'second',title:mode==='pause'?'已完成的第二活动修改':'第二活动'});
+    proposal.samples.push({...structuredClone(proposal.samples[0]),activityId:'second'});
+    if(mode==='pause')proposal.description='候选已完善的课程说明';
+   }else{
+    proposal.description='模型越界改写课程说明';proposal.activities[1].title='模型越界改写第二活动';proposal.activities[0].title='本轮修改的第一活动';
+   }
+   return{data:proposal,tokens:{input:40,output:30}};
+  }
+  if(args.purpose==='review'&&mode==='pause')return{data:{ready:false,issues:['待核对学生身份'],summary:'请人工核对'},tokens:{input:40,output:30}};
+ }});t.after(()=>h.close());
+ const actor=f.owner.id,tenant=f.alpha.id,db=f.database;
+ const selection=await h.materials.select(actor,tenant,h.source.id,{requestId:randomUUID(),revision:h.source.revision,pages:[1]});
+ const created=await h.authoring.create(actor,tenant,{requestId:randomUUID(),selectionId:selection.id});await h.drain(h.authoring);
+ const original=await h.authoring.get(actor,tenant,created.id);mode='pause';
+ const revised=await h.authoring.create(actor,tenant,{requestId:randomUUID(),selectionId:selection.id,draftId:original.draftId,revision:1,feedback:'先完善整课说明和第二活动'});await h.drain(h.authoring);
+ const paused=await h.authoring.get(actor,tenant,revised.id);assert.equal(paused.status,'needs_revision');
+ await assert.rejects(h.authoring.resume(actor,tenant,revised.id,{feedback:'修改',targetActivity:'missing',retryConfirmed:true}),{code:'AUTHORING_INVALID'});
+ await assert.rejects(h.authoring.resume(actor,tenant,revised.id,{targetActivity:'first',retryConfirmed:true}),{code:'AUTHORING_CHANGED'});
+ mode='resume';await h.authoring.resume(actor,tenant,revised.id,{feedback:'只调整第一活动',targetActivity:'first',retryConfirmed:true});
+ const outputs=(await db.query('SELECT outputs FROM speaking.authoring_jobs WHERE id=$1',[revised.id])).rows[0].outputs;
+ assert.deepEqual(outputs.scopeBase,paused.candidate);assert.notEqual(outputs.base.description,outputs.scopeBase.description);
+ await h.drain(h.authoring);const done=await h.authoring.get(actor,tenant,revised.id);
+ assert.equal(done.status,'reviewable');assert.equal(done.targetActivity,'first');assert.equal(done.candidate.description,paused.candidate.description);
+ assert.deepEqual(done.candidate.activities[1],paused.candidate.activities[1]);assert.equal(done.candidate.activities[0].title,'本轮修改的第一活动');
+ assert.ok(JSON.stringify(done.diff).includes('已完成的第二活动修改'));assert.ok(JSON.stringify(done.diff).includes('候选已完善的课程说明'));
+ assert.equal((await h.authoring.getDraft(actor,tenant,original.draftId)).revision,1);
+ await h.authoring.adopt(actor,tenant,revised.id,{revision:1});assert.deepEqual((await h.authoring.getDraft(actor,tenant,original.draftId)).proposal,done.candidate);
+});
+
 test('persisted advisory-only pauses recover once without generation, adoption, publication or lost audit',async t=>{
  const f=await accountFixture(t),h=await batchFixture(f,{pages:1});t.after(()=>h.close());
  const actor=f.owner.id,tenant=f.alpha.id,db=f.database;

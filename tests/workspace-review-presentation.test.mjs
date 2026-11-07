@@ -12,7 +12,7 @@ test('翻译复核意见不改变原问题、证据或人工处理入口',()=>{
  assert.doesNotMatch(display.issues[0],/demoRules|demoFullRules/);
  assert.equal(display.unverified[0].reason,'证据待核实');
  assert.equal(JSON.stringify(review),before);assert.equal(review.ready,false);
- const state=recoverySummary({status:'needs_revision',review});assert.match(state.title,/人工判断/);assert.match(state.nextStep,/人工接手/);
+ const state=recoverySummary({status:'needs_revision',review});assert.match(state.title,/人工判断/);assert.match(state.nextStep,/处理意见并修改/);
  assert.equal(reviewGroups(review,{activities:[]})[0].technical,false);
 });
 test('混合意见完整保留教学问题和修订建议',()=>{

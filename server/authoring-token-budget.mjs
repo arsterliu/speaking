@@ -18,12 +18,14 @@ export async function createTokenBudget(tx, { actor, tenant, kind = 'course', li
 export async function tokenBudget(tx, id) {
   const r = (await tx.query(`SELECT b.id,b.kind,b.token_limit,b.version,
     coalesce(sum(c.token_total),0) AS used,
+    coalesce(sum(c.reserved_tokens) FILTER(WHERE c.token_total IS NULL),0) AS reserved,
     count(c.id) FILTER(WHERE c.status='running')::int AS running,
     count(c.id) FILTER(WHERE c.status<>'running' AND c.token_total IS NULL)::int AS unresolved
     FROM speaking.authoring_token_budgets b LEFT JOIN speaking.authoring_calls c ON c.budget_id=b.id
     WHERE b.id=$1 GROUP BY b.id`, [id])).rows[0];
   if (!r) return null;
-  return { id:r.id, kind:r.kind, limit:r.token_limit, used:Number(r.used), remaining:r.unresolved ? null : Math.max(0,r.token_limit-Number(r.used)), running:r.running, unresolved:r.unresolved, version:r.version };
+  const used=Number(r.used),reserved=Number(r.reserved),charged=used+reserved;
+  return { id:r.id, kind:r.kind, limit:r.token_limit, used,reserved,charged, remaining:Math.max(0,r.token_limit-charged), running:r.running, unresolved:r.unresolved, version:r.version };
 }
 export async function changeTokenBudget(tx, { actor, tenant, id, limit, version }) {
   validTokenLimit(limit);

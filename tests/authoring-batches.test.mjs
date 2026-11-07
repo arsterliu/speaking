@@ -8,6 +8,79 @@ import { createAuthoringBatches } from '../server/authoring-batches.mjs';
 import { createWorkspaceApp } from '../server/workspace-http.mjs';
 import { once } from 'node:events';
 const fail=(work,code)=>assert.rejects(work,e=>e.code===code);
+
+test('拆课汇总校验失败会带上共用页、冲突和遗漏自动修复，成功片段不重跑',async t=>{
+  const f=await accountFixture(t);let attempts=0;
+  const h=await batchFixture(f,{pages:7,invoke:async({input})=>{
+    if(input.workflow!=='batch-plan')return;
+    const data=syntheticPlan([1,2,3,4,5,6,7]);attempts++;
+    if(attempts===1){data.lessons[0].pages.push(3);data.unassigned=[{page:4,reason:'本地合成冲突'}];data.lessons[2].pages=[5];}
+    else{assert.deepEqual(input.planRepair.missingPages,[6]);assert.deepEqual(input.planRepair.conflictingUnassignedPages,[4]);assert.deepEqual(input.planRepair.sharedPageIssues,[{page:3,missingReuseLessonIds:['lesson-1','lesson-2']}]);}
+    return{data,tokens:{input:40,output:30}};
+  }});t.after(()=>h.close());
+  const p=await h.batches.createPlan(f.owner.id,f.alpha.id,h.planInput());await h.drain();const d=await h.batches.getPlan(f.owner.id,f.alpha.id,p.id);
+  assert.equal(d.jobs[0].status,'reviewable');assert.equal(d.revision,1);assert.equal(attempts,2);assert.equal(h.calls.filter(c=>c.input.workflow==='batch-scan').length,2);
+  assert.equal((await f.database.query("SELECT count(*)::int AS n FROM speaking.authoring_calls WHERE plan_job_id=$1 AND status='invalid'",[d.jobs[0].id])).rows[0].n,1);
+});
+
+test('重复问题暂停自动修复，失败的首份方案也能提交人工意见，幂等继续沿用来源',async t=>{
+  const f=await accountFixture(t);let fixed=false;
+  const h=await batchFixture(f,{pages:4,invoke:async({input})=>{
+    if(input.workflow!=='batch-plan')return;const data=syntheticPlan([1,2,3,4]);
+    if(!fixed)data.lessons[1].pages=[3];else{assert.equal(input.feedback,'将第4页纳入第二小节');assert.ok(input.existing);}
+    return{data,tokens:{input:40,output:30}};
+  }});t.after(()=>h.close());const actor=f.owner.id,tenant=f.alpha.id,p=await h.batches.createPlan(actor,tenant,h.planInput());await h.drain();
+  let d=await h.batches.getPlan(actor,tenant,p.id);const jobId=d.jobs[0].id;
+  assert.equal(d.jobs[0].status,'failed');assert.equal(d.jobs[0].recovery.attempts,1);assert.match(d.jobs[0].recovery.issues.join(''),/第 4 页被遗漏/);assert.equal(d.proposal,null);
+  assert.equal(h.calls.filter(c=>c.input.workflow==='batch-plan').length,2);assert.doesNotMatch(JSON.stringify(d),/failedResponse|fingerprints|fixture-batch-not/);
+  await fail(h.batches.jobAction(actor,tenant,p.id,jobId,{requestId:randomUUID(),feedback:'将第4页纳入第二小节'},'resume'),'BATCH_CHANGED');
+  const request={requestId:randomUUID(),retryConfirmed:true,feedback:'将第4页纳入第二小节'};fixed=true;
+  const [a,b]=await Promise.all([h.batches.jobAction(actor,tenant,p.id,jobId,request,'resume'),h.batches.jobAction(actor,tenant,p.id,jobId,request,'resume')]);assert.deepEqual(a,b);
+  await h.drain();d=await h.batches.getPlan(actor,tenant,p.id);assert.equal(d.jobs[0].id,jobId);assert.equal(d.revision,1);assert.equal(d.jobs[0].status,'reviewable');assert.equal(h.calls.filter(c=>c.input.workflow==='batch-scan').length,1);
+  assert.equal((await f.database.query('SELECT feedback FROM speaking.authoring_plan_jobs WHERE id=$1',[jobId])).rows[0].feedback,request.feedback);
+});
+
+test('拆课自动修复最多两轮，预算不足与未知调用不追加模型请求',async t=>{
+  for(const mode of ['limit','budget','unknown']){
+    const f=await accountFixture(t);let count=0;
+    const h=await batchFixture(f,{pages:4,invoke:async({input})=>{if(input.workflow!=='batch-plan')return;count++;if(mode==='unknown')throw Object.assign(Error('Synthetic unknown transport'),{code:'AUTHORING_OUTCOME_UNKNOWN'});const data=syntheticPlan([1,2,3,4]);data.lessons[1].pages=[3];if(count===2)data.directoryPages=[1];return{data,tokens:{input:40,output:30}};}});t.after(()=>h.close());
+    if(mode==='budget'){const policy=(await h.models.list(f.platform.id)).policy;await h.models.updatePolicy(f.platform.id,{version:policy.version,enabled:true,defaultTokenBudget:140});}
+    const p=await h.batches.createPlan(f.owner.id,f.alpha.id,h.planInput());await h.drain();const d=await h.batches.getPlan(f.owner.id,f.alpha.id,p.id);
+    assert.equal(d.jobs[0].status,mode==='unknown'?'unknown':'failed');assert.equal(count,mode==='limit'?3:1);assert.equal(d.revision,0);
+  }
+});
+test('自动接续未尝试修复的旧汇总失败，不要求人工意见且并发恢复只排队一次',async t=>{
+  const f=await accountFixture(t);let fixed=false;
+  const h=await batchFixture(f,{pages:4,invoke:async({input})=>{
+    if(input.workflow!=='batch-plan')return;const data=syntheticPlan([1,2,3,4]);
+    if(!fixed)data.lessons[1].pages=[3];else{assert.deepEqual(input.planRepair.missingPages,[4]);assert.ok(input.scans.length);assert.equal(input.feedback,undefined);}
+    return{data,tokens:{input:40,output:30}};
+  }});t.after(()=>h.close());const actor=f.owner.id,tenant=f.alpha.id,p=await h.batches.createPlan(actor,tenant,h.planInput());await h.drain();
+  const job=(await h.batches.getPlan(actor,tenant,p.id)).jobs[0];
+  // A persisted pre-repair job has an invalid response but no repair metadata.
+  await f.database.query("UPDATE speaking.authoring_plan_jobs SET outputs=outputs-'repair' WHERE id=$1",[job.id]);
+  const before=h.calls.length,audits=Number((await f.database.query("SELECT count(*) AS n FROM speaking.audit_events WHERE action='batch.plan_auto_repair'")).rows[0].n);fixed=true;
+  await Promise.all([h.batches.recover(),h.batches.recover()]);
+  const queued=(await h.batches.getPlan(actor,tenant,p.id)).jobs[0];assert.equal(queued.status,'queued');assert.equal(queued.recovery.attempts,1);assert.equal(h.calls.length,before);
+  assert.equal(Number((await f.database.query("SELECT count(*) AS n FROM speaking.audit_events WHERE action='batch.plan_auto_repair'")).rows[0].n),audits+1);
+  await h.drain();const result=await h.batches.getPlan(actor,tenant,p.id);assert.equal(result.revision,1);assert.equal(result.jobs[0].id,job.id);assert.equal(result.jobs[0].status,'reviewable');
+  assert.equal(h.calls.length,before+1);assert.equal(h.calls.filter(c=>c.input.workflow==='batch-scan').length,1);
+});
+
+test('旧失败自动接续仍拦截未知调用、过期方案、已取消任务及不足预算',async t=>{
+  for(const mode of ['unknown','stale','canceled','budget']){
+    const f=await accountFixture(t),h=await batchFixture(f,{pages:4,invoke:async({input})=>{if(input.workflow!=='batch-plan')return;const data=syntheticPlan([1,2,3,4]);data.lessons[1].pages=[3];return{data,tokens:{input:40,output:30}};}});t.after(()=>h.close());
+    const p=await h.batches.createPlan(f.owner.id,f.alpha.id,h.planInput());await h.drain();
+    const job=(await f.database.query('SELECT * FROM speaking.authoring_plan_jobs WHERE plan_id=$1',[p.id])).rows[0];
+    await f.database.query("UPDATE speaking.authoring_plan_jobs SET outputs=outputs-'repair' WHERE id=$1",[job.id]);
+    if(mode==='unknown')await f.database.query("UPDATE speaking.authoring_calls SET status='unknown' WHERE id=$1",[job.active_call]);
+    if(mode==='stale')await f.database.query('UPDATE speaking.authoring_plan_jobs SET base_revision=1 WHERE id=$1',[job.id]);
+    if(mode==='canceled')await f.database.query("UPDATE speaking.authoring_plan_jobs SET status='canceled' WHERE id=$1",[job.id]);
+    if(mode==='budget')await f.database.query('UPDATE speaking.authoring_token_budgets SET token_limit=1 WHERE id=(SELECT budget_id FROM speaking.authoring_plans WHERE id=$1)',[p.id]);
+    const before=h.calls.length;await h.drain();assert.equal(h.calls.length,before);
+    assert.equal((await f.database.query('SELECT status FROM speaking.authoring_plan_jobs WHERE id=$1',[job.id])).rows[0].status,mode==='canceled'?'canceled':'failed');
+  }
+});
 test('I8a6 plans, selected independent courses, revisions and stable published history',async t=>{
   const f=await accountFixture(t),h=await batchFixture(f);t.after(()=>h.close());const b=h.batches,actor=f.owner.id,tenant=f.alpha.id,input=h.planInput();let p,batch,firstDraft;
   await t.test('idempotent plan creation pins bounded source and isolates ownership',async()=>{const [a,c]=await Promise.all([b.createPlan(actor,tenant,input),b.createPlan(actor,tenant,input)]);assert.equal(a.id,c.id);p=a;await fail(b.createPlan(actor,tenant,{...input,goal:'changed'}),'REQUEST_CONFLICT');await fail(b.getPlan(f.other.id,f.beta.id,p.id),'BATCH_NOT_FOUND');await fail(b.getPlan(f.platform.id,null,p.id),'BATCH_NOT_FOUND');await fail(b.list(f.student.id,tenant),'MATERIAL_FORBIDDEN');await h.drain();const d=await b.getPlan(actor,tenant,p.id);assert.equal(d.revision,1);assert.equal(d.proposal.lessons.length,4);assert.equal(h.calls.filter(c=>c.input.workflow==='batch-scan').length,2);assert.ok(h.calls.every(c=>!c.input.pages||c.input.pages.length<=6));assert.doesNotMatch(JSON.stringify(d),/fixture-batch-not|config_snapshot|reserved_cny|tokens/);});

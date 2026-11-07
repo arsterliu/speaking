@@ -1,5 +1,8 @@
 import { readCourseSummaries } from './authoring-course-summary.mjs';
+import {readAuthoringProgress} from './authoring-progress.mjs';
 import { assessReview } from './authoring-review-evidence.mjs';
+import {courseArtManifest} from './course-art-manifest.mjs';
+import {courseArtPreparation} from './course-art-preparation.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createCoursePreview, previewVerified } from './course-preview.mjs';
 import { createOralCourse } from './oral-course.mjs';
@@ -15,7 +18,7 @@ import { courseFailureGuidance } from './course-failure-guidance.mjs';
 import { reviewDecisions } from './authoring-review-decisions.mjs';
 
 const active = ['queued','running'];
-export function createCourseAuthoring(database, { materials, models, publication, previewOptions = {}, autoRun = true, now = Date.now } = {}) {
+export function createCourseAuthoring(database, { materials, models, publication, previewOptions = {}, autoRun = true, now = Date.now,courseFormat='complete-scene-v1' } = {}) {
   let closed = false, busy = false, timer, runningPromise; const controllers = new Map();
   const scope = (actor, tenant) => materials.access(actor, tenant);
   async function job(tx, ctx, id) {
@@ -32,10 +35,15 @@ export function createCourseAuthoring(database, { materials, models, publication
     const r = (await tx.query("SELECT id,revision,decision_note FROM speaking.authoring_reviews WHERE draft_id=$1 AND revision=$2 AND state='returned' ORDER BY decided_at DESC,submitted_at DESC LIMIT 1", [d.id, d.revision])).rows[0];
     return r ? { reviewId: r.id, revision: r.revision, note: r.decision_note } : null;
   }
+  async function assertRevisionCurrent(tx, ctx, r) {
+    if(r.operation!=='revise')return;
+    const base=await draft(tx,ctx,r.target_draft_id);assertDraftEditable(base);
+    requireValue(base.revision===r.base_revision,'AUTHORING_CHANGED','原工作稿已变化，请返回工作稿重新提出修改意见。',409);
+  }
   function dto(r) {
     return { id: r.id, batchId:r.batch_id??null,title: r.outputs.base?.title ?? r.requirements.coursePlan?.title ?? r.source_snapshot.title, sourceTitle:r.source_snapshot.title, selectionId: r.selection_id, operation: r.operation, draftId: r.target_draft_id,
       baseRevision: r.base_revision, targetActivity: r.target_activity, requirements: r.requirements, status: r.status, stage: r.stage,
-      reason: r.status==='waiting_service'?(r.reason?.includes('token')?r.reason:'制作暂不可用，材料和进度已保存。请核对服务状态后继续。'):r.owner_tenant_id!==null&&r.status==='canceled'?'制作已停止，已完成步骤保留。':r.owner_tenant_id!==null&&r.status==='unknown'?'制作结果待核实，请核对处理结果后再继续。':r.reason, understanding: r.outputs.understand ?? null, candidate: r.outputs.generate ?? null, review: r.outputs.review ? assessReview(r.outputs.review,r.outputs.generate) : null,
+      reason: r.status==='waiting_service'?(r.reason?.includes('token')?r.reason:'制作暂不可用，材料和进度已保存。请核对服务状态后继续。'):r.owner_tenant_id!==null&&r.status==='canceled'?'制作已停止，已完成步骤保留。':r.owner_tenant_id!==null&&r.status==='unknown'?'本次制作中断，已完成内容保留，可继续尝试。':r.reason, understanding: r.outputs.understand ?? null, candidate: r.outputs.generate ?? null, review: r.outputs.review ? assessReview(r.outputs.review,r.outputs.generate) : null,
       retryMayInvoke: Boolean(r.active_call), diff: r.outputs.diff ?? null, updatedAt: r.updated_at, createdAt: r.created_at };
   }
   async function audit(tx, actor, tenant, action, id, details = {}) { await tx.query('INSERT INTO speaking.audit_events(id,actor_id,tenant_id,action,target_id,details) VALUES($1,$2,$3,$4,$5,$6::jsonb)', [randomUUID(), actor, tenant, action, id, JSON.stringify(details)]); }
@@ -46,7 +54,7 @@ export function createCourseAuthoring(database, { materials, models, publication
     const source = publication && input.draftId ? await publication.sourceForEditor(actor, tenant, input.draftId) : await materials.getSelection(actor, tenant, input.selectionId); requireValue(source.allowAdapt, 'SOURCE_INVALID', '材料未开放课程制作与改编。', 409);
     requireValue(source.pages.length <= 6 && source.pages.every(p => p.state === 'ready' && !p.excluded && !Object.hasOwn(p, 'candidateText')), 'SOURCE_INVALID', '单课最多选用 6 页；请先处理未完成页或文字候选。', 409);
     requireValue(source.pages.reduce((n,p) => n + (p.text?.length ?? 0), 0) <= 30000, 'AUTHORING_CAPACITY', '单课文字最多 3 万字，请减少选页。');
-    const requirements = { ageNotes: text(input.ageNotes ?? '', 300, true), abilityNotes: text(input.abilityNotes ?? '', 500, true), goal: text(input.goal ?? '', 500, true), minutes: input.minutes ?? 10 };
+    const requirements = { ageNotes: text(input.ageNotes ?? '', 300, true), abilityNotes: text(input.abilityNotes ?? '', 500, true), goal: text(input.goal ?? '', 500, true), minutes: input.minutes ?? 10,courseFormat };
     requireValue(Number.isInteger(requirements.minutes) && requirements.minutes >= 3 && requirements.minutes <= 30, 'AUTHORING_INVALID', '单课建议时长为 3—30 分钟。');
     const operation = input.draftId ? 'revise' : 'create';
     if (operation === 'revise') { uuid(input.draftId); requirements.feedback = text(input.feedback, 2000); }
@@ -89,21 +97,24 @@ export function createCourseAuthoring(database, { materials, models, publication
   async function list(actor, tenant) { const ctx = await scope(actor, tenant);
     // Listing progress must not bypass the per-source checks on get/getDraft.
     // In particular, a revoked source must not remain readable in cached output.
-    const jobs = (await database.query('SELECT id,COALESCE(outputs->\'base\'->>\'title\',requirements->\'coursePlan\'->>\'title\',source_snapshot->>\'title\') AS title,source_snapshot->>\'title\' AS \"sourceTitle\",target_draft_id AS \"draftId\",batch_id AS \"batchId\",operation,status,stage,updated_at AS "updatedAt",created_at AS "createdAt" FROM speaking.authoring_jobs WHERE owner_tenant_id IS NOT DISTINCT FROM $1::uuid AND ($2::boolean OR created_by=$3) ORDER BY created_at DESC LIMIT 100', [tenant, ctx.canManage, actor])).rows;
+    const jobs = (await database.query('SELECT id,COALESCE(outputs->\'base\'->>\'title\',requirements->\'coursePlan\'->>\'title\',source_snapshot->>\'title\') AS title,source_snapshot->>\'title\' AS \"sourceTitle\",target_draft_id AS \"draftId\",base_revision AS \"baseRevision\",batch_id AS \"batchId\",operation,status,stage,updated_at AS "updatedAt",created_at AS "createdAt" FROM speaking.authoring_jobs WHERE owner_tenant_id IS NOT DISTINCT FROM $1::uuid AND ($2::boolean OR created_by=$3) ORDER BY created_at DESC LIMIT 100', [tenant, ctx.canManage, actor])).rows;
     const drafts = (await database.query('SELECT d.*,r.proposal,r.review FROM speaking.authoring_drafts d JOIN speaking.authoring_revisions r ON r.draft_id=d.id AND r.revision=d.revision WHERE d.owner_tenant_id IS NOT DISTINCT FROM $1::uuid AND ($2::boolean OR d.created_by=$3 OR EXISTS(SELECT 1 FROM speaking.authoring_draft_editors e WHERE e.draft_id=d.id AND e.tenant_id=$1 AND e.membership_id=$4)) ORDER BY d.updated_at DESC LIMIT 100', [tenant, ctx.canManage, actor, ctx.membershipId ?? null])).rows;
     const policy=(await database.query('SELECT default_token_budget FROM speaking.authoring_policy WHERE id=1')).rows[0];
     return { courses:await readCourseSummaries(database,ctx),defaultTokenBudget:policy.default_token_budget,canManageBudget:ctx.canManage,jobs, drafts: drafts.map(d => ({ id: d.id, title: d.proposal.title, revision: d.revision, approval: d.approval, machineReady:d.review.ready, updatedAt: d.updated_at })), writable: ctx.writable };
   }
-  async function get(actor, tenant, id) { const ctx = await scope(actor, tenant), r = await database.transaction(tx => job(tx, ctx, id)); if (publication && r.operation === 'revise') await publication.sourceForEditor(actor, tenant, r.target_draft_id); else await materials.getSelection(actor, tenant, r.selection_id); const diagnostic=r.status==='failed'&&r.active_call?await readCallDiagnostic(database,r.active_call):null;return {...dto(r),guidance:courseFailureGuidance(r,diagnostic),budget:await tokenBudget(database,r.budget_id),writable:ctx.writable,canManageBudget:ctx.canManage&&ctx.writable,models:(await authoringModelState(database,r.config_snapshot,authoringPurposes)).state}; }
+  async function get(actor, tenant, id) { const ctx = await scope(actor, tenant), r = await database.transaction(tx => job(tx, ctx, id)); if (publication && r.operation === 'revise') await publication.sourceForEditor(actor, tenant, r.target_draft_id); else await materials.getSelection(actor, tenant, r.selection_id); const diagnostic=['failed','unknown'].includes(r.status)&&r.active_call?await readCallDiagnostic(database,r.active_call):null;return {...dto(r),progress:await readAuthoringProgress(database,r),diagnostic:diagnostic?{kind:diagnostic.kind,reason:diagnostic.reason}:null,guidance:courseFailureGuidance(r,diagnostic),budget:await tokenBudget(database,r.budget_id),writable:ctx.writable,canManageBudget:ctx.canManage&&ctx.writable,models:(await authoringModelState(database,r.config_snapshot,authoringPurposes)).state}; }
   async function getDraft(actor, tenant, id) { const ctx = await scope(actor, tenant);
     const { d, feedback } = await database.transaction(async tx => { const d = await draft(tx, ctx, id); return { d, feedback: await returnFeedback(tx, d) }; });
     if (publication) await publication.sourceForEditor(actor, tenant, id); else await materials.getSelection(actor, tenant, d.selection_id);
-    const previews = (await database.query('SELECT id,revision,activity_id,created_at,updated_at FROM speaking.authoring_previews WHERE draft_id=$1 AND actor_id=$2 ORDER BY created_at DESC LIMIT 30', [id, actor])).rows;
+    const previews = (await database.query('SELECT id,revision,activity_id,state->>\'learnerRoleId\' AS "roleId",state->>\'previewMode\' AS "previewMode",state->>\'previewArtSignature\' AS "artSignature",created_at,updated_at FROM speaking.authoring_previews WHERE draft_id=$1 AND actor_id=$2 ORDER BY created_at DESC LIMIT 30', [id, actor])).rows;
     const origin=(await database.query('SELECT batch_id,reason FROM speaking.authoring_jobs WHERE id=$1',[d.job_id])).rows[0];
-    const completed=(await database.query("SELECT activity_id,state,runtime_version FROM speaking.authoring_previews WHERE draft_id=$1 AND revision=$2 AND state->>'status'='completed'",[id,d.revision])).rows;
-    const previewProgress=d.proposal.activities.map(a=>{const adapter=createOralCourse(a.package);return {id:a.id,title:a.title,completed:completed.some(p=>p.activity_id===a.id&&previewVerified(p,adapter))};});
+    const completed=(await database.query("SELECT id,actor_id,activity_id,state,runtime_version FROM speaking.authoring_previews WHERE draft_id=$1 AND revision=$2 AND state->>'status'='completed' ORDER BY updated_at DESC",[id,d.revision])).rows;
+    const art=await courseArtManifest(database,d),artPreparation=await courseArtPreparation(database,d,{manifest:art});
+    const previewProgress=d.proposal.activities.map(a=>{const adapter=createOralCourse(a.package),valid=completed.filter(p=>artPreparation.ready&&p.activity_id===a.id&&previewVerified(p,adapter,artPreparation.signature));
+      const roles=adapter.availableRoles?.map(r=>({...r,completed:valid.some(p=>p.state.learnerRoleId===r.id),verifiedPreviewId:valid.find(p=>p.state.learnerRoleId===r.id&&p.actor_id===actor)?.id??null}));
+      return {id:a.id,title:a.title,completed:roles?roles.every(r=>r.completed):!!valid.length,verifiedPreviewId:valid.find(p=>p.actor_id===actor)?.id??null,...(roles?{roles}:{})};});
 
-    return { previewProgress,budget:await tokenBudget(database,d.budget_id),canManageBudget:ctx.canManage,budgetJobId:d.job_id,id: d.id, batchId:origin?.batch_id??null,productionPause:!d.review.ready?'自动修订尚未解决全部问题，已暂停以避免重复消耗。当前课程已保存。':null,revision: d.revision, selectionId: d.selection_id, proposal: d.proposal, review: assessReview(d.review,d.proposal), approval: d.approval, returnFeedback: feedback, previews, writable: ctx.writable, editable: ctx.writable && !['pending','published'].includes(d.approval) };
+    return { art,artPreparation,previewProgress,budget:await tokenBudget(database,d.budget_id),canManageBudget:ctx.canManage,budgetJobId:d.job_id,id: d.id, batchId:origin?.batch_id??null,productionPause:!d.review.ready?'自动修订尚未解决全部问题，已暂停以避免重复消耗。当前课程已保存。':null,revision: d.revision, selectionId: d.selection_id, proposal: d.proposal, review: assessReview(d.review,d.proposal), approval: d.approval, returnFeedback: feedback, previews, writable: ctx.writable, editable: ctx.writable && !['pending','published'].includes(d.approval) };
   }
   async function updateBudget(actor,tenant,id,input) {
     shape(input,['limit','version']); const ctx=await scope(actor,tenant);
@@ -117,22 +128,50 @@ export function createCourseAuthoring(database, { materials, models, publication
     }); controllers.get(id)?.abort(); return { canceled: true };
   }
   async function resume(actor, tenant, id, input) {
-    shape(input, ['answers','retryConfirmed','useCurrentModels','feedback']);requireValue(input.useCurrentModels===undefined||typeof input.useCurrentModels==='boolean','AUTHORING_INVALID','模型更新选项无效。'); const ctx = await scope(actor, tenant); requireValue(ctx.writable, 'AUTHORING_UNAVAILABLE', '机构服务暂不可用。', 409);
+    shape(input, ['answers','retryConfirmed','useCurrentModels','feedback','targetActivity']);requireValue(input.useCurrentModels===undefined||typeof input.useCurrentModels==='boolean','AUTHORING_INVALID','模型更新选项无效。'); const ctx = await scope(actor, tenant); requireValue(ctx.writable, 'AUTHORING_UNAVAILABLE', '机构服务暂不可用。', 409);
     const r = await database.transaction(tx => job(tx, ctx, id)); if (publication && r.operation === 'revise') await publication.sourceForEditor(actor, tenant, r.target_draft_id); else await materials.getSelection(actor, tenant, r.selection_id);
     requireValue(['waiting_service','needs_input','interrupted','unknown','failed'].includes(r.status)||r.status==='needs_revision'&&r.operation==='revise', 'AUTHORING_CHANGED', '当前制作不能继续。', 409);
     const configs = !r.batch_id&&!authoringPurposes.every(p=>r.config_snapshot[p])&&Object.keys(r.outputs).filter(k => ['understand','generate','review'].includes(k)).length === 0 && !r.active_call ? await models.snapshot() : r.config_snapshot;
     const result = await database.transaction(async tx => { const latest = await job(tx, ctx, id); requireValue(latest.status === r.status && latest.updated_at.toISOString() === r.updated_at.toISOString(), 'AUTHORING_CHANGED', '进度已变化，请刷新。', 409);
+      await assertRevisionCurrent(tx,ctx,latest);
+      if(['unknown','interrupted'].includes(r.status)&&r.active_call&&input.feedback===undefined&&input.targetActivity===undefined){
+        const saved=(await tx.query("SELECT o.output FROM speaking.authoring_calls c JOIN speaking.authoring_call_outputs o ON o.call_id=c.id WHERE c.id=$1 AND c.job_id=$2 AND c.purpose=$3 AND c.status IN ('succeeded','unknown')",[r.active_call,id,r.stage])).rows[0]?.output;
+        const late=r.outputs.lateReturn;
+        const result=saved??(late?.callId===r.active_call&&late.stage===r.stage?late.result:null);
+        if(result){
+          const checked=validateWorkflowStage(r.stage,result,r.source_snapshot.sources,r.outputs,r.target_activity,r.requirements);
+          if(input.useCurrentModels){
+            latest.config_snapshot=await currentAuthoringModels(tx,r.config_snapshot,authoringPurposes,r.budget_id);
+            await tx.query('UPDATE speaking.authoring_jobs SET config_snapshot=$2::jsonb WHERE id=$1',[id,JSON.stringify(latest.config_snapshot)]);
+          }
+          await saveStageResult(tx,latest,checked);
+          await audit(tx,actor,tenant,'authoring.result_restored',id,{callId:r.active_call,stage:r.stage});
+          return dto(await job(tx,ctx,id));
+        }
+      }
       if (['unknown','failed','needs_revision'].includes(r.status) || r.active_call) requireValue(input.retryConfirmed === true, 'AUTHORING_CONFIRM_REQUIRED', '远端可能已处理并计费，继续会新增调用，请明确确认。', 409);
-      const requirements = { ...r.requirements }; let stage = r.stage,outputs=r.outputs;
+      const requirements = { ...r.requirements }; let stage = r.stage,outputs=r.outputs,targetActivity=r.target_activity;
+      if(input.targetActivity!==undefined){
+        requireValue(r.operation==='revise'&&r.status==='needs_revision'&&input.feedback!==undefined,'AUTHORING_CHANGED','只能在处理最新修改方案时调整修改范围。',409);
+        requireValue(input.targetActivity===null||typeof input.targetActivity==='string'&&r.outputs.generate?.activities.some(a=>a.id===input.targetActivity),'AUTHORING_INVALID','没有这个活动。');
+        targetActivity=input.targetActivity;
+      }
       if(input.feedback!==undefined){
-        requireValue(r.status==='needs_revision'&&r.operation==='revise','AUTHORING_CHANGED','仅暂停的修改方案可补充人工意见。',409);
+        const failedGeneration=r.status==='failed'&&r.stage==='generate';
+        requireValue(failedGeneration||r.operation==='revise'&&r.status==='needs_revision','AUTHORING_CHANGED','仅生成失败或等待人工处理的修改方案可补充意见。',409);
         requirements.feedback=text(input.feedback,2000);delete requirements.reviewDecisions;
-        outputs={...r.outputs,humanReview:assessReview(r.outputs.review,r.outputs.generate)};
+        if(r.status==='needs_revision'){
+          outputs={...r.outputs,humanReview:assessReview(r.outputs.review,r.outputs.generate)};
+          // Freeze the latest candidate as the preservation baseline for this
+          // human-directed revision. Keep base for the full adoption diff.
+          if(input.targetActivity!==undefined)outputs.scopeBase=r.outputs.generate;
+          for(const key of ['repairReview','machineReview','reviewVerification','automaticRepairCount','candidateHashes'])delete outputs[key];
+        }
       }
       if(r.status==='needs_revision')stage=input.feedback!==undefined||assessReview(r.outputs.review,r.outputs.generate).confirmed?.length?'generate':'review';
       const selectedModels=input.useCurrentModels?await currentAuthoringModels(tx,r.config_snapshot,authoringPurposes,r.budget_id):configs;
       if (r.status === 'needs_input') { requirements.answers = text(input.answers, 3000); stage = 'generate'; }
-      await tx.query("UPDATE speaking.authoring_jobs SET status='queued',stage=$2,reason=NULL,requirements=$3::jsonb,config_snapshot=$4::jsonb,outputs=$5::jsonb,lease_until=NULL,claim_id=NULL,active_call=NULL,updated_at=now() WHERE id=$1", [id, stage, JSON.stringify(requirements), JSON.stringify(selectedModels),JSON.stringify(outputs)]);
+      await tx.query("UPDATE speaking.authoring_jobs SET status='queued',stage=$2,reason=NULL,requirements=$3::jsonb,config_snapshot=$4::jsonb,outputs=$5::jsonb,target_activity=$6,lease_until=NULL,claim_id=NULL,active_call=NULL,updated_at=now() WHERE id=$1", [id, stage, JSON.stringify(requirements), JSON.stringify(selectedModels),JSON.stringify(outputs),targetActivity]);
       await audit(tx, actor, tenant, 'authoring.resumed', id, { retryConfirmed: input.retryConfirmed === true,useCurrentModels:input.useCurrentModels===true,...(input.useCurrentModels?{previousModels:r.config_snapshot,nextModels:selectedModels}:{}) }); return dto(await job(tx, ctx, id)); }); kick(); return result;
   }
   async function adopt(actor, tenant, id, { revision }) {
@@ -175,10 +214,11 @@ export function createCourseAuthoring(database, { materials, models, publication
     for (const r of rows) { await tx.query("UPDATE speaking.authoring_jobs SET status=$2,reason=$3,lease_until=NULL,claim_id=NULL,updated_at=now() WHERE id=$1", [r.id, r.active_call ? 'unknown' : 'interrupted', r.active_call ? '制作调用中断，结果及费用未知；不会自动重试。' : '制作已中断，已完成阶段保留。']); if (r.active_call) await tx.query("UPDATE speaking.authoring_calls SET status='unknown',finished_at=now() WHERE id=$1 AND status='running'", [r.active_call]); }
     // Canceled jobs and validation calls may have no live lease after a crash.
     // Expired requests must become unresolved, rather than hold a course forever.
-    await tx.query("UPDATE speaking.authoring_calls SET status='unknown',finished_at=now() WHERE status='running' AND created_at<now()-interval '3 minutes'");
+    await tx.query("UPDATE speaking.authoring_calls SET status='unknown',finished_at=now() WHERE status='running' AND COALESCE(deadline_at,created_at+interval '3 minutes')<now()");
   }); }
   async function inputFor(r,connection) {
     const ctx = await scope(r.created_by, r.owner_tenant_id); requireValue(ctx.writable, 'AUTHORING_MODEL_UNAVAILABLE', '机构服务暂不可用，制作进度已保存。', 409);
+    await database.transaction(tx=>assertRevisionCurrent(tx,ctx,r));
     const source = publication && r.operation === 'revise' ? await publication.sourceForEditor(r.created_by, r.owner_tenant_id, r.target_draft_id) : await materials.getSelection(r.created_by, r.owner_tenant_id, r.selection_id); requireValue(source.allowAdapt, 'SOURCE_INVALID', '材料改编权限已停止。', 409);
     const pages = r.source_snapshot.pages, selected=modelMaterialPages(pages,connection.vision),images = [];
     if (selected.imagePages.length) {
@@ -186,7 +226,21 @@ export function createCourseAuthoring(database, { materials, models, publication
       for (const p of selected.imagePages) { const image = publication && r.operation === 'revise' ? await publication.previewAsset(r.created_by, r.owner_tenant_id, r.target_draft_id, p.previewId) : await materials.binary(r.created_by, r.owner_tenant_id, source.id, p.previewId, 'preview', source.revision, r.selection_id); images.push({ sourceId: `page-${p.number}`, bytes: image.bytes }); }
     }
     const input = workflowInput({ sources: r.source_snapshot.sources, pages: selected.pages.map(p => ({ sourceId: `page-${p.number}`, text: p.text, hasImage:p.hasImage,visualContentOmitted:p.visualContentOmitted })) }, r.requirements, r.outputs, r.stage, r.target_activity);
-    requireValue(JSON.stringify(input).length <= 120000 && images.reduce((n,x) => n + x.bytes.length, 0) <= 8 * 1024 * 1024, 'AUTHORING_CAPACITY', '材料和课程超过本次制作容量，请减少选页。'); return { input, images };
+    requireValue(JSON.stringify(input).length <= 120000 && images.reduce((n,x) => n + x.bytes.length, 0) <= 8 * 1024 * 1024, 'AUTHORING_CAPACITY', '材料和课程超过本次制作容量，请减少选页。'); return { input, images, ctx };
+  }
+  async function saveStageResult(tx,r,result){
+    const latest=r;
+    await tx.query('INSERT INTO speaking.authoring_call_outputs(call_id,output) VALUES($1,$2::jsonb) ON CONFLICT(call_id) DO NOTHING', [r.active_call,JSON.stringify(result)]);
+    const transition = advanceWorkflow(r.stage, result, latest.outputs);
+    const { outputs, status, stage, reason } = transition; let target = latest.target_draft_id;
+    if (r.stage === 'generate' && r.outputs.base) outputs.diff = proposalDiff(r.outputs.base, outputs.generate);
+    if (['reviewable','needs_revision'].includes(status)) {
+      if (r.operation === 'create') {
+        target = randomUUID(); await tx.query('INSERT INTO speaking.authoring_drafts(id,owner_tenant_id,created_by,selection_id,budget_id,curriculum_id) VALUES($1,$2,$3,$4,$5,$6)', [target, r.owner_tenant_id, r.created_by, r.selection_id,r.budget_id,r.curriculum_id]);
+        await tx.query('INSERT INTO speaking.authoring_revisions(draft_id,revision,job_id,proposal,review) VALUES($1,1,$2,$3::jsonb,$4::jsonb)', [target, r.id, JSON.stringify(outputs.generate), JSON.stringify(outputs.review)]);
+      }
+    }
+    await tx.query('UPDATE speaking.authoring_jobs SET outputs=$2::jsonb,status=$3,stage=$4,reason=$5,target_draft_id=$6,active_call=NULL,lease_until=NULL,claim_id=NULL,updated_at=now() WHERE id=$1', [r.id, JSON.stringify(outputs), status, stage, reason, target]);
   }
   async function runNext() {
     if (closed || busy) return false; busy = true;
@@ -199,17 +253,19 @@ export function createCourseAuthoring(database, { materials, models, publication
       try {
         if(r.batch_id){const b=(await database.query('SELECT state FROM speaking.authoring_batches WHERE id=$1',[r.batch_id])).rows[0];if(b?.state!=='active'){await database.query("UPDATE speaking.authoring_jobs SET status='canceled',reason='本批已停止，未继续制作。',claim_id=NULL,lease_until=NULL WHERE id=$1 AND claim_id=$2",[r.id,r.claim_id]);return true;}}
         requireValue(authoringPurposes.every(p => r.config_snapshot[p]), 'AUTHORING_MODEL_UNAVAILABLE', '制作服务尚未准备好；要求已保存，请核对服务状态后继续。', 409);
-        const c = await models.connection(r.config_snapshot[r.stage]),{input,images}=await inputFor(r,c);
+        const c = await models.connection(r.config_snapshot[r.stage]),{input,images,ctx}=await inputFor(r,c);
         callId = randomUUID();
         const connection = await database.transaction(async tx => {
           const latest = (await tx.query('SELECT * FROM speaking.authoring_jobs WHERE id=$1 FOR UPDATE', [r.id])).rows[0]; requireValue(latest.status === 'running' && latest.claim_id === r.claim_id && !closed, 'AUTHORING_CANCELED', '制作已停止。');
+          await assertRevisionCurrent(tx,ctx,latest);
           // Token use is accumulated across all revisions; there is no call-count cap.
           const value = await models.beginCall(tx, { id: callId, connectionId: c.id, purpose: r.stage, jobId: r.id, tenant: r.owner_tenant_id, actor: r.created_by,batchId:r.batch_id??null });
           await tx.query('UPDATE speaking.authoring_jobs SET active_call=$2 WHERE id=$1', [r.id, callId]); return value;
         });
         controller.signal.throwIfAborted();
-        const returned = await models.execute(connection, r.stage, input, images, AbortSignal.any([controller.signal, AbortSignal.timeout(90000)])); tokens = returned.tokens; returnedData=returned.data;
-        result = validateWorkflowStage(r.stage, returned.data, r.source_snapshot.sources, r.outputs, r.target_activity);
+        const returned = await models.execute(connection, r.stage, input, images, controller.signal); tokens = returned.tokens; returnedData=returned.data;
+        result = validateWorkflowStage(r.stage, returned.data, r.source_snapshot.sources, r.outputs, r.target_activity,r.requirements);
+        await database.query('INSERT INTO speaking.authoring_call_outputs(call_id,output) VALUES($1,$2::jsonb) ON CONFLICT(call_id) DO NOTHING',[callId,JSON.stringify(result)]);
         await models.finishCall(callId, 'succeeded', tokens);
         // Recheck source permission before committing a draft, including revocation during the remote call.
         await inputFor(r,c); await models.connection(c.id);
@@ -217,17 +273,7 @@ export function createCourseAuthoring(database, { materials, models, publication
           const latest = (await tx.query('SELECT * FROM speaking.authoring_jobs WHERE id=$1 FOR UPDATE', [r.id])).rows[0];
           const b=r.batch_id?(await tx.query('SELECT state FROM speaking.authoring_batches WHERE id=$1 FOR UPDATE',[r.batch_id])).rows[0]:null;
           if (latest.status !== 'running' || latest.claim_id !== r.claim_id || closed||r.batch_id&&b?.state!=='active'){await tx.query('UPDATE speaking.authoring_jobs SET outputs=$2::jsonb WHERE id=$1',[r.id,JSON.stringify({...latest.outputs,lateReturn:{stage:r.stage,callId,result}})]);return;}
-          await tx.query('INSERT INTO speaking.authoring_call_outputs(call_id,output) VALUES($1,$2::jsonb)', [callId,JSON.stringify(result)]);
-          const transition = advanceWorkflow(r.stage, result, latest.outputs);
-          const { outputs, status, stage, reason } = transition; let target = latest.target_draft_id;
-          if (r.stage === 'generate' && r.outputs.base) outputs.diff = proposalDiff(r.outputs.base, outputs.generate);
-          if (['reviewable','needs_revision'].includes(status)) {
-            if (r.operation === 'create') {
-              target = randomUUID(); await tx.query('INSERT INTO speaking.authoring_drafts(id,owner_tenant_id,created_by,selection_id,budget_id) VALUES($1,$2,$3,$4,$5)', [target, r.owner_tenant_id, r.created_by, r.selection_id,r.budget_id]);
-              await tx.query('INSERT INTO speaking.authoring_revisions(draft_id,revision,job_id,proposal,review) VALUES($1,1,$2,$3::jsonb,$4::jsonb)', [target, r.id, JSON.stringify(outputs.generate), JSON.stringify(outputs.review)]);
-            }
-          }
-          await tx.query('UPDATE speaking.authoring_jobs SET outputs=$2::jsonb,status=$3,stage=$4,reason=$5,target_draft_id=$6,active_call=NULL,lease_until=NULL,claim_id=NULL,updated_at=now() WHERE id=$1', [r.id, JSON.stringify(outputs), status, stage, reason, target]);
+          await saveStageResult(tx,{...latest,active_call:callId},result);
         });
       } catch (e) {
         if(e.code==='AUTHORING_BATCH_BUSY'){deferred=true;await database.query("UPDATE speaking.authoring_jobs SET status='queued',active_call=NULL,claim_id=NULL,lease_until=NULL,reason='等待本批其他课程完成当前步骤。' WHERE id=$1 AND claim_id=$2",[r.id,r.claim_id]);return false;}
@@ -242,7 +288,8 @@ export function createCourseAuthoring(database, { materials, models, publication
         }
         const waiting = ['AUTHORING_MODEL_UNAVAILABLE','AUTHORING_KEY_MISSING','AUTHORING_VISION_REQUIRED','AUTHORING_LIMIT','AUTHORING_TOKENS_UNKNOWN','MATERIAL_FORBIDDEN','MATERIAL_NOT_FOUND','MATERIAL_UNAVAILABLE','TENANT_FORBIDDEN','CONTENT_FORBIDDEN','CONTENT_NOT_FOUND','CONTENT_SOURCE_INVALID','CONTENT_UNAVAILABLE'].includes(e.code);
         const status = waiting ? 'waiting_service' : callId && !['AUTHORING_OUTPUT_INVALID','AUTHORING_INVALID','INVALID_COURSE','SOURCE_INVALID'].includes(e.code) ? 'unknown' : 'failed';
-        await database.query("UPDATE speaking.authoring_jobs SET status=$2,reason=$3,lease_until=NULL,claim_id=NULL,updated_at=now() WHERE id=$1 AND status='running' AND claim_id=$4", [r.id, status, waiting ? (['AUTHORING_LIMIT','AUTHORING_TOKENS_UNKNOWN'].includes(e.code)?e.message:'制作暂不可用，材料和进度已保存。请核对服务状态后继续。') : status === 'unknown' ? '调用结果或保存状态未知；不会自动重试。' : '生成内容未通过结构与来源检查，已完成阶段保留。', r.claim_id]);
+        const revisionReason=['AUTHORING_CHANGED','COURSE_UNDER_REVIEW','COURSE_PUBLISHED'].includes(e.code)?e.message:null;
+        await database.query("UPDATE speaking.authoring_jobs SET status=$2,reason=$3,lease_until=NULL,claim_id=NULL,updated_at=now() WHERE id=$1 AND status='running' AND claim_id=$4", [r.id, status, revisionReason??(waiting ? (['AUTHORING_LIMIT','AUTHORING_TOKENS_UNKNOWN'].includes(e.code)?e.message:'制作暂不可用，材料和进度已保存。请核对服务状态后继续。') : status === 'unknown' ? '调用结果或保存状态未知；不会自动重试。' : '生成内容未通过结构与来源检查，已完成阶段保留。'), r.claim_id]);
       } finally { controllers.delete(r.id); }
       return !deferred;
     } finally { busy = false; }

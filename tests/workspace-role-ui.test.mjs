@@ -101,6 +101,8 @@ test('首页能力使用当前授权，恢复提示与静态模块通过真实 H
   const skin=await fetch(`${f.baseURL}/theme.css`);assert.equal(skin.status,200);assert.match(skin.headers.get('content-type'),/text\/css/);
   const loginPage=await fetch(`${f.baseURL}/login`);assert.match(await loginPage.text(),/href="\/theme\.css"/);
   const studioModule=await fetch(`${f.baseURL}/workspace-authoring-studio.js`);assert.equal(studioModule.status,200);assert.match(studioModule.headers.get('content-type'),/javascript/);assert.match(await studioModule.text(),/export function createAuthoringStudio/);
+  const reportModule=await fetch(`${f.baseURL}/workspace-preview-report.js`);assert.equal(reportModule.status,200);assert.match(reportModule.headers.get('content-type'),/javascript/);assert.match(await reportModule.text(),/export function createPreviewReport/);
+  for(const path of ['/practice-conversation.js','/preview-notes.js']){const resource=await fetch(f.baseURL+path);assert.equal(resource.status,200);assert.match(resource.headers.get('content-type'),/javascript/);}
   const courseModule=await fetch(`${f.baseURL}/workspace-course-state.js`);assert.equal(courseModule.status,200);assert.match(courseModule.headers.get('content-type'),/javascript/);
   const login=await f.signIn(f.teacher);assert.equal((await fetch(`${f.baseURL}/admin`,{headers:{cookie:login.cookie}})).status,403);
 });
