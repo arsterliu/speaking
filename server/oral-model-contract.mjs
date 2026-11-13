@@ -3,6 +3,20 @@ import { fault } from './errors.mjs';
 const evidenceWords = text => String(text).replaceAll('’', "'").toLowerCase().match(/[a-z]+(?:'[a-z]+)?/g) ?? [];
 const normalizedEvidence = text => evidenceWords(text).join(' ');
 
+// A configured elliptical choice question is already valid curriculum content.
+// Match the entire utterance, not keywords, and only for the current scene goal.
+export function configuredChoiceQuestion({text,context}){
+  const choice=context.sceneMode&&context.choiceQuestion;
+  const goal=choice&&context.goals.find(g=>g.id===choice.goalId&&g.expectedIntent==='question');
+  if(!goal||context.completedGoalIds?.includes(goal.id)||!/^[a-z\s.,?!'’-]+$/iu.test(text)||!/^[a-z\s.,?!'’-]+$/iu.test(choice.text))return null;
+  const sample=normalizedEvidence(choice.text);
+  if(!/^[a-z]+(?: [a-z]+){0,2} or [a-z]+(?: [a-z]+){0,2}$/u.test(sample)
+    ||/\b(?:i|you|he|she|we|they|not|no|never|do|does|is|are|can|would|will|want|like)\b/u.test(sample)
+    ||normalizedEvidence(text)!==sample)return null;
+  const result=verifyOralEvidence({intent:'question',clarifyGoalId:null,goalEvidence:[{goalId:goal.id,evidenceText:text,speechAct:'question',targetExpression:false,meaningComplete:true,rolesConsistent:true}],recognitionRule:'scene-choice-v1'},{text,context});
+  return result.goalIds.length?result:null;
+}
+
 export function suppressUnavailableClarification(result, context) {
   const goal = context.goals.find(item => item.id === result.clarifyGoalId);
   return goal && !goal.clarification ? { ...result, clarifyGoalId: null } : result;
@@ -31,13 +45,18 @@ export function verifyOralEvidence(result, { text, context }) {
     const suffix = latest.slice(end);
     const clause = prefix.split(/[.!?;\n]/u).at(-1) + latest.slice(start, end) + suffix.split(/[.!?;\n]/u)[0];
     const check = goal.completionCheck;
+    if(context.sceneMode&&(evidence.meaningComplete!==true||evidence.rolesConsistent!==true))return reject('unconfirmed_meaning');
     if (check && evidence.speechAct !== check.speechAct) return reject('speech_act');
     if (check && /\b(?:no|not|never|cannot|\w+n't)\b/iu.test(clause)) return reject('negated');
     const continuation = context.pendingGoalId === goal.id && (goal.clarification?.continuationRules ?? [])
       .some(rule => rule.exact && normalizedEvidence(latest) === normalizedEvidence(rule.exact));
     if (check && !continuation) {
       const padded = ` ${normalizedEvidence(quote)} `;
-      if (check.concepts.some(concept => !concept.terms.some(term => padded.includes(` ${normalizedEvidence(term)} `)))) return reject('missing_concept');
+      if (check.concepts.some(concept => !concept.terms.some(term => padded.includes(` ${normalizedEvidence(term)} `))
+        && !(context.sceneMode&&Array.isArray(evidence.conceptEvidence)&&evidence.conceptEvidence.some(item=>{
+          const quote=typeof item?.evidenceText==='string'?normalizedEvidence(item.evidenceText):'';
+          return item?.conceptId===concept.id&&quote&&padded.includes(` ${quote} `);
+        })))) return reject('missing_concept');
       if (check.speechAct === 'request' && /^(?:(?:my|our|your|the)\s+)?(?:[a-z']+\s+){1,3}(?:invites|invited|brings|brought|asks|asked|is|are|was|were|has|had)\b/iu.test(normalizedEvidence(clause))) return reject('narrative_request');
     }
     return true;

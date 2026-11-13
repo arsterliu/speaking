@@ -1,3 +1,4 @@
+import {workspaceLocation as location} from './workspace-routes.js';
 import { createDesignHelpers } from './workspace-design.js';
 
 export function parseMaterialPageRange(value, count, maximum = 20) {

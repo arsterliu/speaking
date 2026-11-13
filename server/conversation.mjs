@@ -38,8 +38,8 @@ export function appendConversation(session, kind, input, timestamp) {
   if (kind === 'submit') {
     const attempt = session.attempts.at(-1);
     if (attempt?.transcript) add('user', attempt.transcript, attempt.inputMode, kind, attempt.dialogue);
-    else add('system', '这次录音未获得可用转写，可以重新尝试。');
-  } else if (kind === 'help') add('system', `查看帮助：${HELP_LABELS[input.kind]}`);
+    else add('system', attempt?.technicalError==='PREVIEW_LIMIT'?'本次录音因演练额度耗尽未能识别，已有进度保留。':'这次录音未获得可用转写，可以重新尝试。');
+  } else if (kind === 'help') add('system', input.kind==='voice'?`语音求助：${session.helpHistory.at(-1)?.question??'请帮帮我'}`:`查看帮助：${HELP_LABELS[input.kind]??'任务提示'}`);
   else if (kind === 'skip') add('system', '跳过这一步');
   else if (kind === 'decide') add('system', `按钮选择：${CHOICE_LABELS[input.choice]}`);
   else if (kind === 'stop') add('system', '结束本次练习');

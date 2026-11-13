@@ -1,14 +1,17 @@
+import {workspaceLocation as location,canonicalWorkspaceHref} from './workspace-routes.js';
 import { createTeachingViews } from './workspace-teaching.js';
 import { createLearningViews } from './workspace-learning.js';
 import { createIssueViews } from './workspace-issues.js';
 import { createUsageViews } from './workspace-usage.js';
 import { createFamilyViews } from './workspace-family.js';
 import { createMaterialViews } from './workspace-materials.js';
+import {createSpeechViews} from './workspace-speech.js';
 import { createAuthoringViews } from './workspace-authoring.js';
 import { createPublicationViews } from './workspace-publication.js';
 import { createWorkspaceHomeViews } from './workspace-home.js';
-import { createDesignHelpers, singleWorkspace, usesLearningShell, pageRecovery } from './workspace-design.js';
+import { adminLinks, adminDestination, createDesignHelpers, singleWorkspace, usesLearningShell, pageRecovery } from './workspace-design.js';
 import { accountGuidance } from './workspace-guidance.js';
+import {renderWorkspaceHelp,safeHelpReturn} from './workspace-help.js';
 const app = document.querySelector('#app');
 const path = location.pathname;
 const identityChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('speaking-workspace-identity') : null;
@@ -32,7 +35,7 @@ function el(tag, attrs = {}, ...children) {
   for (const [key, value] of Object.entries(attrs)) {
     if (key.startsWith('on')) node.addEventListener(key.slice(2).toLowerCase(), value);
     else if (key === 'class') node.className = value;
-    else if (value !== undefined && value !== null) node.setAttribute(key, value);
+    else if (value !== undefined && value !== null) node.setAttribute(key, key==='href'?canonicalWorkspaceHref(value):value);
   }
   node.append(...children.filter(value => value !== null && value !== undefined)); return node;
 }
@@ -205,27 +208,33 @@ function identityPicker(){
 }
 function shell() {
   const access = current(); const nav = el('nav', { 'aria-label': '工作台导航' });
+  const helpQuery=new URLSearchParams(location.search),inHelp=path==='/account'&&helpQuery.get('view')==='help';
+  const helpHref=`/account?view=help&returnTo=${encodeURIComponent(inHelp?safeHelpReturn(helpQuery.get('returnTo')):location.pathname+location.search)}`;
   if(usesLearningShell(ctx,path)){
     const practicing=new URLSearchParams(location.search).has('session');
     const familyView=path==='/learn'&&new URLSearchParams(location.search).get('view')==='children'||!ctx.memberships.some(x=>x.membership.roles.includes('student'))&&ctx.guardianLinks?.length>0;
-    const identity=disclosure(`${familyView?'家长':'学生'} · ${familyView?ctx.username:access?.membership.displayName||ctx.username}`,
+    const identityLabel=`${familyView?'家长':'学生'} · ${familyView?ctx.username:access?.membership.displayName||ctx.username}`;
+    const identity=disclosure(practicing?'更多':identityLabel,
       p(familyView?'按机构与孩子分别查看':access?.tenant.name??'选择学习机构'),...(ctx.memberships.some(x=>x.membership.roles.includes('student'))?[el('a',{href:'/workspaces'},'我的学习')]:[]),...(ctx.guardianLinks?.length?[el('a',{href:'/learn?view=children'},'孩子的学习')]:[]),el('a',{href:'/account'},'账号设置'),el('a',{href:'/workspaces'},'切换身份与机构'),
-      button('退出登录',async()=>{await api('/api/account/logout',{method:'POST',body:{}});location.assign('/login');},'secondary small'));
+      el('a',{href:helpHref,target:inHelp?undefined:'_blank',rel:'noopener','aria-current':inHelp?'page':undefined},inHelp?'使用帮助':'使用帮助（新页面）'),button('退出登录',async()=>{await api('/api/account/logout',{method:'POST',body:{}});location.assign('/login');},'secondary small'));
     identity.classList.add('identity-menu');
+    if(practicing)identity.querySelector('.disclosure-body').prepend(p(identityLabel,'eyebrow'));
     const main=el('main',{id:'main',class:'learning-main'}),logo=brand();logo.href=familyView?'/learn?view=children':'/learn';
-    app.replaceChildren(el('div',{class:'learning-shell'},el('header',{class:'learning-header'},logo,el('div',{class:'actions'},identity,practicing?el('a',{href:'/learn',class:'exit-practice'},'退出练习'):path!=='/learn'?el('a',{href:familyView?'/learn?view=children':'/learn',class:'exit-practice'},familyView?'孩子的学习':'回到练习'):null)),main));
+    const header=practicing?el('header',{class:'learning-header practice-header'},el('a',{href:'/learn',class:'exit-practice'},'← 返回我的练习'),p('口语练习','practice-header-title'),identity):el('header',{class:'learning-header'},logo,el('div',{class:'actions'},identity,path!=='/learn'?el('a',{href:familyView?'/learn?view=children':'/learn',class:'exit-practice'},familyView?'孩子的学习':'回到练习'):null));
+    app.replaceChildren(el('div',{class:`learning-shell${practicing?' is-practice-shell':''}`},header,main));
     return main;
   }
   const studioQuery=new URLSearchParams(location.search);
   if(studioQuery.get('view')==='authoring'&&['course','draft','job'].some(key=>studioQuery.has(key))){const main=el('main',{id:'main',class:'studio-main'});app.replaceChildren(el('div',{class:'studio-shell'},main));return main;}
   const area=workspaceArea(),home=area?`/workspaces?area=${area}`:'/workspaces';
-  const links = [[home, '我的工作台'], ...(ctx.isPlatformAdmin ? [['/admin?view=authoring','课程制作'],['/admin?view=review','审核发布'],['/admin?view=published','课程库'],['/admin?view=materials','材料库'],['/admin','机构管理'],['/admin?view=models','平台设置']] : []), ...(access ? linksFor(access) : []),...(ctx.guardianLinks?.length?[['/learn?view=children','孩子的学习']]:[]), ['/account', '账号设置']];
-  const selectedAdminView=new URLSearchParams(location.search).get('intent')==='create-course'?'authoring':new URLSearchParams(location.search).get('view')??'tenants';
-  const adminDestination=['review','published'].includes(selectedAdminView)?`/admin?view=${selectedAdminView}`:['authoring','courses','issues','legacy'].includes(selectedAdminView)?'/admin?view=authoring':['models','usage'].includes(selectedAdminView)?'/admin?view=models':selectedAdminView==='materials'?'/admin?view=materials':'/admin';
-  for (const [url, title] of links) {
-    const selected=path==='/admin'&&url.startsWith('/admin')?url===adminDestination:path===url.split('?')[0];
+  const links = [[home, '我的工作台'], ...(ctx.isPlatformAdmin ? adminLinks : []), ...(access ? linksFor(access) : []),...(ctx.guardianLinks?.length?[['/learn?view=children','孩子的学习']]:[]), ['/account', '账号设置']];
+  const destination=adminDestination(new URLSearchParams(location.search));
+  for (const [url, title, group] of links) {
+    if(group)nav.append(el('p',{class:'nav-group-label'},group));
+    const selected=inHelp?false:path==='/admin'&&url.startsWith('/admin')?url===destination:path===url.split('?')[0];
     nav.append(el('a',{href:url,'aria-current':selected?'page':undefined},title));
   }
+  nav.append(el('a',{href:helpHref,target:inHelp?undefined:'_blank',rel:'noopener','aria-current':inHelp?'page':undefined},inHelp?'使用帮助':'使用帮助（新页面）'));
   const main = el('main', { id: 'main', class: 'main' });
   app.replaceChildren(el('div', { class: 'shell' }, el('aside', { class: 'sidebar' }, brand(), nav,
     el('div', { class: 'identity' }, p(`账号 · ${ctx.username}`), button('退出登录', async () => { await api('/api/account/logout', { method: 'POST', body: {} }); location.assign('/login'); }, 'secondary small'))),
@@ -274,13 +283,12 @@ function inviteList(items, prefix, refresh) {
 }
 async function admin(main) {
   const adminView=new URLSearchParams(location.search).get('view')??'tenants';
-  const courseArea=['authoring','courses','review','published','issues','legacy'].includes(adminView);
-  const tabs=courseArea&&adminView==='authoring'?[]:courseArea?[['authoring','全部课程'],['review','审核与待发布'],['published','已发布'],['issues','课程问题'],['legacy','历史课程']]:['models','usage'].includes(adminView)?[['models','模型与制作设置'],['usage','机构服务额度']]:[];
-  if(tabs.length)main.append(el('nav',{class:'subnav','aria-label':courseArea?'课程管理':'平台设置'},...tabs.map(([view,label])=>el('a',{href:`/admin?view=${view}`,'aria-current':view===(adminView==='courses'?'authoring':adminView)?'page':undefined},label))));
+  if(['published','legacy'].includes(adminView))main.append(el('nav',{class:'subnav','aria-label':'课程库范围'},... [['published','已发布课时'],['legacy','历史课程']].map(([view,label])=>el('a',{href:`/admin?view=${view}`,'aria-current':view===adminView?'page':undefined},label))));
   if(adminView==='materials')return materialViews.view(main);
   if(adminView==='courses'&&['versions','availability'].includes(new URLSearchParams(location.search).get('courseView')))return learningViews.platform(main);
   if(['authoring','courses'].includes(adminView))return authoringViews.view(main);
   if(adminView==='models')return authoringViews.modelView(main);
+  if(adminView==='speech')return speechViews.platform(main);
   if(adminView==='issues')return issueViews.view(main);
   if(['review','published'].includes(adminView))return publicationViews.view(main);
   if(adminView==='usage'){main.append(p('这里管理机构的学生练习与服务额度。','form-note'),el('a',{href:'/admin?view=models&usage=1'},'查看课程制作 token 用量'));return createUsageViews({el,p,field,form,section,heading,api,render,notice,dateText}).platform(main);}
@@ -382,6 +390,8 @@ async function organization(main) {
   main.append(el('div', { class: 'split' }, el('div', { class: 'member-list' }, list, pending), create));
 }
 async function account(main) {
+  const query=new URLSearchParams(location.search);
+  if(query.get('view')==='help')return renderWorkspaceHelp({el,p,section,heading},main,ctx,query);
   document.title='账号设置 · 开口小伙伴';
   main.classList.add('account-main');
   const guidance=accountGuidance(ctx);
@@ -395,9 +405,10 @@ async function account(main) {
     section('修改密码',p('保存后，其他设备上的登录会退出。当前设备可继续使用。'), form('保存新密码', [
     field('原密码', 'currentPassword', { type: 'password', autocomplete: 'current-password', maxlength: '128' }), field('新密码', 'newPassword', { type: 'password', autocomplete: 'new-password', minlength: '12', maxlength: '128', hint: '12—128 位，建议使用不易被猜中的短句。' }), field('再次输入新密码', 'confirmation', { type: 'password', autocomplete: 'new-password', minlength: '12', maxlength: '128' }),
   ], async (data, node) => { if (data.newPassword !== data.confirmation) throw new Error('两次输入的新密码不一致。'); await api('/api/account/password', { method: 'POST', body: { currentPassword: data.currentPassword, newPassword: data.newPassword } }); node.reset(); ctx = await api('/api/workspace/context'); notice('密码已更新，其他登录设备已退出。'); })),
-    help);
+    help,el('a',{href:'/account?view=help&returnTo=%2Faccount',target:'_blank',rel:'noopener'},'查看使用帮助（新页面）'));
 }
 async function renderPage() {
+  speechViews.clear();
   materialViews.clear();
   authoringViews.clear();
   learningViews.clear();
@@ -451,12 +462,14 @@ const homeViews=createWorkspaceHomeViews({el,p,section,heading,api,dateText});
 const learningViews=createLearningViews({issues:issueViews,el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText});
 const materialViews=createMaterialViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText});
 const publicationViews=createPublicationViews({issues:issueViews,el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText});
+const speechViews=createSpeechViews({el,p,button,field,form,section,heading,api,render,notice});
 const authoringViews=createAuthoringViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,publication:publicationViews,noteActor:()=>ctx?.username});
 const familyViews=createFamilyViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,authLayout,getContext:()=>ctx,setContext:value=>{ctx=value;}});
 const teachingViews=createTeachingViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,learningViews,familyViews});
 window.addEventListener('pagehide',()=>familyViews.clear());
 window.addEventListener('pagehide',()=>materialViews.clear());
 window.addEventListener('pagehide',()=>authoringViews.clear());
+window.addEventListener('pagehide',()=>speechViews.clear());
 window.addEventListener('hashchange',()=>{
   if(!['/join','/family-join'].includes(path))return;
   const token=new URLSearchParams(location.hash.slice(1)).get('token');

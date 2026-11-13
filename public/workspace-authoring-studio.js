@@ -1,8 +1,22 @@
+import {workspaceLocation as location,canonicalWorkspaceHref} from './workspace-routes.js';
+import {createAuthoringNavigation,authoringSteps,withAuthoringReturn} from './authoring-navigation.js';
 // Compose existing authoring controls without changing their API or permission checks.
-export function createAuthoringStudio({el,p,button,api}) {
-  const selections=new Map(),notes=new Map();
-  function mount(root,{key,title,subtitle,activities=[],cards=[],assistant=[],records=[],summary,revisionForm,backHref,sourceURL,preview,review,art,artStep,artReady=false,workflowStage=1,onActivity}) {
+import {teachingActivities,revisionScopeValue} from './course-structure.js';
+export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
+  const selections=new Map(),activitySelections=new Map(),notes=new Map();let closeNavigation=()=>{};
+  function mount(root,{key,title,subtitle,activities=[],cards=[],assistant=[],records=[],information=[],checks=[],help=[],voiceSettings,headerActions=[],reviewControls,workflow,context,summary,revisionForm,stateVersion,backHref,sourceURL,preview,review,art,artStep,previewStep,onStage,artReady=false,workflowStage=1,onActivity,revisionIndex}) {
+    closeNavigation();
     const original=[...root.children];
+    const query=new URLSearchParams(location.search),detail=['checks','production'].includes(query.get('details'))?query.get('details'):null;
+    const href=changes=>{const q=new URLSearchParams(location.search);for(const [name,value]of Object.entries(changes))value==null?q.delete(name):q.set(name,value);return canonicalWorkspaceHref(`${location.pathname}?${q}`);};
+    let restoring=true;
+    const navigation=createAuthoringNavigation({key,actor:detail?undefined:noteActor?.(),revision:stateVersion,onLocation:()=>updateLinks()});closeNavigation=navigation.close;
+    const savedLocation=navigation.read();
+    if(artStep&&savedLocation.step>=0)workflowStage=savedLocation.step===2&&!artReady?1:savedLocation.step;
+    const savedScene=activities.findIndex(a=>a.id===savedLocation.scene);if(savedScene>=0)selections.set(key,savedScene);
+    if(savedScene>=0&&savedLocation.activity)activitySelections.set(`${key}:${savedScene}`,savedLocation.activity==='all'?null:savedLocation.activity);
+    const returnHref=href({details:null}),checksHref=href({details:'checks'}),lessonInfoHref=href({details:'production'}),helpHref=href({help:'1'});
+    const courseInfoHref=withAuthoringReturn(context?.curriculumId?`${location.pathname}?view=authoring&curriculum=${encodeURIComponent(context.curriculumId)}&section=production`:lessonInfoHref,href({details:null,returnTo:null}),location.pathname);
     cards.forEach((card,index)=>{const tasks=activities[index]?.package?.tasks??[];if(tasks.length)card.querySelector('.member-head')?.after(p(`学生：${[...new Set(tasks.map(t=>t.learnerRoleZh))].join('、')} · AI：${[...new Set(tasks.map(t=>t.partnerRoleZh))].join('、')}`,'studio-role'));});
     for(const card of cards)for(const task of card.querySelectorAll('.course-review-task')){
       const title=task.querySelector('h4'),example=task.querySelector('.course-review-goal .course-english');
@@ -16,19 +30,73 @@ export function createAuthoringStudio({el,p,button,api}) {
       task.replaceChildren(title,...(entry?[p(entry.textContent,'course-english studio-partner-entry')]:[]),...(example?[example]:[]),el('details',{class:'disclosure studio-task-detail'},el('summary',{},'查看情境、对话与学生帮助'),body));
     }
     root.classList.add('authoring-studio');
-    const header=el('header',{class:'studio-header'},el('a',{href:backHref,class:'studio-back'},'返回课程'),el('div',{},el('h1',{},title),p(subtitle??'课程制作工作台','form-note')));
+    root.classList.toggle('is-revision-view',!!revisionIndex);
+    const header=el('header',{class:'studio-header'},el('a',{href:backHref,class:'studio-back'},context?.curriculumId?'返回课时目录':'返回课程'),el('div',{class:'studio-course-identity'},context?.curriculumTitle?p(context.curriculumTitle,'studio-parent-course'):null,el('h1',{},title),p(subtitle??'课程制作工作台','form-note')));
+    const breadcrumb=el('nav',{class:'studio-breadcrumb','aria-label':'当前位置'},el('a',{href:`${location.pathname}?view=authoring`},'课程制作'),el('span',{'aria-hidden':'true'},'/'),el('a',{href:backHref},context?.curriculumTitle??'课时目录'),el('span',{'aria-hidden':'true'},'/'),el('span',{'aria-current':'page',title},`课时：${title}`));
+    const headerTools=el('div',{class:'studio-header-actions'},...(voiceSettings?[voiceSettings]:[]),...headerActions);
+    if(checks.length)headerTools.append(el('a',{class:'button-link secondary studio-checks-link',href:checksHref},'检查详情'));
+    const informationHost=el('section',{class:'studio-detail-content'},...information);
+    if(information.length||context?.curriculumId)headerTools.append(el('a',{class:'button-link secondary studio-information-link',href:courseInfoHref},context?.curriculumId?'课程制作信息':'课时制作明细'));
+    headerTools.append(el('a',{class:'button-link secondary studio-help-link',href:helpHref,target:'_blank',rel:'noopener','aria-label':'制作帮助（新页面）'},'制作帮助'));
+    if(headerTools.children.length)header.append(headerTools);
+    function updateLinks(){
+      const source=href({details:null,returnTo:null});
+      headerTools.querySelector('.studio-checks-link')?.setAttribute('href',href({details:'checks'}));
+      headerTools.querySelector('.studio-information-link')?.setAttribute('href',withAuthoringReturn(courseInfoHref,source,location.pathname));
+      headerTools.querySelector('.studio-help-link')?.setAttribute('href',href({help:'1'}));
+      extras?.querySelector('.studio-lesson-information-link')?.setAttribute('href',href({details:'production'}));
+    }
+    function saveLocation(){if(restoring||detail||!artStep)return;const i=selections.get(key)??0;navigation.save({step:authoringSteps[workflowStage],scene:activities[i]?.id,activity:activitySelections.get(`${key}:${i}`)??'all'});}
     const structure=el('div',{class:'studio-structure'}),material=el('div',{class:'studio-material-list',hidden:''}),canvas=el('div',{class:'studio-canvas'}),editor=el('div',{class:'studio-editor'}),source=el('div',{class:'studio-source',hidden:''}),reviewHost=el('div',{class:'studio-review',hidden:''});
     const artHost=el('div',{class:'studio-art',hidden:''});
     const activityButtons=[],status=p('','form-note');status.setAttribute('role','status');
-    const choose=index=>{selections.set(key,index);artHost.hidden=true;source.hidden=true;reviewHost.hidden=true;editor.hidden=false;cards.forEach((card,i)=>card.hidden=i!==index);activityButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));status.textContent=activities[index]?`当前活动：${activities[index].title}`:'课程制作中';onActivity?.(activities[index]?.id);};
-    activities.forEach((a,i)=>{const control=button(`${i+1}. ${a.title}`,()=>choose(i),'secondary studio-activity');activityButtons.push(control);structure.append(control);});
-    if(!activities.length)structure.append(p('课程准备好后，活动会出现在这里。','form-note'));
-    const left=el('aside',{class:'studio-left','aria-label':'课程结构与材料'}),outlineTab=button('课程结构',()=>switchTab(false),'secondary'),sourceTab=button('材料',()=>switchTab(true),'secondary');
-    function switchTab(show){artHost.hidden=true;if(!show){source.hidden=true;reviewHost.hidden=true;editor.hidden=false;}structure.hidden=show;material.hidden=!show;outlineTab.setAttribute('aria-pressed',String(!show));sourceTab.setAttribute('aria-pressed',String(show));}
-    left.append(el('div',{class:'studio-tabs'},outlineTab,sourceTab),structure,material);switchTab(false);
+    let compose;
+    const activityNodes=i=>[...cards[i].querySelectorAll('.scene-stage,.course-review-task')];
+    function showActivity(i,id){
+      if(revisionIndex)return;
+      const nodes=activityNodes(i),saved=activitySelections.has(`${key}:${i}`)?activitySelections.get(`${key}:${i}`):nodes[0]?.getAttribute('data-teaching-activity')??0,candidate=id===null?null:id??saved,selected=candidate===null||nodes.some((node,n)=>String(node.getAttribute('data-teaching-activity')??n)===String(candidate))?candidate:nodes[0]?.getAttribute('data-teaching-activity')??0;
+      activitySelections.set(`${key}:${i}`,selected);
+      nodes.forEach((node,n)=>{node.hidden=selected!==null&&String(selected)!==String(node.getAttribute('data-teaching-activity')??n);});
+      stageButtons.forEach(b=>{if(b.dataset.scene===String(i)&&b.dataset.activity===String(selected))b.setAttribute('aria-current','location');else b.removeAttribute('aria-current');});
+      const toggle=cards[i].querySelector('.studio-reading-toggle');if(toggle)toggle.textContent=selected===null?'按活动查看':'查看本课时全部内容';
+      activityButtons.forEach(b=>b.setAttribute('aria-pressed',String(selected===null&&b.dataset.scene===String(i))));
+      saveLocation();
+    }
+    const stageButtons=[];
+    const choose=index=>{selections.set(key,index);artHost.hidden=true;source.hidden=true;reviewHost.hidden=true;editor.hidden=false;cards.forEach((card,i)=>card.hidden=i!==index);activityButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));if(cards[index])showActivity(index);status.textContent=revisionIndex?'本次修改内容':activities[index]?`本课情境：${activities[index].title}`:'课程制作中';onActivity?.(activities[index]?.id);};
+    activities.forEach((a,i)=>{
+      const control=button(activities.length>1?`情境 ${i+1} · ${a.title}`:'本课时全部内容',()=>{choose(i);setStage(0);showActivity(i,null);},'secondary studio-activity');control.dataset.scene=String(i);activityButtons.push(control);structure.append(control);
+      if(!revisionIndex&&activityNodes(i).length){
+        const toggle=button('查看本课时全部内容',()=>showActivity(i,activitySelections.get(`${key}:${i}`)===null?(activityNodes(i)[0]?.getAttribute('data-teaching-activity')??0):null),'quiet-button studio-reading-toggle');
+        cards[i].querySelector('.member-head')?.after(toggle);
+        const roles=cards[i].querySelector('.scene-role-overview');if(roles){const details=el('details',{class:'disclosure studio-roles-summary'},el('summary',{},'查看本课人物与关系'));details.append(roles);cards[i].append(details);}
+      }
+      const list=el('nav',{class:'studio-teaching-activities','aria-label':`${a.title}的教学活动`});
+      const contents=teachingActivities(a.package);if(!contents.length)contents.push(...(a.package?.tasks??[]).map((t,n)=>({id:n,title:t.titleZh,legacy:true})));
+      for(const [n,s]of contents.entries()){
+        const target=()=>s.legacy?activityNodes(i)[n]:[...cards[i].querySelectorAll('.scene-stage')].find(node=>node.getAttribute('data-teaching-activity')===s.id);
+        const item=button(`活动 ${n+1} · ${s.title}`,()=>{choose(i);setStage(0);showActivity(i,s.id);status.textContent=`教学活动 ${n+1} · ${s.title}`;target()?.scrollIntoView({block:'start'});target()?.focus({preventScroll:true});},'quiet-button studio-teaching-activity');
+        item.dataset.scene=String(i);item.dataset.activity=String(s.id);
+        stageButtons.push(item);list.append(item);
+        if(revisionForm){
+          const edit=button('修改这个活动',()=>{
+            const scope=revisionForm.querySelector('[name=targetActivity]');scope.value=revisionScopeValue(a.id,s.legacy?null:s.id);scope.dispatchEvent(new Event('input',{bubbles:true}));
+            const custom=revisionForm.querySelector('input[type="radio"][value="custom"]');if(custom){custom.checked=true;custom.dispatchEvent(new Event('change',{bubbles:true}));custom.dispatchEvent(new Event('input',{bubbles:true}));}
+            if(compose)compose.open=true;revisionForm.scrollIntoView({block:'nearest'});revisionForm.querySelector('textarea')?.focus();
+          },'secondary small teaching-activity-edit');const heading=target()?.querySelector('h4');if(heading){const row=el('div',{class:'studio-activity-heading'});heading.after(row);row.append(heading,edit);}
+        }
+      }
+      if(list.children.length)structure.append(list);
+    });
+    if(revisionIndex)structure.append(revisionIndex);
+    else if(!activities.length)structure.append(p('课程准备好后，教学活动会出现在这里。','form-note'));
+    const left=el('aside',{class:'studio-left','aria-label':'课程结构与材料'}),outlineTab=button(revisionIndex?'本次改动':'课程结构',()=>switchTab(false),'secondary'),sourceTab=button('材料',()=>switchTab(true),'secondary');
+    function switchTab(show,restore=true){artHost.hidden=true;if(!show){source.hidden=true;reviewHost.hidden=true;editor.hidden=false;if(restore)setStage(workflowStage);}structure.hidden=show;material.hidden=!show;outlineTab.setAttribute('aria-pressed',String(!show));sourceTab.setAttribute('aria-pressed',String(show));}
+    left.append(el('div',{class:'studio-tabs'},outlineTab,sourceTab),structure,material);switchTab(false,false);
     let materialLoaded=false;
     if(sourceURL)material.append(button('查看本课引用材料',async()=>{
       artHost.hidden=true;editor.hidden=true;reviewHost.hidden=true;source.hidden=false;
+      if(artStep)artStep.hidden=true;if(previewStep)previewStep.hidden=true;
       if(materialLoaded)return;
       source.replaceChildren(p('正在读取材料…'));
       try{const record=await api(sourceURL),saved=record.source??record;if(!root.isConnected)return;
@@ -41,34 +109,41 @@ export function createAuthoringStudio({el,p,button,api}) {
       }catch(error){source.replaceChildren(p(error.message,'error'));}
     },'secondary'));
     else material.append(p('材料来源记录在制作记录中。','form-note'));
-    if(summary)structure.append(el('details',{class:'disclosure studio-summary'},el('summary',{},'整课目标与说明'),summary));
-    editor.append(...cards);canvas.append(editor,source,reviewHost,artHost);
-    const right=el('aside',{class:'studio-assistant','aria-label':'制作助手'},el('h2',{},'制作助手'),p('在这里处理问题、提出修改并确认采用。','form-note'),...assistant);
+    if(summary)structure.append(el('details',{class:'disclosure studio-summary'},el('summary',{},'课时目标与说明'),summary));
+    editor.append(...cards);canvas.append(editor,source,reviewHost,artHost,...(artStep?[artStep]:[]),...(previewStep?[previewStep]:[]));
+    // Exceptional tasks stay visible above the work area; no permanent third column.
+    const right=el('section',{class:'studio-assistant','aria-label':'需要处理的事项'},...assistant);
+    right.hidden=!assistant.length;canvas.prepend(right);
     if(revisionForm){
+      const storageKey=noteActor?.()?`speaking-authoring-input:${noteActor()}:${location.pathname}:${current?.()?.tenant?.id??'platform'}:${key}:${stateVersion??'job'}`:null;
+      let saved={};try{if(storageKey)saved=JSON.parse(sessionStorage.getItem(storageKey)??'{}')??{};}catch{}
+      const persist=()=>{if(storageKey)try{const values={};for(const input of revisionForm.querySelectorAll('textarea,input,select'))if(input.name&&(input.type!=='radio'||input.checked))values[input.name]=input.value;sessionStorage.setItem(storageKey,JSON.stringify(values));}catch{}};
       // actionPanel normally moves the real submit into its dialog footer.
       const launcher=root.querySelector('#authoring-revision-panel');
       const submit=launcher?.querySelector('button[type="submit"]');
       if(submit){submit.removeAttribute('form');revisionForm.append(submit);}
       for(const input of revisionForm.querySelectorAll('textarea,input,select')){
-        const cacheKey=`${key}:${input.name}`;
+        const cacheKey=`${storageKey??`${key}:${stateVersion??'job'}`}:${input.name}`;
         if(input.type==='radio'){
+          if(!notes.has(cacheKey)&&typeof saved[input.name]==='string')notes.set(cacheKey,saved[input.name]);
           if(notes.has(cacheKey))input.checked=notes.get(cacheKey)===input.value;
-          input.addEventListener('input',()=>{if(input.checked)notes.set(cacheKey,input.value);});
+          input.addEventListener('input',()=>{if(input.checked)notes.set(cacheKey,input.value);persist();});
         }else{
+          if(!notes.has(cacheKey)&&typeof saved[input.name]==='string')notes.set(cacheKey,saved[input.name]);
           if(notes.has(cacheKey))input.value=notes.get(cacheKey);
-          input.addEventListener('input',()=>notes.set(cacheKey,input.value));
+          input.addEventListener('input',()=>{notes.set(cacheKey,input.value);persist();});
         }
       }
       [...revisionForm.querySelectorAll('input[type="radio"]')].find(input=>input.checked)?.dispatchEvent(new Event('change',{bubbles:true}));
-      right.append(el('section',{class:'studio-compose'},el('h3',{},'处理意见并修改'),revisionForm));
+      compose=el('details',{class:'disclosure studio-compose'},el('summary',{},'处理意见并修改'),revisionForm);canvas.append(compose);
       // Keep the existing focus entry used by simulation and review feedback.
       const focus=button('提出修改意见',()=>{
         const custom=revisionForm.querySelector('input[type="radio"][value="custom"]');
         if(custom){custom.checked=true;custom.dispatchEvent(new Event('change',{bubbles:true}));custom.dispatchEvent(new Event('input',{bubbles:true}));}
-        revisionForm.scrollIntoView({block:'nearest'});revisionForm.querySelector('textarea')?.focus();
+        compose.open=true;revisionForm.scrollIntoView({block:'nearest'});revisionForm.querySelector('textarea')?.focus();
       },'secondary');
       const bridge=el('div',{id:'authoring-revision-panel',hidden:''},focus);
-      right.append(bridge);
+      canvas.append(bridge);
     }
     for(const launcher of [...right.querySelectorAll('.panel-launcher')]){
       const dialog=launcher.querySelector('dialog');if(!dialog)continue;
@@ -76,20 +151,32 @@ export function createAuthoringStudio({el,p,button,api}) {
       const submit=dialog.querySelector('.panel-footer button[type="submit"]');if(submit&&forms.length===1){submit.removeAttribute('form');forms[0].append(submit);}
       launcher.replaceWith(el('details',{class:'disclosure studio-handoff',...(new URLSearchParams(location.search).get('handoff')==='review'?{open:''}:{})},el('summary',{},launcher.querySelector('button')?.textContent??'核对课程'),...body.children));
     }
-    const reviewButton=button('审核与发布',async()=>{artHost.hidden=true;if(review){editor.hidden=true;source.hidden=true;reviewHost.hidden=false;const controls=records.find(n=>n.id==='course-submit-review');reviewHost.replaceChildren(...(controls?[controls]:[]));try{await review(reviewHost);}catch(error){reviewHost.replaceChildren(p(error.message,'error'));}return;}extras.open=true;const target=root.querySelector('#course-submit-review');target?.scrollIntoView({block:'start'});target?.focus();},'secondary');
+    const controls=reviewControls??records.find(n=>n.id==='course-submit-review');
+    let reviewLoaded=false,reviewLoading=false;
+    const reviewContent=el('div',{class:'studio-review-evidence'});if(controls)reviewHost.append(controls);reviewHost.append(reviewContent);
+    const reviewButton=button('审核与发布',async()=>{artHost.hidden=true;editor.hidden=true;source.hidden=true;reviewHost.hidden=false;if(review&&!reviewLoaded&&!reviewLoading){reviewLoading=true;reviewContent.replaceChildren(p('正在读取审核信息…','form-note'));try{reviewContent.replaceChildren();await review(reviewContent);reviewLoaded=true;}catch(error){reviewContent.replaceChildren(p(error.message,'error'),button('重新读取审核信息',()=>reviewButton.click(),'secondary'));}finally{reviewLoading=false;}}},'secondary');
     reviewButton.dataset.studioReview='true';
-    if(!review&&!records.some(n=>n.id==='course-submit-review')){reviewButton.disabled=true;reviewButton.title='课程工作稿生成后可审核与发布';}
+    if(!review&&!controls){reviewButton.disabled=true;reviewButton.title='课程工作稿生成后可审核与发布';}
     const toolbar=el('div',{class:'studio-toolbar'},status,el('div',{class:'actions'},...(art?[button('插画与头像',async()=>{editor.hidden=true;source.hidden=true;reviewHost.hidden=true;artHost.hidden=false;await art(artHost);},'secondary')]:[]),reviewButton,...(preview?[button('学生体验',()=>preview(activities[selections.get(key)??0]),'')]:[])));
     let flow;const flowButtons=[];
+    const nextStep=button('下一步：配图与声音',()=>{const target=workflowStage===0?1:3;if(target===3){setStage(3);return reviewButton.click();}setStage(target);},'primary');
+    const actionBar=el('div',{class:'studio-actionbar','aria-label':'课时制作操作'},...(revisionForm?[button('修改课时',()=>{compose.open=true;revisionForm.scrollIntoView({block:'nearest'});revisionForm.querySelector('textarea')?.focus();},'secondary')]:[]),nextStep);
     function setStage(stage){
       workflowStage=stage;root.classList.toggle('is-art-step',stage===1);if(artStep)artStep.hidden=stage!==1;
-      if(artStep)header.querySelector('.form-note').textContent=`${(subtitle??'工作稿').split(' · ')[0]} · ${['课程内容',artReady?'配图已确认':'待确认配图','待正式预演','审核与发布'][stage]}`;
-      flowButtons.forEach((b,index)=>{b.setAttribute('aria-current',index===stage?'step':'false');b.classList.toggle('is-complete',index<stage);});
+      root.classList.toggle('studio-focus-stage',!!artStep&&stage!==0);left.hidden=!!artStep&&stage!==0;
+      nextStep.hidden=!artStep||!(stage===0||stage===2&&workflow?.verification?.ready);
+      nextStep.textContent=stage===0?'下一步：配图与声音':'核对并提交审核';
+      actionBar.hidden=!revisionForm&&nextStep.hidden;
+      if(previewStep)previewStep.hidden=stage!==2;
+      if(artStep||previewStep){editor.hidden=stage!==0;source.hidden=true;artHost.hidden=true;reviewHost.hidden=stage!==3;}
+      else if(stage!==3&&!reviewHost.hidden){reviewHost.hidden=true;editor.hidden=false;}
+      if(!detail)onStage?.(stage);
+      saveLocation();
+      flowButtons.forEach((b,index)=>{b.setAttribute('aria-current',index===stage?'step':'false');b.classList.toggle('is-complete',workflow?.steps?.[index]?.complete===true);b.dataset.complete=String(workflow?.steps?.[index]?.complete===true);});
     }
     if(artStep){
-      const tools=el('div',{class:'studio-assistant-tools'},...right.children);right.replaceChildren(artStep,tools);
-      flow=el('nav',{class:'studio-flow','aria-label':'课程制作步骤'},...['课程内容','配图确认','正式预演','审核与发布'].map((label,index)=>{
-        const item=button(el('span',{},el('span',{class:'studio-flow-number'},String(index+1)),el('strong',{},label),p(['编辑与确认课程内容','确认本课的场景与人物配图','按正式流程完整演练','审核通过后发布课程'][index],'form-note')),()=>{
+      flow=el('nav',{class:'studio-flow','aria-label':'课程制作步骤'},...['课时内容','配图与声音','正式预演','审核与发布'].map((label,index)=>{
+        const item=button(el('span',{},el('span',{class:'studio-flow-number'},String(index+1)),el('strong',{},label),p(['编辑与确认课程内容','确认图片，核对人物声音','按角色查看进度并完整演练','审核通过后发布课程'][index],'form-note')),()=>{
           if(index===0){choose(selections.get(key)??0);setStage(0);}
           else if(index===1){choose(selections.get(key)??0);setStage(1);artStep.querySelector('h2')?.focus();}
           else if(index===2&&artReady){choose(selections.get(key)??0);setStage(2);}
@@ -101,13 +188,24 @@ export function createAuthoringStudio({el,p,button,api}) {
       flowButtons[3].dataset.studioReview='true';
       root.classList.add('has-art-flow');setStage(workflowStage);
     }
-    const extras=el('details',{class:'disclosure studio-records'},el('summary',{},'检查、审核与制作记录'),el('div',{class:'studio-record-body'},...records));
-    root.replaceChildren(header,flow??toolbar,el('div',{class:'studio-layout'},left,canvas,right),extras);
+    const extras=el('details',{class:'disclosure studio-records'},el('summary',{},'版本与操作记录'),el('div',{class:'studio-record-body'},...records.filter(n=>n!==controls)));
+    root.replaceChildren(el('div',{class:'studio-navigation'},breadcrumb,header,flow??toolbar),el('div',{class:'studio-layout'},left,canvas),actionBar,extras);
     choose(Math.min(selections.get(key)??0,Math.max(cards.length-1,0)));
     // Unclassified controls must remain reachable, never silently discard a recovery action.
-    const retained=new Set([header,toolbar,left,canvas,right,extras,...records,...assistant,...cards,summary]);
-    for(const node of original)if(!root.contains(node)&&!retained.has(node)&&node.querySelector?.('form,button,a')&&!node.matches('.page-heading,.course-steps,a,#authoring-revision-panel')&&!node.querySelector('#authoring-revision-panel')&&!(revisionForm&&node.contains(revisionForm)))extras.lastElementChild.append(node);
-    return{setStage,updateArtReady(ready){artReady=ready;if(flowButtons[2]){flowButtons[2].disabled=!ready;flowButtons[2].title=ready?'进入正式预演':'请先确认配图，或明确选择本课暂不配图。';}if(workflowStage===1)setStage(1);},get activity(){return activities[selections.get(key)??0];}};
+    const retained=new Set([header,toolbar,left,canvas,right,extras,...records,...information,...checks,...help,...assistant,...cards,summary,voiceSettings,controls]);
+    for(const node of original)if(!root.contains(node)&&!retained.has(node)&&node.querySelector?.('form,button,a')&&!node.matches('.page-heading,.course-steps,a,#authoring-revision-panel')&&!node.querySelector('#authoring-revision-panel')&&!(revisionForm&&node.contains(revisionForm)))informationHost.append(node);
+    if(informationHost.children.length&&!headerTools.querySelector('.studio-information-link'))headerTools.append(el('a',{class:'button-link secondary studio-information-link',href:courseInfoHref},context?.curriculumId?'课程制作信息':'课时制作明细'));
+    if(informationHost.children.length)extras.lastElementChild.append(el('a',{class:'button-link secondary studio-lesson-information-link',href:lessonInfoHref},'查看课时制作明细'));
+    if(detail){
+      root.classList.add('studio-detail-page');const label=detail==='checks'?'课时检查详情':'课时制作明细';document.title=`${label} · ${title}`;
+      root.replaceChildren(el('header',{class:'studio-detail-heading'},el('a',{href:returnHref},'← 返回课时工作区'),el('h1',{},label),p(title,'form-note')),
+        el('nav',{class:'actions','aria-label':'相关页面'},el('a',{href:courseInfoHref},context?.curriculumId?'课程制作信息':'课时制作明细'),el('a',{href:helpHref,target:'_blank',rel:'noopener','aria-label':'制作帮助（新页面）'},'制作帮助')),
+        detail==='checks'?el('section',{class:'studio-detail-content'},...checks):informationHost);
+      return{isDetailPage:true};
+    }
+    restoring=false;setStage(workflowStage);updateLinks();navigation.restoreScroll();
+    if(workflowStage===3&&(review||controls))void reviewButton.click();
+    return{setStage,showReview:()=>{setStage(3);return reviewButton.click();},updateWorkflow(value){workflow=value;const suffix=(subtitle??'').split(' · ').slice(2).join(' · ');header.querySelector('.studio-course-identity>.form-note').textContent=`工作稿 ${value.revision??''} · ${value.label}${suffix?' · '+suffix:''}`;setStage(workflowStage);},showTeachingActivity(activityId,stageId){const index=activities.findIndex(a=>a.id===activityId);if(index<0)return;choose(index);setStage(0);showActivity(index,stageId);const target=[...cards[index].querySelectorAll('.scene-stage')].find(n=>n.getAttribute('data-teaching-activity')===stageId);target?.scrollIntoView({block:'start'});target?.focus({preventScroll:true});},updateArtReady(ready){artReady=ready;if(workflow?.steps?.[1])workflow.steps[1].complete=ready;if(flowButtons[2]){flowButtons[2].disabled=!ready;flowButtons[2].title=ready?'进入正式预演':'请先确认配图，或明确选择本课暂不配图。';}setStage(workflowStage);},get activity(){return activities[selections.get(key)??0];}};
   }
-  return {mount};
+  return {mount,clear(){closeNavigation();closeNavigation=()=>{};}};
 }

@@ -83,7 +83,8 @@ test('I4 发布、布置、持久化练习及机构边界',async t=>{
   });
   await t.test('短时会话到期不恢复进行中状态，新任务请求可开始；旧登录撤销立即拒绝',async()=>{
     const active=await start();clock+=duration();assert.equal((await learning.get(p,active.id)).status,'stopped');
-    const next=await start();assert.notEqual(next.id,active.id);await learning.stop(p,next.id);
+    const next=await start();assert.notEqual(next.id,active.id);const stopped=await learning.stop(p,next.id);
+    assert.equal(stopped.status,'stopped');assert.ok(stopped.taskProgress);assert.ok(stopped.availability);assert.ok(Array.isArray(stopped.feedback));
     const peerLogin=await f.signIn(f.student),auth=await f.auth.session(peerLogin.headers);await f.database.query('INSERT INTO speaking.workspace_sessions VALUES($1,$2)',[auth.session.id,f.alpha.id]);
     await f.database.query('DELETE FROM speaking.auth_sessions WHERE id=$1',[auth.session.id]);await rejects(learning.list({...p,sessionId:auth.session.id}),'LOGIN_REQUIRED');
   });
@@ -156,9 +157,9 @@ test('I4 HTTP 认证、当前机构、CSRF、共享设备及生产默认关闭',
   assert.equal((await request('/api/platform/courses/versions')).status,403);
   assert.match((await request('/learn')).headers.get('permissions-policy'),/microphone=\(self\)/u);
   const authorLogin=await f.signIn(f.platform);
-  const authoringPage=await request('/admin?view=authoring&course=sample',{cookie:authorLogin.cookie});
+  const authoringPage=await request('/admin/authoring/lessons/sample',{cookie:authorLogin.cookie});
   assert.equal(authoringPage.status,200);assert.equal(authoringPage.headers.get('permissions-policy'),'microphone=(self), camera=(), geolocation=()');await authoringPage.arrayBuffer();
-  const settingsPage=await request('/admin?view=models',{cookie:authorLogin.cookie});
+  const settingsPage=await request('/admin/models',{cookie:authorLogin.cookie});
   assert.equal(settingsPage.status,200);assert.equal(settingsPage.headers.get('permissions-policy'),'microphone=(), camera=(), geolocation=()');await settingsPage.arrayBuffer();
   const station=await l.teaching.createStation(f.teacher.id,f.alpha.id,l.group.id,f.studentMember.id),cookie=`speaking_station=${station.token}`;
   const stationCtx=await (await request('/api/station/context',{cookie})).json();

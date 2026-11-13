@@ -17,7 +17,7 @@ function fixture(t,{writable=true,failOnce=false}={}){
 }
 
 test('在原页面打开整课设置，取消不写入，保存明确启用并回到原入口',async t=>{
-  const f=fixture(t);await f.launch.click();let dialog=f.main.querySelector('dialog');assert.equal(dialog.open,true);assert.match(dialog.textContent,/做客课程.*所有小节共用.*留在当前页面/);assert.equal(f.calls.length,1);
+  const f=fixture(t);await f.launch.click();let dialog=f.main.querySelector('dialog');assert.equal(dialog.open,true);assert.match(dialog.textContent,/做客课程.*所有课时共用.*留在当前页面/);assert.equal(f.calls.length,1);
   await walkView(dialog).find(n=>n.tagName==='BUTTON'&&n.textContent==='取消').click();assert.equal(f.main.querySelector('dialog'),null);assert.equal(f.calls.length,1);
   await f.launch.click();dialog=f.main.querySelector('dialog');const mode=dialog.querySelector('[name=artEnabled]');mode.value='on';mode.dispatchEvent({type:'change'});assert.match(dialog.textContent,/自动补齐缺少的图片候选/);
   await dialog.querySelector('form').work({artEnabled:'on',artStyleId:'warm-storybook-v1',artAvatarKB:'20',artBackgroundKB:'300'});

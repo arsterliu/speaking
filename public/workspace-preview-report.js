@@ -1,11 +1,14 @@
+import {goalResultLabel,goalResultCounts,goalResultSummary} from './practice-results.js';
+import {teachingActivities} from './course-structure.js';
 import {messageLabel} from './dialogue-label.js';
 
 export function previewEvidence(view,activity) {
   const pkg=activity?.package,definitions=pkg?.turns?pkg.turns.filter(t=>t.speakerRoleId===view.learnerRoleId).map(t=>({id:t.id,...t.goal,help:{...t.goal.help,example:t.text}})):(pkg?.tasks??[]).flatMap(t=>t.goals),feedback=view.feedback??[];
   const source=view.completionEvidence??definitions.map(g=>({id:g.id,title:g.labelZh,completed:false,evidence:[],help:0}));
-  const goals=source.map(g=>{const attempts=new Set((g.evidence??[]).map(e=>e.attemptId).filter(Boolean));return {...g,evidence:g.evidence??[],
+  const activities=view.teachingActivities??teachingActivities(pkg,view.learnerRoleId);
+  const goals=source.map(g=>{const attempts=new Set((g.evidence??[]).map(e=>e.attemptId).filter(Boolean)),stage=activities.find(a=>a.goals.some(item=>item.id===g.id));return {...g,teachingActivityId:stage?.id,teachingActivityTitle:stage?.title,evidence:g.evidence??[],
     example:definitions.find(d=>d.id===g.id)?.help?.example??null,feedback:feedback.filter(f=>attempts.has(f.attemptId))};});
-  return {goals,feedback,completed:goals.filter(g=>g.completed).length,spoken:view.outcome?.spoken??0,
+  return {goals,activities,feedback,completed:goals.filter(g=>g.completed).length,spoken:view.outcome?.spoken??0,
     pending:feedback.filter(f=>f.status==='pending').length,obtained:feedback.filter(f=>f.status==='succeeded').length,
     notRequested:feedback.filter(f=>f.status==='not_requested').length,unavailable:feedback.filter(f=>!['succeeded','pending','not_requested'].includes(f.status)).length};
 }
@@ -13,7 +16,7 @@ export function previewEvidence(view,activity) {
 // The report reads the same saved session as student practice; changing sections
 // never submits a turn, calls a model, or marks a verification complete.
 export function createPreviewReport(ui,{view,activity,revision,status,state={},onFeedback,onShowContent,onReplay,canReplay,onReplayPartner,onRequestReview,reviewBusy=false,reviewNotice=''}={}) {
-  const {el,p,button}=ui,data=previewEvidence(view,activity),root=el('section',{class:'preview-report','aria-label':'活动预演报告'});
+  const {el,p,button}=ui,data=previewEvidence(view,activity),root=el('section',{class:'preview-report','aria-label':'整课预演报告'});
   const sections=[['overview','验证总览'],['expression','表达建议'],['goals','目标证据'],['speech','语音反馈'],['dialogue','完整对话']];
   state.section??='overview';
   const action=(text,work,style='secondary small')=>button(text,work,style);
@@ -24,12 +27,13 @@ export function createPreviewReport(ui,{view,activity,revision,status,state={},o
   };
   const goalLink=g=>action(`核对目标：${g.title}`,()=>navigate('goals',{goalId:g.id}),'report-text-action');
   const findGoal=()=>data.goals.find(g=>g.id===state.goalId)??data.goals[0];
-  const labelStatus=g=>g.completed?'已达成':'未达成';
+  const labelStatus=goalResultLabel;
   function heading(title,description){const h=el('h3',{class:'report-section-title',tabindex:'-1'},title);h.dataset.focus=`report-heading-${title}`;return el('header',{class:'report-section-header'},h,description?p(description,'form-note'):null);}
   function speechLink(f){return action('查看这次表达的发音反馈',()=>navigate('speech',{attemptId:f.attemptId}),'report-text-action');}
   function overview(){
     const successful=data.goals.filter(g=>g.completed),needs=data.goals.filter(g=>!g.completed),low=data.feedback.find(f=>f.status==='succeeded'&&f.words?.some(w=>w.review)),helped=data.goals.find(g=>g.help>0);
     const positives=el('section',{class:'report-card report-positive'},el('h3',{},'已观察到的表现'),
+      view.resultVersion===1?p(goalResultSummary(goalResultCounts(data.goals))):null,
       p(successful.length?`${successful.length} 个沟通目标已有完成证据。`:data.spoken||view.outcome?.written?'本次表达已保留，可逐项核对目标是否达成。':'本次没有提交表达，暂不评价学习表现。'));
     for(const g of successful.slice(0,2))positives.append(el('article',{class:'report-finding'},el('strong',{},g.title),g.evidence.at(-1)?p(g.evidence.at(-1).inputMode==='audio'?'语音识别文本 · 自动识别，可能有误':'本次文字表达','eyebrow'):null,
       g.evidence.at(-1)?p(g.evidence.at(-1).text,'report-quote'):null,goalLink(g)));
@@ -41,18 +45,22 @@ export function createPreviewReport(ui,{view,activity,revision,status,state={},o
     if(!data.spoken)attention.append(el('article',{class:'report-finding'},p('本次未提交语音表达；文字成果保留，语音识别和发音反馈仍需录音验证。'),action('查看语音验证情况',()=>navigate('speech'),'report-text-action')));
     if(data.pending||data.feedback.some(f=>!['succeeded','pending'].includes(f.status)))attention.append(el('article',{class:'report-finding'},p('部分发音反馈仍在处理或未完成。缺少反馈不代表发音有问题。'),action('核对反馈状态',()=>navigate('speech'),'report-text-action')));
     if(!attention.querySelector('article'))attention.append(p('暂未发现额外的练习关注点。请结合课程目标、人物关系和完整对话完成教学审核。'),action('核对完整对话',()=>navigate('dialogue'),'report-text-action'));
-    return el('div',{},heading('先看结果，再核对证据','点击结论下的入口，直接查看它所依据的目标或表达。'),
+    return el('div',{},heading('先看结果，再核对证据','整课一份总结；具体目标和表达关联到对应的教学活动。'),
+      data.activities.length?el('section',{class:'report-card report-activity-overview'},el('h3',{},'课内活动回顾'),...data.activities.map((a,i)=>{
+        const goals=data.goals.filter(g=>g.teachingActivityId===a.id);
+        return el('article',{class:'report-activity-row'},el('strong',{},`活动 ${i+1} · ${a.title}`),p(goals.length?`${goals.filter(g=>g.completed).length} / ${goals.length} 个目标已达成`:'本角色没有回复目标'),goals[0]?action('查看活动目标',()=>navigate('goals',{goalId:goals.find(g=>!g.completed)?.id??goals[0].id}),'report-text-action'):null);
+      })):null,
       el('div',{class:'report-overview-grid'},positives,attention),
       el('section',{class:'report-card report-expression-summary'},el('h3',{},'这次回复可以怎样更好'),
         p(reviewBusy?'正在结合扮演角色和实际回复准备表达建议。':view.languageReview?.status==='ready'?view.languageReview.items.length?`有 ${view.languageReview.items.length} 条重点表达建议，可对照原话查看推荐表达和原因。`:view.languageReview.reviewedAttempts===0?'本次没有可用的英文回复供分析。':'本次没有发现需要明确修改的表达，不为凑数替换正确说法。':view.languageReview?.status==='unavailable'?'本次表达建议未能完成，原回复与完成证据保留。':'本次尚未生成表达建议。'),action('查看表达建议',()=>navigate('expression'),'report-text-action')),
       !status.passed?el('section',{class:'report-card report-missing'},el('h3',{},'待补验证'),...status.missing.map(text=>p(text))):null,
-      el('p',{class:'report-boundary'},'本报告记录本次活动仿真；课程是否适合教学，仍需制作与审核人员结合材料和全部活动判断。'));
+      el('p',{class:'report-boundary'},'本报告记录本次完整情境预演；课程是否适合教学，仍需结合材料和全部课内活动判断。'));
   }
   function expression(){
     const review=view.languageReview,content=el('div',{},heading('角色回复的表达建议','结合当前角色、交流对象与本次原话，给出最多三条重点建议；推荐说法不代表唯一正确答案。'));
     const incomplete=[...new Map((view.expressionAttempts??[]).filter(a=>!a.completed).map(a=>[a.target,a])).values()].slice(-3);
     for(const attempt of incomplete){const goal=data.goals.find(g=>g.id===attempt.target);if(!goal?.example)continue;
-      content.append(el('article',{class:'report-card report-content-advice'},el('h4',{},`如何回应「${goal.title}」`),attempt.dialogue?p(messageLabel({role:'user',dialogue:attempt.dialogue}),'eyebrow'):null,
+      content.append(el('article',{class:'report-card report-content-advice'},goal.teachingActivityTitle?p(`教学活动 · ${goal.teachingActivityTitle}`,'eyebrow'):null,el('h4',{},`如何回应「${goal.title}」`),attempt.dialogue?p(messageLabel({role:'user',dialogue:attempt.dialogue}),'eyebrow'):null,
         p(attempt.inputMode==='audio'?'当时的识别回复 · 可能有误':'当时的文字回复','eyebrow'),p(attempt.text,'report-quote'),
         p(goal.completed?'这次回复当时未达成目标；后续回复已经完成了该目标。':'这次回复尚未达成当时的目标，建议先回应任务要求，再补充其他内容。'),p('按这个角色完整回应，可参考','eyebrow'),p(goal.example,'report-recommended-expression'),
         p('来自课程中当前角色的示范句，可使用其他合适表达；参考句不是你当时的原话，也不会补写完成证据。','form-note'),goalLink(goal)));
@@ -66,7 +74,7 @@ export function createPreviewReport(ui,{view,activity,revision,status,state={},o
     if(!review.items?.length)content.append(el('section',{class:'report-card'},p(review.reviewedAttempts===0?'本次没有可用的英文原话，暂时不能给出表达建议。':'本次没有发现需要明确修改的措辞。可以保留符合角色和目标的原说法。')));
     for(const item of review.items??[]){const goal=data.goals.find(g=>g.id===item.target||g.evidence.some(e=>e.attemptId===item.attemptId));
       content.append(el('article',{class:'report-card report-expression-card'},el('header',{class:'report-speech-heading'},el('h4',{},goal?.title??'本次回复'),el('span',{class:'report-feedback-status'},item.kind==='correction'?'表达修正':'更自然的说法')),
-        item.dialogue?p(messageLabel({role:'user',dialogue:item.dialogue}),'eyebrow'):null,
+        goal?.teachingActivityTitle?p(`教学活动 · ${goal.teachingActivityTitle}`,'eyebrow'):null,item.dialogue?p(messageLabel({role:'user',dialogue:item.dialogue}),'eyebrow'):null,
         p(item.inputMode==='audio'?'本次识别原话片段 · 识别可能有误':'本次文字回复片段','eyebrow'),p(item.original,'report-quote'),p('推荐表达','eyebrow'),p(item.better,'report-recommended-expression'),
         p('为什么这样更合适','eyebrow'),p(item.explanationZh),item.messageId?action('在完整对话中查看这次回复',()=>navigate('dialogue',{messageId:item.messageId}),'report-text-action'):null));
     }
@@ -75,9 +83,9 @@ export function createPreviewReport(ui,{view,activity,revision,status,state={},o
   function goals(){
     const g=findGoal();if(!g)return el('div',{},heading('目标证据'),p('这次记录没有可核对的目标。可以在课程内容中查看目标设计。'),onShowContent?action('查看课程内容',onShowContent):null);
     const selector=el('nav',{class:'report-goal-list','aria-label':'选择核对目标'},...data.goals.map(item=>{
-      const node=action(el('span',{},el('strong',{},item.title),el('span',{class:item.completed?'report-goal-status is-complete':'report-goal-status'},`${labelStatus(item)} · ${item.evidence.length} 次完成证据`)),()=>navigate('goals',{goalId:item.id}),'report-goal-button');node.setAttribute('aria-pressed',String(item.id===g.id));return node;
+      const node=action(el('span',{},item.teachingActivityTitle?el('small',{},item.teachingActivityTitle):null,el('strong',{},item.title),el('span',{class:item.completed?'report-goal-status is-complete':'report-goal-status'},`${labelStatus(item)} · ${item.evidence.length} 次完成证据`)),()=>navigate('goals',{goalId:item.id}),'report-goal-button');node.setAttribute('aria-pressed',String(item.id===g.id));return node;
     }));
-    const detail=el('section',{class:'report-card report-goal-detail'},heading(g.title,`${labelStatus(g)} · 用过 ${g.help??0} 次提示`),
+    const detail=el('section',{class:'report-card report-goal-detail'},g.teachingActivityTitle?p(`教学活动 · ${g.teachingActivityTitle}`,'eyebrow'):null,heading(g.title,`${labelStatus(g)} · 用过 ${g.help??0} 次提示`),
       el('div',{class:'report-example'},p('学生示范句','eyebrow'),p(g.example??'这次记录未包含对应的课程示范句。','report-example-text'),p('来自当前活动的课程设计，可接受符合目标的其他表达。','form-note')),
       el('h4',{},'本次表达'));
     if(!g.evidence.length)detail.append(p('本次尚无达成这个目标的表达证据。请在完整对话中检查尝试和引导。','form-note'),action('查看完整对话',()=>navigate('dialogue'),'report-text-action'));
@@ -86,7 +94,7 @@ export function createPreviewReport(ui,{view,activity,revision,status,state={},o
       el('div',{class:'report-inline-actions'},score?speechLink(score):e.inputMode==='audio'?p('这次表达暂未关联可用的发音反馈。','form-note'):null,
         e.messageId?action('在完整对话中查看',()=>navigate('dialogue',{messageId:e.messageId}),'report-text-action'):null)));
     }
-    if(onFeedback)detail.append(action('针对此目标提出修改',()=>onFeedback(`请核对活动「${activity?.title??view.activityTitle??''}」的目标「${g.title}」。\n课程示范句：${g.example??'请查看课程内容'}\n本次表达：${g.evidence.map(e=>e.text).join('；')||'本次没有完成证据'}\n希望调整：`),'secondary small'));
+    if(onFeedback)detail.append(action('针对此目标提出修改',()=>onFeedback(`请核对${g.teachingActivityTitle?'教学活动「'+g.teachingActivityTitle+'」':'情境「'+(activity?.title??view.activityTitle??'')+'」'}的目标「${g.title}」。\n课程示范句：${g.example??'请查看课程内容'}\n本次表达：${g.evidence.map(e=>e.text).join('；')||'本次没有完成证据'}\n希望调整：`,g.teachingActivityId),'secondary small'));
     return el('div',{},heading('逐项目标核对','把课程设计、本次表达与完成证据放在一起，避免把示范句当成学生原话。'),el('div',{class:'report-goal-layout'},selector,detail));
   }
   function speech(){
@@ -115,7 +123,7 @@ export function createPreviewReport(ui,{view,activity,revision,status,state={},o
     if(onReplayPartner)content.append(action('重听当前伙伴语音',onReplayPartner));return content;
   }
   function draw(){
-    root.replaceChildren(el('header',{class:'report-title'},el('div',{},p(`课程制作与审核${revision?` · 修订 ${revision}`:''}`,'eyebrow'),el('h2',{},'活动预演报告')),el('span',{class:`report-result ${status.passed?'is-passed':''}`},status.passed?`本次验证已通过${data.pending||data.notRequested||data.unavailable?' · 发音反馈有缺项':''}`:'本次验证未完成')),
+    root.replaceChildren(el('header',{class:'report-title'},el('div',{},p(`课程制作与审核${revision?` · 修订 ${revision}`:''}`,'eyebrow'),el('h2',{},'整课预演报告')),el('span',{class:`report-result ${status.passed?'is-passed':''}`},status.passed?`本次验证已通过${data.pending||data.notRequested||data.unavailable?' · 发音反馈有缺项':''}`:'本次验证未完成')),
       el('div',{class:'report-metrics'},...[[`${data.completed} / ${data.goals.length}`,'沟通目标'],[String(data.spoken),'语音表达'],[String(view.outcome?.written??0),'文字表达'],[String(view.outcome?.help??0),'使用提示'],[String(view.outcome?.skipped??0),'跳过目标']].map(([value,label])=>el('div',{},el('strong',{},value),p(label)))),
       el('nav',{class:'report-nav','aria-label':'预演报告内容'},...sections.map(([key,label])=>{const node=action(label,()=>navigate(key,{},false),'report-nav-button');node.dataset.focus=`report-${key}`;node.setAttribute('aria-pressed',String(state.section===key));return node;})),
       el('div',{class:'report-content'},({overview,expression,goals,speech,dialogue}[state.section]??overview)()));

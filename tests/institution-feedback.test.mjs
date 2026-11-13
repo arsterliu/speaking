@@ -56,6 +56,8 @@ test('I5 机构权益、发音反馈与教师报告',async t=>{
     await rejects(restarted.assess(p,view.id,{...input,referenceText:'I like apples.'}),'INVALID_FEEDBACK_INPUT');
     nextResult=syntheticResult({apples:34.4,bananas:16});wrong=await l.learning.assess(p,view.id,await add());
     assert.equal(wrong.words.find(w=>w.word==='bananas').review,true);assert.equal(normal.words.find(w=>w.word==='apples').review,false);
+    const summary=(await l.learning.list(p)).records.find(r=>r.id===view.id).review;
+    assert.ok(summary.words.includes('bananas'));assert.doesNotMatch(JSON.stringify(summary),/accuracy|referenceText|provider|cost/u);
     assert.equal((await usage.read(f.platform.id,f.alpha.id)).periods[0].assessmentsUsed,2);
   });
   await t.test('正常继续的表达使用原转写，不改写语法或对话记录',async()=>{

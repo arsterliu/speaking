@@ -5,7 +5,8 @@ import { createAudioCapture, MAX_RECORD_MS, MAX_RECORD_BYTES } from '../public/a
 const settle = () => new Promise(resolve => setImmediate(resolve));
 function deferred() { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 function stream() {
-  const track = new EventTarget(); track.stopped = false; track.stop = () => { track.stopped = true; };
+  const track = new EventTarget(); track.stopped = false; track.enabled = true; track.readyState = 'live';
+  track.stop = () => { track.stopped = true; track.readyState = 'ended'; };
   return { track, getTracks: () => [track] };
 }
 function fixture(overrides = {}) {
@@ -81,6 +82,68 @@ test('处理录音期间取消会使发送前的有效性检查失效；设备�
 });
 
 test('不安全页面不请求麦克风，浏览器无录音 API 时明确失败', async () => {
-  const unsafe = fixture({ secure: () => false }); await unsafe.capture.start(); assert.equal(unsafe.requests, 0); assert.match(unsafe.errors[0], /HTTPS/);
+  const unsafe = fixture({ secure: () => false }); await unsafe.capture.start(); assert.equal(unsafe.requests, 0); assert.match(unsafe.errors[0], /正式练习入口/);
   const unsupported = fixture({ mediaDevices: undefined }); await unsupported.capture.start(); assert.equal(unsupported.clips.length, 0); assert.match(unsupported.errors[0], /浏览器/);
+});
+
+test('同次练习两轮只获取一次麦克风；等待与提交期间禁用输入，每轮保持独立录音', async () => {
+  let checks=0;const f=fixture({reuseStream:true,validate:async()=>{checks++;}});
+  await f.capture.start();assert.equal(checks,2);assert.equal(f.audio.track.enabled,true);
+  f.capture.finish();await settle();
+  assert.equal(f.capture.ready,true);assert.equal(f.audio.track.enabled,false);assert.equal(f.audio.track.stopped,false);
+  const before=f.states.length;
+  await f.capture.start();assert.equal(f.requests,1);assert.equal(checks,3,'复用无需重复授权后的第二次检查，但仍检查当前访问权限');
+  assert.deepEqual(f.states.slice(before),['preparing','recording']);assert.equal(f.audio.track.enabled,true);
+  f.capture.finish();await settle();
+  assert.equal(f.recorders.length,2);assert.equal(f.clips.length,2);
+  assert.equal(await f.clips[0].blob.text(),'synthetic-audio');assert.equal(await f.clips[1].blob.text(),'synthetic-audio');
+  f.capture.cancel();assert.equal(f.audio.track.stopped,true);assert.equal(f.capture.ready,false);
+});
+
+test('复用时校验失败会释放空闲设备，不录音也不上传',async()=>{
+  let revoked=false;const f=fixture({reuseStream:true,validate:async()=>{if(revoked)throw Object.assign(Error('访问已撤回'),{status:403});}});
+  await f.capture.start();f.capture.finish();await settle();revoked=true;
+  await f.capture.start();assert.equal(f.requests,1);assert.equal(f.recorders.length,1);assert.equal(f.clips.length,1);
+  assert.equal(f.audio.track.stopped,true);assert.equal(f.capture.ready,false);assert.match(f.errors[0],/返回练习列表/);
+});
+
+test('空闲设备断开或已结束后，下次获取新设备，不影响已提交录音',async()=>{
+  for(const endedEvent of [true,false]){
+    const first=stream(),second=stream();let calls=0;
+    const f=fixture({reuseStream:true,mediaDevices:{getUserMedia:async()=>++calls===1?first:second}});
+    await f.capture.start();f.capture.finish();await settle();first.track.readyState='ended';
+    if(endedEvent)first.track.dispatchEvent(new Event('ended'));
+    await f.capture.start();assert.equal(calls,2);assert.equal(second.track.enabled,true);assert.equal(f.clips.length,1);
+    f.capture.cancel();assert.equal(second.track.stopped,true);
+  }
+});
+
+test('取消后的迟到授权与旧回调不会关闭新录音设备',async()=>{
+  const waiting=deferred(),old=stream(),next=stream();let calls=0;
+  const f=fixture({reuseStream:true,mediaDevices:{getUserMedia:()=>++calls===1?waiting.promise:Promise.resolve(next)}});
+  const pending=f.capture.start();await settle();f.capture.cancel();await f.capture.start();
+  waiting.resolve(old);await pending;
+  assert.equal(old.track.stopped,true);assert.equal(next.track.stopped,false);assert.equal(f.capture.state,'recording');
+  f.capture.finish();await settle();const stale=f.recorders[0];await f.capture.start();
+  await stale.onstop();assert.equal(next.track.enabled,true);assert.equal(next.track.stopped,false);assert.equal(f.clips.length,1);
+  f.capture.cancel();
+});
+
+test('录音处理期间结束练习只释放设备，不丢弃已经形成的提交；清理后不能复用',async()=>{
+  const waiting=deferred();let current;
+  const f=fixture({reuseStream:true,onClip:async(_,info)=>{current=info.isCurrent;await waiting.promise;}});
+  await f.capture.start();f.capture.finish();await settle();
+  assert.equal(f.audio.track.enabled,false);f.capture.releaseDevice();assert.equal(f.audio.track.stopped,true);assert.equal(current(),true);
+  waiting.resolve();await settle();assert.equal(f.capture.state,'idle');assert.equal(f.capture.ready,false);
+});
+
+test('复用录音取消、页面隐藏及设备故障均释放设备，不提交未发送片段',async()=>{
+  for(const reason of ['cancel','hidden','device']){
+    let visible=true;const f=fixture({reuseStream:true,visible:()=>visible});
+    await f.capture.start();f.capture.finish();await settle();await f.capture.start();
+    if(reason==='cancel')f.capture.cancel();
+    if(reason==='hidden'){visible=false;f.capture.finish();}
+    if(reason==='device')f.audio.track.dispatchEvent(new Event('ended'));
+    await settle();assert.equal(f.audio.track.stopped,true);assert.equal(f.clips.length,1);assert.equal(f.capture.ready,false);assert.equal(f.capture.state,'idle');
+  }
 });

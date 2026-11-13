@@ -86,6 +86,17 @@ export function createSceneCourse(input,createLegacy){
     };
     const opening=before.length?before:[{text:'Your turn.',dialogue:{...platform,addresseeRoleId:roleId,addresseeRoleZh:role.nameZh}}];
     const adapter={...core,course:{...core.course,version},availableRoles,sceneDefinition:data,sceneMode:true,selectedRoleId:roleId,
+      context:state=>{
+        const context=core.context(state),turn=own.find(t=>t.id===state.step);
+        // Only actual dialogue supplies reference/role context. Hints, examples,
+        // system notices and recovery responses must not become learner evidence.
+        const recoveryRevisions=new Set((state.attempts??[]).filter(a=>a.response?.recovery).map(a=>a.response.revision));
+        const recentDialogue=(state.conversation??[]).filter(m=>['user','assistant'].includes(m.role)&&['start','submit'].includes(m.kind)&&m.dialogue?.speakerRoleId!=='platform'
+          &&!(m.role==='assistant'&&recoveryRevisions.has(m.revision)))
+          .slice(-6).map(m=>({role:m.role,text:String(m.text).slice(0,1000),dialogue:m.dialogue}));
+        return {...context,sceneMode:true,learnerDialogue:core.learnerDialogue(state),recentDialogue,
+          ...(turn?.goal.expectedIntent==='question'?{choiceQuestion:{goalId:turn.id,text:turn.text}}:{})};
+      },
       start:opening.map(t=>t.text).join('\n'),initialDialogue:opening.at(-1).dialogue,initialDialogueTurns:opening,
       initialState:()=>({...core.initialState(),learnerRoleId:roleId}),
       actionFor:(understanding,state)=>decorate(core.actionFor(understanding,state),state),skip:state=>decorate(core.skip(state),state),

@@ -14,6 +14,7 @@ import { planFailureGuidance } from './plan-failure-guidance.mjs';
 import { readCallDiagnostic } from './authoring-call-diagnostics.mjs';
 import {curriculumArtSettings,artSettingsDTO,saveNewCurriculumArt,validateCurriculumArt,frozenArtStates} from './curriculum-art-settings.mjs';
 import {courseArtManifest} from './course-art-manifest.mjs';
+import {materialPublicationReadiness} from './material-publication-readiness.mjs';
 const within=tx=>({query:(...a)=>tx.query(...a),transaction:fn=>fn(tx)});
 const hash=v=>createHash('sha256').update(stableJson(v)).digest('hex');
 const pending=['queued','running'],resumable=['waiting_service','interrupted','unknown','failed'];
@@ -54,7 +55,8 @@ export function createAuthoringBatches(database,{materials,models,authoring,auto
   function requirements(input){const r={ageNotes:text(input.ageNotes??'',300,true),abilityNotes:text(input.abilityNotes??'',500,true),goal:text(input.goal??'',500,true),minutes:input.minutes??10};requireValue(Number.isInteger(r.minutes)&&r.minutes>=3&&r.minutes<=30,'BATCH_INVALID','每课建议时长为3—30分钟。');return r;}
   function jobDTO(j,available=true,source){return{id:j.id,status:j.status,stage:j.stage,completedSegments:j.cursor,totalSegments:j.segment_count,baseRevision:j.base_revision,reason:j.status==='waiting_service'?(j.reason?.includes('token')?j.reason:'制作暂不可用，已完成片段保留。请核对服务状态后继续。'):j.reason,retryMayInvoke:!!j.active_call,candidate:available?j.outputs.candidate??null:null,diff:available?j.outputs.diff??null:null,...(available&&source&&j.stage==='synthesize'&&j.outputs.failedResponse&&['failed','queued','running','waiting_service'].includes(j.status)?{recovery:{attempts:j.outputs.repair?.attempts??0,maximum:maximumPlanRepairs,feedback:j.feedback??'',issues:planRepairIssues(j.outputs.failedResponse,source)}}:{})};}
   async function createPlan(actor,tenant,input){
-    shape(input,['requestId','materialId','revision','pages','ageNotes','abilityNotes','goal','minutes','title','curriculumId','preparationId','artSettings']);uuid(input.requestId);uuid(input.materialId);if(input.artSettings!==undefined)validateCurriculumArt(input.artSettings);const req=requirements(input),fingerprint=hash(input);
+    shape(input,['requestId','materialId','revision','pages','ageNotes','abilityNotes','goal','minutes','title','curriculumId','preparationId','artSettings','confirmedTokenBudget']);uuid(input.requestId);uuid(input.materialId);if(input.artSettings!==undefined)validateCurriculumArt(input.artSettings);const req=requirements(input),fingerprint=hash(input);
+    if(input.confirmedTokenBudget!==undefined)requireValue(Array.isArray(input.pages)&&input.pages.length>0,'BATCH_INVALID','请明确本次已核对的分析页码。');
     const result=await database.transaction(async tx=>{const ctx=await scope(tx,actor,tenant);requireValue(ctx.writable,'BATCH_UNAVAILABLE','机构服务暂不可用。',409);await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`batch-plan:${actor}:${input.requestId}`]);const old=(await tx.query('SELECT * FROM speaking.authoring_plans WHERE created_by=$1 AND request_id=$2',[actor,input.requestId])).rows[0];if(old){requireValue(old.owner_tenant_id===tenant&&old.fingerprint===fingerprint,'REQUEST_CONFLICT','本次材料或要求已改变。',409);return{id:old.id};}
       const m=await local(tx).get(actor,tenant,input.materialId);requireValue(m.revision===input.revision&&m.state==='active'&&m.allowAdapt,'BATCH_CHANGED','来源已变化或不可制作，请重新打开材料。',409);requireValue(m.pageCount>0&&m.pageCount<=batchLimits.pages,'BATCH_CAPACITY',`本次来源最多${batchLimits.pages}页，请确认解析已完成。`);
       let preparation;
@@ -66,13 +68,14 @@ export function createAuthoringBatches(database,{materials,models,authoring,auto
         text(input.title,160);
       }
       const allPages=Array.from({length:m.pageCount},(_,i)=>i+1),requested=pageNumbers(input.pages??allPages,allPages),ready=m.pages.filter(p=>requested.includes(p.number)&&p.state==='ready'&&!p.excluded&&!Object.hasOwn(p,'candidateText'));requireValue(ready.length,'BATCH_INVALID','请先准备至少一页可用材料。');
-      if(preparation)requireValue(ready.length===requested.length,'MATERIAL_INCOMPLETE','所选页面尚未准备好或有待核对文字，请返回材料调整范围。',409);
+      if(preparation||input.confirmedTokenBudget!==undefined)requireValue(ready.length===requested.length,'MATERIAL_INCOMPLETE','所选页面尚未准备好或有待核对文字，请返回材料调整范围。',409);
       const sizes=new Map((await tx.query('SELECT id,octet_length(bytes)::int AS size FROM speaking.material_previews WHERE material_id=$1',[m.id])).rows.map(r=>[r.id,r.size]));const chunks=[];let chunk=[];
       for(const page of ready){const size=sizes.get(page.previewId)??0;requireValue((page.text?.length??0)<=30000&&size<=8*1024*1024,'BATCH_CAPACITY','单页超过模型容量，请先整理或分卷。');if(chunk.length&&(chunk.length===6||chunk.reduce((n,p)=>n+(p.text?.length??0),0)+(page.text?.length??0)>30000||chunk.reduce((n,p)=>n+(sizes.get(p.previewId)??0),0)+size>8*1024*1024)){chunks.push(chunk);chunk=[];}chunk.push(page);}if(chunk.length)chunks.push(chunk);
-      const policy=(await tx.query('SELECT * FROM speaking.authoring_policy WHERE id=1')).rows[0];
+      const policy=(await tx.query('SELECT * FROM speaking.authoring_policy WHERE id=1 FOR SHARE')).rows[0];
+      if(input.confirmedTokenBudget!==undefined)requireValue(Number.isSafeInteger(input.confirmedTokenBudget)&&input.confirmedTokenBudget===policy.default_token_budget,'BATCH_BUDGET_CHANGED','默认分析预算已变化，请重新核对本次分析。',409);
       const frozen=[];for(const c of chunks){const s=await local(tx).select(actor,tenant,m.id,{requestId:randomUUID(),revision:m.revision,pages:c.map(p=>p.number)});frozen.push({selectionId:s.id,pages:c.map(p=>p.number)});}
       const snapshot={materialId:m.id,title:m.title,bookTitle:m.bookTitle,revision:m.revision,visibility:m.visibility,requestedPages:requested,readyPages:ready.map(p=>p.number),pages:ready.map(p=>({number:p.number,characters:p.text?.length??0,imageBytes:sizes.get(p.previewId)??0,hasImage:!!p.previewId})),unready:requested.filter(n=>!ready.some(p=>p.number===n)).map(n=>{const p=m.pages.find(x=>x.number===n);return{page:n,reason:p?.excluded?'已排除':p&&Object.hasOwn(p,'candidateText')?'文字候选待核对':'尚未准备好'};}),chunks:frozen};
-      const id=randomUUID(),jobId=randomUUID(),config=await configs(tx),budgetId=await createTokenBudget(tx,{actor,tenant,kind:'plan'});
+      const id=randomUUID(),jobId=randomUUID(),config=await configs(tx),budgetId=await createTokenBudget(tx,{actor,tenant,kind:'plan',limit:policy.default_token_budget});
       let curriculumId=input.curriculumId;
       if(curriculumId){const c=(await tx.query('SELECT * FROM speaking.authoring_curricula WHERE id=$1 AND owner_tenant_id IS NOT DISTINCT FROM $2::uuid AND ($3::boolean OR created_by=$4)',[uuid(curriculumId),tenant,ctx.canManage,actor])).rows[0];requireValue(c&&c.material_id===m.id,'BATCH_NOT_FOUND','课程不存在或材料不匹配。',404);requireValue(input.artSettings===undefined,'ART_CHANGED','已有课程请在课程图片设置中调整，不随重新分析覆盖。',409);}
       else{curriculumId=randomUUID();await tx.query('INSERT INTO speaking.authoring_curricula(id,owner_tenant_id,created_by,material_id,title) VALUES($1,$2,$3,$4,$5)',[curriculumId,tenant,actor,m.id,text(input.title??m.title,160)]);await saveNewCurriculumArt(tx,curriculumId,actor,input.artSettings);}
@@ -80,6 +83,10 @@ export function createAuthoringBatches(database,{materials,models,authoring,auto
       await tx.query('INSERT INTO speaking.authoring_plan_jobs(id,plan_id,actor_id,request_id,fingerprint,config_snapshot,limits) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)',[jobId,id,actor,input.requestId,fingerprint,JSON.stringify(config),JSON.stringify({})]);if(preparation)await tx.query("UPDATE speaking.material_course_preparations SET status='planned',plan_id=$2,excluded_pages=$3::jsonb,reason=NULL,updated_at=now() WHERE id=$1",[preparation.id,id,JSON.stringify(allPages.filter(n=>!requested.includes(n)))]);await audit(tx,ctx,'plan_created',id,{pages:requested.length,...(preparation?{preparationId:preparation.id}:{})});return{id,jobId,curriculumId};
     });kick();return result;
   }
+  async function setup(actor,tenant){return database.transaction(async tx=>{
+    const ctx=await scope(tx,actor,tenant),policy=(await tx.query('SELECT default_token_budget FROM speaking.authoring_policy WHERE id=1')).rows[0];
+    return {analysisTokenBudget:policy.default_token_budget,writable:ctx.writable};
+  });}
   async function list(actor,tenant){return database.transaction(async tx=>{
     const ctx=await scope(tx,actor,tenant);
     const rows=(await tx.query(`SELECT p.*,c.title AS curriculum_title,j.status,j.stage,j.cursor,COALESCE(jsonb_array_length(r.proposal->'lessons'),0) AS lesson_count FROM speaking.authoring_plans p JOIN speaking.authoring_curricula c ON c.id=p.curriculum_id
@@ -122,7 +129,7 @@ export function createAuthoringBatches(database,{materials,models,authoring,auto
       item.ready=states.filter(c=>['unreviewed','reviewable','pending','approved','published'].includes(c.state)).length;
       item.status=item.state==='canceled'?'canceled':item.working?'working':item.needsAttention?'needs_attention':item.ready===item.total?'ready':'saved';
     }
-    return{artSettings:available?artSettingsDTO(await curriculumArtSettings(tx,p.curriculum_id)):null,courseProgress:progress,otherLessons,planHistory,productionHistory,milestones:available?planProgressMilestones(jobs,p.source_snapshot.chunks.length):[],timeline:available?planProgressTimeline(jobs,progressCalls):[],budget:await tokenBudget(tx,p.budget_id),canManageBudget:ctx.canManage,id:p.id,curriculumId:p.curriculum_id,title:p.curriculum_title,source:{materialId:p.material_id,revision:p.source_snapshot.revision,bookTitle:p.source_snapshot.bookTitle,requestedPages:p.source_snapshot.requestedPages,unready:p.source_snapshot.unready},sourceAvailable:available,sourceChanged:changed,canCreateBatch:ctx.writable&&available&&state==='active',revision:p.revision,requirements:p.requirements,proposal:available?r?.proposal??null:null,jobs:jobViews,models:(await authoringModelState(tx,jobs[0]?.config_snapshot??{},['understand'])).state,currentPlan:related?.id!==id?related:null,writable:ctx.writable&&available,maxCourses:max};});}
+    return{publicationReadiness:await materialPublicationReadiness(tx,{materialId:p.material_id,revision:p.source_snapshot.revision,tenant,actor,canManage:ctx.canManage,sourceValid:available}),artSettings:available?artSettingsDTO(await curriculumArtSettings(tx,p.curriculum_id)):null,courseProgress:progress,otherLessons,planHistory,productionHistory,milestones:available?planProgressMilestones(jobs,p.source_snapshot.chunks.length):[],timeline:available?planProgressTimeline(jobs,progressCalls):[],budget:await tokenBudget(tx,p.budget_id),canManageBudget:ctx.canManage,id:p.id,curriculumId:p.curriculum_id,title:p.curriculum_title,source:{materialId:p.material_id,revision:p.source_snapshot.revision,bookTitle:p.source_snapshot.bookTitle,requestedPages:p.source_snapshot.requestedPages,unready:p.source_snapshot.unready},sourceAvailable:available,sourceChanged:changed,canCreateBatch:ctx.writable&&available&&state==='active',revision:p.revision,requirements:p.requirements,proposal:available?r?.proposal??null:null,jobs:jobViews,models:(await authoringModelState(tx,jobs[0]?.config_snapshot??{},['understand'])).state,currentPlan:related?.id!==id?related:null,writable:ctx.writable&&available,maxCourses:max};});}
   async function updateArtSettings(actor,tenant,id,input){
     shape(input,['requestId','version','enabled','styleId','limits']);uuid(input.requestId);
     const value=validateCurriculumArt({enabled:input.enabled,styleId:input.styleId,limits:input.limits});
@@ -292,5 +299,5 @@ return result;});}
   function kick(){if(!autoRun||closed||busy||timer)return;timer=setTimeout(()=>{timer=null;running=(async()=>{while(!closed&&await runNext()){} })().catch(()=>{});},30);timer.unref();}
   const poll=autoRun?setInterval(kick,5000):null;poll?.unref();if(autoRun)kick();
   async function close(){closed=true;clearInterval(poll);clearTimeout(timer);for(const c of controllers.values())c.abort();await running;}
-  return{createPlan,list,getPlan,updateBudget,updateArtSettings,revisePlan,adoptPlan,jobAction,createBatch,getBatch,cancelBatch,resumeCourse,runNext,recover,close};
+  return{createPlan,setup,list,getPlan,updateBudget,updateArtSettings,revisePlan,adoptPlan,jobAction,createBatch,getBatch,cancelBatch,resumeCourse,runNext,recover,close};
 }

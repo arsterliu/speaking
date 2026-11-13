@@ -3,7 +3,7 @@ import {createCurriculumArtSettings,artSettingsSavedMessage} from './curriculum-
 
 export function createArtConfirmation(ui){
   const {el,p,button,field,form,api}=ui,images=createArtImages(ui);
-  async function mount(host,endpoint,{activities=[],onPreview=()=>{},onChange=()=>{},onContinue=()=>{},onTrial=()=>{}}={}){
+  async function mount(host,endpoint,{activities=[],roleControl,onPreview=()=>{},onChange=()=>{},onContinue=()=>{},onTrial=()=>{}}={}){
     const settingsPanels=createCurriculumArtSettings(ui);
     const controller=new AbortController(),choices=new Map(),choiceVersions=new Map(),regenerations=new Map(),openReplacements=new Set();let data,timer,busy=false,refreshing=false,sequence=0,failures=0,selectedActivity=activities[0]?.id,closed=false;
     const connected=()=>!closed&&host.isConnected;
@@ -75,6 +75,7 @@ export function createArtConfirmation(ui){
       if(s.reuseCount>1)text.append(p(`本小节 ${s.reuseCount} 处共用`,'form-note'));
       const thumbnail=asset?images.picture(asset,load,{name:slotName(s),background:s.kind==='background'}):p(active?'生成中':'暂无图片','art-confirm-empty');
       const row=el('div',{class:'art-confirm-row'},el('div',{class:'art-confirm-row-main'},check,thumbnail,text));
+      if(s.kind==='avatar'&&roleControl){row.classList.add('has-role-sound');row.append(roleControl(s));}
       const others=s.uses?.some(use=>{try{return JSON.parse(use.key)[0]===selectedActivity;}catch{return false;}});
       if(activities.length>1&&s.activityId!==selectedActivity&&!others)row.hidden=true;
       if(!data.editable)return row;
@@ -137,7 +138,7 @@ export function createArtConfirmation(ui){
     function dispose(){closed=true;clearTimeout(timer);controller.abort();settingsPanels.clear();}
     try{const updated=await api(endpoint,{signal:controller.signal});if(connected()){status.textContent='自动生成的是候选，确认采用后才会用于学生练习。';receive(updated);}}
     catch(error){if(connected()){status.textContent=error.message;actions.replaceChildren(button('重新读取配图',async()=>{try{const updated=await api(endpoint,{signal:controller.signal});if(connected()){status.textContent='配图已读取，请确认当前选择。';receive(updated);}}catch(e){if(connected())status.textContent=e.message;}},'secondary'));}}
-    return{dispose,selectActivity(id){selectedActivity=id;if(data)paint();},get data(){return data;}};
+    return{dispose,refreshRoles(){if(data&&connected())paint();},selectActivity(id){selectedActivity=id;if(data)paint();},get data(){return data;}};
   }
   return{mount};
 }

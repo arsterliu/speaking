@@ -11,6 +11,7 @@ import { assertPublicationUsable } from './course-publication.mjs';
 import { selectActivities,materializeActivities,assignmentHash,readTaskActivities,taskProgress,publicationAvailability } from './learning-activities.mjs';
 import { readCourseUpdate } from './course-updates.mjs';
 import {courseDialogueIssues} from './course-dialogue-checks.mjs';
+import {teachingProgress} from '../public/course-structure.js';
 
 export const within = tx => ({ query: (...args) => tx.query(...args), transaction: work => work(tx) });
 export function learningId(value) { requireValue(typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(value),'INVALID_ID','标识无效。'); return value; }
@@ -37,7 +38,8 @@ export const courseRuntimeHash = runtimeHash;
 export const legacyCourseRuntimeHash = '0460d04f719dc8caa00009d8a3f756de3f3384c2fd838ae7610e51f7cf137226';
 export const preRoleCourseRuntimeHash = 'c4723a51e695dd532f87a8153b575d63f2a4c59f4bba278c44bd4dea29badb65';
 export const preSpeechCourseRuntimeHash = '532beee687ae5f5967d8ee8cbdbdb8a7d12748537c9a0266295aa0c177020404';
-export const isCourseRuntimeCompatible = (hash, legacy = false, preRoles = false) => hash === runtimeHash || hash === preSpeechCourseRuntimeHash || legacy && hash === legacyCourseRuntimeHash || preRoles && hash === preRoleCourseRuntimeHash;
+export const preVoiceSettingsRuntimeHash='265934047e6a8f66e2c3ac75b14b773a475d16e4877f99595deafaeb78c71291';
+export const isCourseRuntimeCompatible = (hash, legacy = false, preRoles = false) => hash === runtimeHash || hash === preVoiceSettingsRuntimeHash || hash === preSpeechCourseRuntimeHash || legacy && hash === legacyCourseRuntimeHash || preRoles && hash === preRoleCourseRuntimeHash;
 export function createLearningCatalog(database,{courses=createCourses(),now=Date.now}={}) {
   const transaction=work=>database.transaction(work);
   const tenantService=tx=>createTenantService(within(tx),{now});
@@ -134,8 +136,9 @@ export function createLearningCatalog(database,{courses=createCourses(),now=Date
       const task=(await tx.query('SELECT * FROM speaking.learning_tasks WHERE tenant_id=$1 AND id=$2',[tenant,learningId(taskId)])).rows[0];requireValue(task,'TASK_NOT_FOUND','任务不存在。',404);await group(tx,actor,tenant,task.class_id,false,scope);
       const feedback=(await tx.query('SELECT a.* FROM speaking.learning_assessments a JOIN speaking.learning_sessions s ON s.tenant_id=a.tenant_id AND s.id=a.session_id WHERE s.tenant_id=$1 AND s.task_id=$2 ORDER BY a.created_at',[tenant,taskId])).rows;
       const activities=await readTaskActivities(tx,tenant,taskId);
-      const rows=(await tx.query(`SELECT m.display_name AS "studentName",m.id AS "studentId",s.id,s.activity_id,s.status,s.started_at AS "startedAt",s.public_view AS result FROM speaking.task_recipients r JOIN speaking.memberships m ON m.tenant_id=r.tenant_id AND m.id=r.student_id LEFT JOIN speaking.learning_sessions s ON s.tenant_id=r.tenant_id AND s.task_id=r.task_id AND s.student_id=r.student_id AND s.content_deleted_at IS NULL WHERE r.tenant_id=$1 AND r.task_id=$2 ORDER BY m.display_name,s.started_at DESC`,[tenant,taskId])).rows;
-      return rows.map(row=>{
+      const rows=(await tx.query(`SELECT m.display_name AS "studentName",m.id AS "studentId",s.id,s.activity_id,s.status,s.started_at AS "startedAt",s.public_view AS result,v.definition AS course_definition FROM speaking.task_recipients r JOIN speaking.memberships m ON m.tenant_id=r.tenant_id AND m.id=r.student_id LEFT JOIN speaking.learning_sessions s ON s.tenant_id=r.tenant_id AND s.task_id=r.task_id AND s.student_id=r.student_id AND s.content_deleted_at IS NULL LEFT JOIN speaking.course_versions v ON v.id=s.version_id WHERE r.tenant_id=$1 AND r.task_id=$2 ORDER BY m.display_name,s.started_at DESC`,[tenant,taskId])).rows;
+      return rows.map(({course_definition,...row})=>{
+        if(row.result&&course_definition?.kind==='oral')Object.assign(row.result,teachingProgress(JSON.parse(course_definition.packageSource),row.result));
         if(row.status==='active'&&row.result?.expiresAt<=now()) {row.status='stopped';row.result.status='stopped';row.result.response.audioUrl=null;}
         return {...row,activityTitle:activities.find(a=>a.id===row.activity_id)?.title,...(task.publication_id?{taskProgress:taskProgress(activities,rows.filter(r=>r.studentId===row.studentId&&r.id),now())}:{}),feedback:feedback.filter(a=>a.session_id===row.id).map(a=>feedbackDto(a,now()))};
       });

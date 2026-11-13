@@ -96,3 +96,18 @@ export function createDesignHelpers({el,p}) {
   }
   return {disclosure,icon,searchableList,confirmAction,actionPanel};
 }
+
+export const adminLinks=[
+  ['/admin?view=authoring','课程制作','内容管理'],
+  ['/admin?view=review','审核发布'],['/admin?view=published','课程库'],
+  ['/admin?view=issues','问题反馈'],['/admin?view=materials','材料库'],
+  ['/admin','机构与服务','机构运营'],['/admin?view=usage','服务额度'],
+  ['/admin?view=models','模型与制作预算','系统设置'],['/admin?view=speech','音色设置']
+];
+export function adminDestination(query){
+  const view=query.get('intent')==='create-course'?'authoring':query.get('view')??'tenants';
+  if(['review','published','speech','issues','models','usage','materials'].includes(view))return `/admin?view=${view}`;
+  if(view==='legacy')return '/admin?view=published';
+  if(['authoring','courses'].includes(view))return '/admin?view=authoring';
+  return '/admin';
+}

@@ -3,6 +3,7 @@ import { requireValue } from './errors.mjs';
 import { prepareGeneratedPackage } from './platform-practice-texts.mjs';
 import { sceneRoleIssues } from './scene-roles.mjs';
 import {courseDialogueIssues} from './course-dialogue-checks.mjs';
+import {mergeTeachingActivity} from './teaching-activity-edit.mjs';
 
 export const authoringPurposes = ['understand', 'generate', 'review'];
 export function stableJson(value) { return JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.keys(item).sort().map(k => [k,item[k]])) : item); }
@@ -22,7 +23,11 @@ export function validateUnderstanding(input, sources) {
   for (const fact of input.facts)check('facts.source',()=>{shape(fact, ['text', 'sourceId', 'certainty']); text(fact.text); requireValue(sources.some(s => s.id === fact.sourceId) && ['explicit','qualified','simulation'].includes(fact.certainty), 'SOURCE_INVALID', '材料事实缺少有效来源。');});
   return structuredClone(input);
 }
-export function validateProposal(input, sources, { existing, targetActivity, generated = false } = {}) {
+export function validateProposal(input, sources, { existing, targetActivity, targetStage, generated = false } = {}) {
+  if(targetStage!=null){
+    requireValue(existing&&targetActivity,'AUTHORING_INVALID','教学活动修改需要当前课时和完整情境。');
+    return validateProposal(mergeTeachingActivity(input,existing,targetActivity,targetStage),sources);
+  }
   shape(input, ['schemaVersion','title','description','objectives','learnerNotes','assumptions','activities','samples']);
   requireValue(input.schemaVersion === 'course-proposal-v1', 'AUTHORING_INVALID', '课程方案版本无效。');
   text(input.title, 120); text(input.description, 500); text(input.learnerNotes); lines(input.objectives, 6); lines(input.assumptions);

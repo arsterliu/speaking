@@ -80,7 +80,7 @@ const cleanup = setInterval(async () => {
   } finally { cleaning = false; }
 }, 60000);
 cleanup.unref();
-server.on('close', async () => { clearInterval(cleanup); lab?.emit('close'); await server.materialsClosed; await server.authoringClosed; await learning?.close(); await database?.close(); });
+server.on('close', async () => { clearInterval(cleanup); lab?.emit('close'); await server.materialsClosed; await server.authoringClosed; await server.speechClosed; await learning?.close(); await database?.close(); });
 server.listen(port, '127.0.0.1', () => process.stdout.write(`开口小伙伴：${baseURL}\n${auth ? '机构账号入口已启用。' : '账号服务尚未配置；登录以外的入口保持关闭。'}\n`));
 server.on('error', error => { process.stderr.write(`本地服务启动失败：${error.code || 'unknown'}\n`); process.exitCode = 1; });
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {

@@ -6,6 +6,7 @@ export async function authoringBatchesHttp({req,res,path,login,service,tenants,s
   if(!['GET','HEAD'].includes(req.method))await rate(req,'batch-write',40,actor);
   const reply=async p=>{json(res,await p);return true;};
   if(!suffix&&req.method==='GET')return reply(service.list(actor,tenant));
+  if(suffix==='setup'&&req.method==='GET')return reply(service.setup(actor,tenant));
   if(suffix==='plans'&&req.method==='POST')return reply(service.createPlan(actor,tenant,await bodyOf(req,20000)));
   const artSettings=/^plans\/([^/]+)\/art-settings$/u.exec(suffix);
   if(artSettings&&req.method==='PUT')return reply(service.updateArtSettings(actor,tenant,artSettings[1],await bodyOf(req)));

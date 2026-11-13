@@ -12,7 +12,10 @@ export async function publicationHttp({req,res,path,login,service,art,tenants,se
   if(!['GET','HEAD'].includes(req.method))await rate(req,'content-workflow',40,actor);
   const respond=async promise=>{json(res,await promise);return true;};
   if(suffix==='access'&&req.method==='GET')return respond(service.access(actor,tenant));
-  if(suffix==='reviews'&&req.method==='GET')return respond(service.queue(actor,tenant));
+  if(suffix==='reviews'&&req.method==='GET'){
+    const query=new URL(req.url,'http://localhost').searchParams;
+    return respond(service.queue(actor,tenant,{status:query.get('status')??'all',search:query.get('search')??'',offset:Number(query.get('offset')??0)}));
+  }
   if(suffix==='permissions'){
     if(req.method==='GET')return respond(service.permissions(actor,tenant));
     if(req.method==='PUT')return respond(service.setPermissions(actor,tenant,await bodyOf(req)));

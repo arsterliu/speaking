@@ -1,3 +1,4 @@
+import {workspaceLocation as location} from './workspace-routes.js';
 import {createArtImages} from './course-art-images.js';
 export function createCourseArtViews(ui){
   const {el,p,button,field,form,api}=ui,images=createArtImages(ui);

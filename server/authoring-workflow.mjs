@@ -20,7 +20,8 @@ export function workflowInput(source, requirements, outputs, stage, targetActivi
   }
   return { ...source, requirements,
     ...(outputs.understand ? { understanding: outputs.understand } : {}),
-    ...(existing&&!verifying ? { existing, targetActivity } : {}),
+    ...(existing&&!verifying ? { existing, targetActivity, ...(requirements.targetStage?{targetStage:requirements.targetStage,
+      teachingScope:existing.activities.find(a=>a.id===targetActivity)?.package.stages?.find(s=>s.id===requirements.targetStage)}:{}) } : {}),
     ...(outputs.machineReview?.findings&&stage==='generate'&&!verifying ? { machineReview: outputs.machineReview } : {}),
     ...(outputs.humanReview&&stage==='generate' ? {humanReview:outputs.humanReview} : {}),
     ...(verifying?{reviewMode:'independent-verification'}:{}),
@@ -34,7 +35,7 @@ export function validateWorkflowStage(stage, data, sources, outputs = {}, target
   if (stage === 'review') return assessReview(validateReview(data),outputs.generate);
   try {
     if(requirements.courseFormat==='complete-scene-v1'&&Array.isArray(data?.activities)&&data.activities.some(a=>a?.package?.schemaVersion!=='oral-scene-package-v1'))throw Object.assign(new Error('本次需要完整情境和多个可选角色，请使用 oral-scene-package-v1，不能生成固定学生角色的碎片任务。'),{code:'AUTHORING_INVALID',validationPath:'proposal.package'});
-    return validateProposal(data, sources, { existing: outputs.scopeBase??outputs.base, targetActivity, generated: true });
+    return validateProposal(data, sources, { existing: outputs.scopeBase??outputs.base, targetActivity, targetStage:requirements.targetStage, generated: true });
   }
   catch(e) { e.validationPath ??= 'proposal'; throw e; }
 }

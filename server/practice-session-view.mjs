@@ -1,4 +1,5 @@
 // Shared, explicit public contract for student practice and draft simulation.
+import {teachingProgress} from '../public/course-structure.js';
 export function practiceRoleCast(pkg,roleId) {
   if(!pkg)return null;
   if(pkg.schemaVersion==='oral-scene-package-v1'){
@@ -17,7 +18,8 @@ export function practiceRoleCast(pkg,roleId) {
 
 export function practiceSessionView(view,row,pkg) {
   const attempts=view.attempts??[];
-  return {id:row.id,taskId:row.task_id,title:row.title,courseTitle:view.courseTitle,versionId:row.version_id,
+  return {id:row.id,taskId:row.task_id,...(view.resultVersion===1?{resultVersion:1}:{}),title:row.title,courseTitle:view.courseTitle,versionId:row.version_id,
+    ...teachingProgress(pkg,view),
     activityId:row.activity_id,activityTitle:row.activity_title,status:view.status,revision:view.revision,...(row.definition?.art?{art:row.definition.art}:{}),
     expiresAt:view.expiresAt,step:view.step,instruction:view.instruction,progress:view.rehearsal?{current:1,total:1}:view.progress,
     needsHelp:view.needsHelp,rehearsal:view.rehearsal??null,learnerRoleId:view.learnerRoleId,...(pkg?{roleCast:practiceRoleCast(pkg,view.learnerRoleId)}:{}),
@@ -25,7 +27,9 @@ export function practiceSessionView(view,row,pkg) {
     response:{text:view.response?.text??'',audioUrl:null,...(view.response?.dialogue?{dialogue:view.response.dialogue}:{}),...(view.response?.dialogueTurns?{dialogueTurns:view.response.dialogueTurns}:{}),...(view.response?.speaker?{speaker:view.response.speaker}:{})},
     ...(view.response?.audioSegments?{responseTiming:view.response.audioSegments}:{}),
     languageReview:view.languageReview??null,
-    conversation:(view.conversation??[]).map(m=>({id:m.id,role:m.role,text:m.text,inputMode:m.inputMode,...(m.dialogue?{dialogue:m.dialogue}:{})})),
+    tutoring:view.response?.tutoring===true,
+    practiceResponse:view.practiceResponse?{text:view.practiceResponse.text,dialogue:view.practiceResponse.dialogue,audioUrl:null}:null,
+    conversation:(view.conversation??[]).map(m=>({id:m.id,role:m.role,kind:m.kind,text:m.text,inputMode:m.inputMode,...(m.dialogue?{dialogue:m.dialogue}:{})})),
     outcome:{spoken:attempts.filter(a=>a.inputMode==='audio'&&!a.technicalError).length,written:attempts.filter(a=>a.inputMode==='text').length,
-      achieved:attempts.filter(a=>a.informationComplete).length,help:(view.helpHistory??[]).length,skipped:(view.skipped??[]).length}};
+      achieved:attempts.filter(a=>a.informationComplete&&!a.technicalError).length,help:(view.helpHistory??[]).length,skipped:(view.skipped??[]).length}};
 }

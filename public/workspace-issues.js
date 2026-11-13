@@ -1,3 +1,4 @@
+import {workspaceLocation as location} from './workspace-routes.js';
 import { createDesignHelpers } from './workspace-design.js';
 const states={open:'待处理',in_progress:'处理中',awaiting_verification:'待核对',resolved:'已解决',no_change:'暂不修订'};
 const categories={material:'材料与来源',goals:'任务目标',interaction:'互动逻辑',feedback:'反馈说明'};
@@ -14,7 +15,7 @@ export function createIssueViews(ui){
   function reportForm({publicationId,activities=[],activityId=null,recipient=null}){
     const send=bound(),scopeNote=p(`${recipient==='platform'?'本次提交给平台内容队列。':recipient==='institution'?'本次提交给本机构内容负责人。':'机构私有课由本机构处理，公共课交平台内容队列。'}提交后可在“课程问题”查看进度和结果。`,'form-note');
     return disclosure('课程有问题',scopeNote,p('请描述课程怎样复现这个问题，不填写学生姓名或原话，不附录音。学生的发音和练习表现请在课堂中单独反馈。'),form('提交课程问题',[
-      field('问题类型','category',{choices:Object.entries(categories)}),field('对应活动','activityId',{choices:[['','整节课程'],...activities.map(a=>[a.id,a.title])],required:undefined,value:activityId??''}),
+      field('问题类型','category',{choices:Object.entries(categories)}),field('对应情境','activityId',{choices:[['','本课时全部内容'],...activities.map(a=>[a.id,a.title])],required:undefined,value:activityId??''}),
       field('问题概述','title',{maxlength:'120',placeholder:'例如：这个提问不能推进活动'}),words('如何复现？期望发生什么？','reproduction'),check('以上说明不包含学生姓名、原话或录音。','privacyConfirmed')
     ],async data=>{const result=await api(base(),{method:'POST',body:send({publicationId,activityId:data.activityId||null,category:data.category,title:data.title,reproduction:data.reproduction,privacyConfirmed:data.privacyConfirmed==='yes'})});location.assign(route(result.id));}));
   }

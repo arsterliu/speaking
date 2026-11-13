@@ -49,7 +49,7 @@ test('客人连续三次被转写为中文时明确解释，保持原文和目�
   const adapter=createOralCourse(scene),store=createStore(),p=createProvider({mode:'demo'});p.mode='live';
   let transcript='再说，嗨，艾文。',recoveryCalls=0,recognitionContext,recognitionCalls=0;
   p.transcribe=async(_,__,context)=>{recognitionCalls++;recognitionContext=context;return {text:transcript};};
-  const evidence={intent:'answer',clarifyGoalId:null,meaningUnderstood:true,goalEvidence:[{goalId:first.id,evidenceText:'Hi, Aiwen.',speechAct:'description',targetExpression:true}]};
+  const evidence={intent:'answer',clarifyGoalId:null,meaningUnderstood:true,goalEvidence:[{goalId:first.id,evidenceText:'Hi, Aiwen.',speechAct:'description',targetExpression:true,meaningComplete:true,rolesConsistent:true}]};
   p.understandOralTask=p.verifyOralUnderstanding=async()=>structuredClone(evidence);
   p.generateRecovery=async()=>{recoveryCalls++;return{text:"I'm listening."};};
   p.synthesize=async()=>({bytes:Buffer.from(syntheticAudio.base64,'base64'),mimeType:'audio/wav'});

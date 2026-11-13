@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {accountFixture} from './helpers/accounts.mjs';
+import {createWorkspaceApp} from '../server/workspace-http.mjs';
+
+test('深层管理页面刷新、旧入口拒绝、权限和录音策略保留',async t=>{
+  const f=await accountFixture(t),server=createWorkspaceApp(f);server.listen(Number(new URL(f.baseURL).port),'127.0.0.1');await once(server,'listening');
+  t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
+  const platform=await f.signIn(f.platform),student=await f.signIn(f.student);
+  const get=(path,cookie)=>fetch(f.baseURL+path,{headers:cookie?{cookie}:{},redirect:'manual'});
+  let r=await get('/admin/authoring/lessons/lesson?step=content',platform.cookie);assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/html/);assert.match(r.headers.get('permissions-policy'),/microphone=\(self\)/);assert.match(await r.text(),/src="\/workspace.js"/);
+  for(const path of ['/admin?view=authoring','/admin?view=authoring&course=lesson&step=content','/admin?view=materials','/admin?view=review']){
+    r=await get(path,platform.cookie);assert.equal(r.status,404);assert.equal(r.headers.get('location'),null);
+  }
+  r=await get('/admin/authoring/lessons/lesson',student.cookie);assert.equal(r.status,403);
+  r=await get('/admin/authoring/lessons/lesson');assert.equal(r.status,303);assert.equal(r.headers.get('location'),'/login');
+  r=await get('/admin/materials',platform.cookie);assert.equal(r.status,200);assert.match(r.headers.get('permissions-policy'),/microphone=\(\)/);
+  r=await get('/admin/courses',platform.cookie);assert.equal(r.status,200);assert.match(r.headers.get('permissions-policy'),/microphone=\(self\)/);
+  r=await get('/admin/authoring/unknown/x',platform.cookie);assert.equal(r.status,404);
+  r=await get('/workspace-routes.js');assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/javascript/);
+});

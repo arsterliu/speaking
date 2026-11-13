@@ -33,7 +33,8 @@
     "evaluate": "node --env-file-if-exists=.env.local scripts/evaluate.mjs",
     "prepare-audio": "node --env-file-if-exists=.env.local scripts/prepare-audio.mjs",
     "check": "node scripts/check.mjs",
-    "pronunciation": "node --env-file-if-exists=.env.local scripts/pronunciation-pilot.mjs"
+    "pronunciation": "node --env-file-if-exists=.env.local scripts/pronunciation-pilot.mjs",
+    "speech:initialize": "node --env-file-if-exists=.env.local scripts/speech-settings.mjs initialize"
   },
   "optionalDependencies": {
     "microsoft-cognitiveservices-speech-sdk": "1.52.0"

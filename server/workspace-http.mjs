@@ -1,3 +1,4 @@
+import {workspaceRoute,canonicalWorkspaceHref} from '../public/workspace-routes.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { createHmac } from 'node:crypto';
@@ -18,6 +19,9 @@ import { createContentMaterials } from './content-materials.mjs';
 import { materialsHttp } from './materials-http.mjs';
 import { createAuthoringModels } from './authoring-models.mjs';
 import { createCourseAuthoring } from './course-authoring.mjs';
+import {createSpeechSettings} from './speech-settings.mjs';
+import {createSpeechPreview} from './speech-preview.mjs';
+import {speechHttp} from './speech-http.mjs';
 import { authoringHttp } from './authoring-http.mjs';
 import {createCourseArt} from './course-art.mjs';
 import { createCoursePublication } from './course-publication.mjs';
@@ -34,6 +38,7 @@ const publicFiles = { '/workspace.js': ['workspace.js', 'text/javascript; charse
 publicFiles['/workspace-teaching.js'] = ['workspace-teaching.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-family.js'] = ['workspace-family.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-learning.js'] = ['workspace-learning.js', 'text/javascript; charset=utf-8'];
+for(const name of ['learning-review','workspace-learning-history','workspace-help','practice-results','practice-errors','authoring-navigation','workspace-routes'])publicFiles[`/${name}.js`]=[`${name}.js`,'text/javascript; charset=utf-8'];
 publicFiles['/workspace-preview-report.js'] = ['workspace-preview-report.js', 'text/javascript; charset=utf-8'];
 publicFiles['/practice-conversation.js'] = ['practice-conversation.js', 'text/javascript; charset=utf-8'];
 publicFiles['/preview-notes.js'] = ['preview-notes.js', 'text/javascript; charset=utf-8'];
@@ -41,7 +46,9 @@ publicFiles['/dialogue-label.js'] = ['dialogue-label.js', 'text/javascript; char
 publicFiles['/workspace-design.js'] = ['workspace-design.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-guidance.js'] = ['workspace-guidance.js', 'text/javascript; charset=utf-8'];
 publicFiles['/theme.css'] = ['theme.css', 'text/css; charset=utf-8'];
+publicFiles['/learning-ui.css'] = ['learning-ui.css', 'text/css; charset=utf-8'];
 publicFiles['/workspace-course-state.js'] = ['workspace-course-state.js', 'text/javascript; charset=utf-8'];
+publicFiles['/course-workflow.js'] = ['course-workflow.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-curricula.js'] = ['workspace-curricula.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-review-actions.js'] = ['workspace-review-actions.js', 'text/javascript; charset=utf-8'];
 for (const name of ['microphone','lightbulb','play']) publicFiles[`/assets/icons/${name}.svg`] = [`assets/icons/${name}.svg`, 'image/svg+xml'];
@@ -49,6 +56,7 @@ publicFiles['/assets/learning/default-partner.png'] = ['assets/learning/default-
 publicFiles['/workspace-usage.js'] = ['workspace-usage.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-materials.js'] = ['workspace-materials.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-authoring-studio.js'] = ['workspace-authoring-studio.js', 'text/javascript; charset=utf-8'];
+publicFiles['/workspace-speech.js']=['workspace-speech.js','text/javascript; charset=utf-8'];
 publicFiles['/workspace-authoring.js'] = ['workspace-authoring.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-authoring-progress.js'] = ['workspace-authoring-progress.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-course-art.js'] = ['workspace-course-art.js', 'text/javascript; charset=utf-8'];
@@ -57,6 +65,9 @@ publicFiles['/course-art-images.js'] = ['course-art-images.js', 'text/javascript
 publicFiles['/workspace-token-budget.js'] = ['workspace-token-budget.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-publication.js'] = ['workspace-publication.js', 'text/javascript; charset=utf-8'];
 publicFiles['/course-review-content.js'] = ['course-review-content.js', 'text/javascript; charset=utf-8'];
+publicFiles['/course-structure.js'] = ['course-structure.js', 'text/javascript; charset=utf-8'];
+publicFiles['/course-revision.js'] = ['course-revision.js', 'text/javascript; charset=utf-8'];
+publicFiles['/workspace-revision.js'] = ['workspace-revision.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-issues.js'] = ['workspace-issues.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-batches.js'] = ['workspace-batches.js', 'text/javascript; charset=utf-8'];
 publicFiles['/curriculum-art-settings.js'] = ['curriculum-art-settings.js', 'text/javascript; charset=utf-8'];
@@ -76,7 +87,7 @@ async function bodyOf(req, limit = 16384) {
   try { const data = JSON.parse(Buffer.concat(chunks).toString()); requireValue(data && typeof data === 'object' && !Array.isArray(data)); return data; }
   catch { throw fault('INVALID_JSON', '请求内容无效。'); }
 }
-export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, catalog, learning, retention, materials, authoring, authoringModels, publication, art, issues, batches, trustedProxyIps = [] } = {}) {
+export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, catalog, learning, retention, materials, authoring, authoringModels, publication, art, issues, batches, speechSettings, speechPreview:providedSpeechPreview, trustedProxyIps = [] } = {}) {
   appOrigin(baseURL);
   const tenants = database && createTenantService(database);
   const invites = database && createInvitationService(database);
@@ -93,6 +104,8 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
   authoring ??= database && createCourseAuthoring(database, { materials, models: authoringModels, publication });
   issues ??= database && createCourseIssues(database,{publication,materials,models:authoringModels});
   batches ??= database&&createAuthoringBatches(database,{materials,models:authoringModels,authoring});
+  const speech=speechSettings??(database&&createSpeechSettings(database,{publication}));
+  const speechPreview=providedSpeechPreview??(database&&createSpeechPreview(database,{settings:speech}));
   const guardians=database&&createGuardianLinks(database);
   const family=database&&createFamilyLearning(database,{days:retention.days});
   const stationCookieName = baseURL.startsWith('https:') ? '__Host-speaking_station' : 'speaking_station';
@@ -169,7 +182,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
       if(operation==='access'&&req.method==='GET')return json(res,await learning.access(principal,id));
       if(operation==='media'&&mediaId&&req.method==='GET') {const audio=await learning.media(principal,id,mediaId);res.writeHead(200,{'Content-Type':audio.mimeType});return res.end(audio.bytes);}
       if(operation==='stop'&&req.method==='POST')return json(res,await learning.stop(principal,id));
-      if(['submit','help','skip','decide'].includes(operation)&&req.method==='POST')return json(res,await learning.action(principal,id,operation,await bodyOf(req,operation==='submit'?12*1024*1024:16384),controller.signal));
+      if(['submit','help','skip','decide'].includes(operation)&&req.method==='POST')return json(res,await learning.action(principal,id,operation,await bodyOf(req,['submit','help'].includes(operation)?12*1024*1024:16384),controller.signal));
     }
     throw fault('NOT_FOUND','操作不存在。',404);
   }
@@ -180,8 +193,9 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     res.setHeader('Permissions-Policy', 'microphone=(), camera=(), geolocation=()');
     const requestURL = new URL(req.url, baseURL),path=requestURL.pathname;
-    const authoringPage=['/admin','/org','/teach'].includes(path)&&
-      (requestURL.searchParams.get('view')==='authoring'||path==='/admin'&&requestURL.searchParams.get('view')==='courses');
+    const pageRoute=workspaceRoute(requestURL),pagePath=pageRoute?.deep?pageRoute.area:path;
+    const authoringPage=['/admin','/org','/teach'].includes(pagePath)&&
+      ((pageRoute?.query??requestURL.searchParams).get('view')==='authoring'||pagePath==='/admin'&&(pageRoute?.query??requestURL.searchParams).get('view')==='courses');
     // Student-experience simulation records in the authoring document. Keep
     // microphone access same-origin and keep other management pages denied.
     if(['/learn','/station','/device-check'].includes(path)||authoringPage)res.setHeader('Permissions-Policy','microphone=(self), camera=(), geolocation=()');
@@ -249,14 +263,17 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
       const login = await authenticated(req);
       if (path === '/' || path === '/index.html') return redirect(res, '/workspaces');
       if (path === '/manage') { await platform(login); return redirect(res, '/admin/lab'); }
-      if (req.method === 'GET' && pages.includes(path)) {
-        if (path === '/admin') await platform(login);
+      if (req.method === 'GET' && pages.includes(pagePath)) {
+        if (pagePath === '/admin') await platform(login);
         const familyPage=path==='/learn'&&new URL(req.url,baseURL).searchParams.get('view')==='children';
-        if (pageRoles[path]&&!familyPage) {
+        if (pageRoles[pagePath]&&!familyPage) {
           const tenantId = await selected(login); if (!tenantId) return redirect(res, '/workspaces');
           const access = await tenants.getAccess(login.actorId, tenantId);
-          requireValue(pageRoles[path].some(role => access.membership.roles.includes(role)), 'WORKSPACE_FORBIDDEN', '当前身份不能访问此工作台。', 403);
+          requireValue(pageRoles[pagePath].some(role => access.membership.roles.includes(role)), 'WORKSPACE_FORBIDDEN', '当前身份不能访问此工作台。', 403);
         }
+        const canonical=canonicalWorkspaceHref(path+requestURL.search);
+        requireValue(pageRoute?.deep||canonical===path+requestURL.search,'NOT_FOUND','页面不存在，请从工作台进入。',404);
+        if(canonical!==path+requestURL.search)return redirect(res,canonical);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(await readFile(new URL('../public/workspace.html', import.meta.url)));
       }
       // Old endpoints and assets are delegated only after a fresh platform-role check.
@@ -268,6 +285,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
       }
       if (write) requireValue(req.headers['x-csrf-token'] === csrf(login.session), 'CSRF_REJECTED', '页面已过期，请刷新后重试。', 403);
       if (await materialsHttp({ req,res,path,baseURL,login,service:materials,tenants,selected,json,bodyOf,rate })) return;
+      if(await speechHttp({req,res,path,baseURL,login,settings:speech,preview:speechPreview,tenants,selected,json,bodyOf,rate}))return;
       if (await publicationHttp({ req,res,path,login,service:publication,art,tenants,selected,json,bodyOf,rate })) return;
       if (await courseIssuesHttp({req,res,path,login,service:issues,tenants,selected,json,bodyOf,rate})) return;
       if (await authoringBatchesHttp({req,res,path,login,service:batches,tenants,selected,json,bodyOf,rate}))return;
@@ -447,5 +465,6 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
   });
   server.requestTimeout = 20000; server.headersTimeout = 10000;
   server.on('close', () => { server.batchesClosed=batches?.close();server.materialsClosed = materials?.close(); server.authoringClosed = Promise.allSettled([authoring?.close(),authoringModels?.close(),art?.close()]); });
+  server.on('close',()=>{server.speechClosed=speechPreview?.close();});
   return server;
 }

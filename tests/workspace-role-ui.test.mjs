@@ -123,7 +123,7 @@ test('正式版布置入口取决于当前工作范围和服务状态，不能�
       const root=el('main'),ui={el,p:text=>el('p',{},text),section:(title,...nodes)=>el('section',{},el('h2',{},title),...nodes),heading:(...text)=>el('header',{},...text),dateText:()=>'',current:()=>access(roles,available),
         api:async()=>({id:'published-1',draftId:'draft-1',title:'合成课程',revision:1,state:'active',visibility:'platform_shared',assignable:true,proposal:null,history:[],canManage:false,canCreateRevision:false})};
       await createPublicationViews(ui).view(root);
-      const links=walk(root).filter(node=>node.tag==='a'&&node.children.includes('选择班级并布置活动'));
+      const links=walk(root).filter(node=>node.tag==='a'&&node.children.includes('选择班级并布置课时'));
       assert.equal(links.length,expected?1:0,`${path} ${roles} ${available}`);
       if(expected)assert.equal(links[0].attrs.href,path==='/org'?'/org?view=classes':'/teach');
     }

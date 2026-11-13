@@ -101,7 +101,8 @@ export function createLanguageReviewRuntime({ store, own, courseFor, getProvider
       const session = validate(owner, id, input, true);
       const item = session.languageReview?.status === 'ready' && session.languageReview.items.find(item => item.id === input.itemId);
       requireValue(item, 'INVALID_REVIEW_REQUEST', '只能听本次已确认的推荐表达。');
-      const key = `${id}:${item.id}`;
+      const voice=session.speech?.roles?.[session.learnerRoleId]??session.speech?.defaultVoice??config.ttsVoice;
+      const key = `${id}:${item.id}:${voice}:${session.speech?.serviceFingerprint??''}`;
       const cached = audioCache.get(key);
       if (cached && cached.expiresAt > now() && (!cached.audioUrl || mediaAvailable(cached.audioUrl))) return { ...cached.result, costs: summarizeCosts(session.usage) };
       return operation(session, `audio:${item.id}`, async ({ provider, signal, current }) => {
@@ -109,7 +110,7 @@ export function createLanguageReviewRuntime({ store, own, courseFor, getProvider
         try {
           current();
           authorize();
-          const audio = await provider.synthesize({ text: item.better }, signal);
+          const audio = await provider.synthesize({ text: item.better,voice }, signal);
           const record = current();
           const audioUrl = addAudio(record, item, audio);
           result = audioUrl ? { audioUrl } : { audioUrl: null, message: '语音暂时没准备好，可以先看文字自己说说。' };

@@ -1,5 +1,6 @@
 import { previewVerified } from './course-preview.mjs';
 import { createHash, randomUUID } from 'node:crypto';
+import {materialPublicationReadiness} from './material-publication-readiness.mjs';
 import { createTenantService } from './tenant-service.mjs';
 import { createOralCourse } from './oral-course.mjs';
 import { requireValue } from './errors.mjs';
@@ -8,7 +9,11 @@ import { shape, text, uuid, stableJson, validateProposal } from './authoring-con
 import {courseDialogueIssues} from './course-dialogue-checks.mjs';
 import {courseArtManifest} from './course-art-manifest.mjs';
 import {courseArtPreparation} from './course-art-preparation.mjs';
+import {draftSpeech,saveRevisionSpeech} from './speech-profile.mjs';
+import {loadConfig} from './providers.mjs';
 import {freezeDraftArtSettings} from './curriculum-art-settings.mjs';
+import {readDraftReadiness} from './course-readiness.mjs';
+import {courseWorkflow} from '../public/course-workflow.js';
 
 const hash = value => createHash('sha256').update(stableJson(value)).digest('hex');
 export function restorePublishedActivities(snapshot) {
@@ -39,7 +44,7 @@ export async function invalidateDraftReview(tx, id) {
   await tx.query("UPDATE speaking.authoring_reviews SET state='invalidated' WHERE draft_id=$1 AND state='approved'", [id]);
 }
 
-export function createCoursePublication(database, { enabled = false, now = Date.now } = {}) {
+export function createCoursePublication(database, { enabled = false, now = Date.now,config=loadConfig() } = {}) {
   async function access(tx, actor, tenant, write = false) {
     const service = createTenantService(within(tx), { now });
     let manager, membershipId, writable = true, canAuthor = false;
@@ -82,6 +87,7 @@ export function createCoursePublication(database, { enabled = false, now = Date.
   }
   async function check(tx, d, { publish = false, publicUse = false } = {}) {
     const selected = await source(tx, d, { publish, publicUse });
+    const speech=await draftSpeech(tx,d,config);
     validateProposal(d.proposal, selected.sources);
     requireValue(d.review.ready === true && d.review.issues.length === 0, 'CONTENT_REVIEW_REQUIRED', '机器复核仍有问题，请先修订。', 409);
     const art=await courseArtManifest(tx,d),preparation=await courseArtPreparation(tx,d,{manifest:art});
@@ -90,12 +96,12 @@ export function createCoursePublication(database, { enabled = false, now = Date.
     const previews = d.proposal.activities.flatMap(a => {
       const adapter = createOralCourse(a.package);
       return (adapter.availableRoles??[{id:null,nameZh:''}]).map(role=>{
-        const p = completed.find(p => p.activity_id === a.id && (!role.id||p.state.learnerRoleId===role.id) && previewVerified(p,adapter,preparation.signature));
+        const p = completed.find(p => p.activity_id === a.id && (!role.id||p.state.learnerRoleId===role.id) && previewVerified(p,adapter,preparation.signature,speech.explicit?speech.signature:undefined));
         requireValue(p, 'CONTENT_PREVIEW_REQUIRED', `请先完成“${a.title}${role.nameZh?' · '+role.nameZh:''}”当前修订的学生体验仿真，包括全部目标和语音验证。`, 409);
         return { id: p.id, actorId: p.actor_id, activityId: p.activity_id, learnerRoleId:p.state.learnerRoleId, revision: p.revision, kind: 'student-runtime', verification:p.state.previewVerification, status: p.state.status, completedGoals: p.state.completedGoals, conversation: p.state.conversation, updatedAt: p.updated_at };
       });
     });
-    return { selected, previews, art, contentHash: hash({ proposal: d.proposal, selected, ...(Object.keys(art.activities).length?{art}:{}) }) };
+    return { selected, previews, art,speech, contentHash: hash({ proposal: d.proposal, selected,...(speech.explicit?{speechSignature:speech.signature}:{}), ...(Object.keys(art.activities).length?{art}:{}) }) };
   }
   async function event(tx, ctx, action, input, dId, pId, work) {
     uuid(input.requestId); const fingerprint = hash({ tenant: ctx.tenant, action, input, draftId: dId, publicationId: pId });
@@ -154,7 +160,7 @@ export function createCoursePublication(database, { enabled = false, now = Date.
         requireValue(d.approval === 'approved' && d.revision === input.revision && r?.state === 'approved' && r.revision === d.revision, 'CONTENT_REVIEW_REQUIRED', '请先审核当前修订，审核与发布分别确认。', 409);
         const checked = await check(tx, d, { publish: true, publicUse: tenant === null }); requireValue(checked.contentHash === r.content_hash, 'CONTENT_CHANGED', '来源状态或内容已变化，请重新提交审核。', 409);
         const publicationId = randomUUID(), snapshot = { schemaVersion: 'published-dialogue-course-v1', proposal: d.proposal, source: checked.selected, review: { id: r.id, revision: r.revision, note: r.decision_note, decidedBy: r.decided_by, decidedAt: r.decided_at },
-          art:checked.art, previews: r.previews_snapshot, runtime: { hash: courseRuntimeHash, integration: 'activity-learning-v1', activities: d.proposal.activities.map(a => {
+          art:checked.art,speech:{profile:checked.speech.profile,signature:checked.speech.signature}, previews: r.previews_snapshot, runtime: { hash: courseRuntimeHash, integration: 'activity-learning-v1', activities: d.proposal.activities.map(a => {
             const pkg = structuredClone(a.package); pkg.id = `c-${id.replaceAll('-','')}-${hash(a.id).slice(0,12)}`; pkg.sceneId = pkg.id;
             const adapter = createOralCourse(pkg); return { id: a.id, courseKey: adapter.course.id, engineVersion: adapter.course.version, packageSource: JSON.stringify(pkg) };
           }) } };
@@ -175,6 +181,7 @@ export function createCoursePublication(database, { enabled = false, now = Date.
         requireValue(d.approval === 'published' && d.revision === input.revision, 'CONTENT_CHANGED', '课程已有新草稿或尚未发布。', 409);
         await source(tx, d);
         await tx.query('INSERT INTO speaking.authoring_revisions(draft_id,revision,job_id,proposal,review) VALUES($1,$2,$3,$4::jsonb,$5::jsonb)', [id, d.revision + 1, d.job_id, JSON.stringify(d.proposal), JSON.stringify(d.review)]);
+        await saveRevisionSpeech(tx,{...d,revision:d.revision+1},config,{previous:await draftSpeech(tx,d,config),kind:'reopen'});
         await tx.query("UPDATE speaking.authoring_drafts SET revision=revision+1,approval='unreviewed',updated_at=now() WHERE id=$1", [id]); return { draftId: id, revision: d.revision + 1, state: 'unreviewed' };
       });
     });
@@ -187,13 +194,19 @@ export function createCoursePublication(database, { enabled = false, now = Date.
       const latestReview = safeReviews.find(r => r.revision === d.revision && ['pending','approved','published'].includes(r.state)) ?? null;
       const history = (await tx.query('SELECT action,details,created_at FROM speaking.content_workflow_events WHERE draft_id=$1 ORDER BY created_at DESC LIMIT 50', [id])).rows;
       const editorIds = ctx.manager ? (await tx.query('SELECT membership_id FROM speaking.authoring_draft_editors WHERE draft_id=$1', [id])).rows.map(r=>r.membership_id) : undefined;
-      return { id: d.id, revision: d.revision, state: d.approval, proposal: selected.valid ? d.proposal : null, source: selected.valid ? selected : { title: selected.title, state: selected.state, revision: selected.revision, valid: false },
-        art:selected.valid?await courseArtManifest(tx,d):null,machineReview: selected.valid ? d.review : null, latestReview, reviews: safeReviews, publications, history, editorIds, capabilities: { edit: d.canEdit && ctx.writable, review: ctx.canReview && ctx.writable, publish: ctx.canPublish && ctx.writable, manage: ctx.manager, publicationEnabled: enabled }, writable: ctx.writable };
+      const readiness=selected.valid?(await readDraftReadiness(tx,[d],{actor})).get(id):null;
+      const revisionTask=d.canEdit?(await tx.query(`SELECT status,base_revision FROM speaking.authoring_jobs WHERE target_draft_id=$1 AND operation='revise'
+        AND ($2::boolean OR created_by=$3) ORDER BY created_at DESC,id DESC LIMIT 1`,[id,ctx.manager,actor])).rows[0]:null;
+      return { publicationReadiness:await materialPublicationReadiness(tx,{materialId:selected.materialId,revision:selected.revision,tenant,actor,canManage:ctx.manager,sourceValid:selected.valid}),id: d.id, revision: d.revision, state: d.approval, proposal: selected.valid ? d.proposal : null, source: selected.valid ? selected : { title: selected.title, state: selected.state, revision: selected.revision, valid: false },
+        ...(readiness?{...readiness,workflow:courseWorkflow({...d,...readiness,revisionStatus:revisionTask?.status,baseRevision:revisionTask?.base_revision})}:{}),art:readiness?.art??null,machineReview: selected.valid ? d.review : null, latestReview, reviews: safeReviews, publications, history, editorIds, capabilities: { edit: d.canEdit && ctx.writable, review: ctx.canReview && ctx.writable, publish: ctx.canPublish && ctx.writable, manage: ctx.manager, publicationEnabled: enabled }, writable: ctx.writable };
     });
   }
-  async function queue(actor, tenant) {
+  async function queue(actor, tenant, {status='all',search='',offset=0}={}) {
+    const states={todo:['pending','approved'],pending:['pending'],approved:['approved'],returned:['returned'],published:['published'],all:['pending','approved','returned','published']};
+    requireValue(Object.hasOwn(states,status)&&typeof search==='string'&&search.length<=100&&Number.isSafeInteger(offset)&&offset>=0&&offset<=100000,'CONTENT_FILTER_INVALID','审核筛选条件无效。',400);
     return database.transaction(async tx => { const ctx = await access(tx, actor, tenant); requireValue(ctx.canReview || ctx.canPublish || ctx.manager, 'CONTENT_FORBIDDEN', '需要审核或发布权限。', 403);
-      return { capabilities: ctx, items: (await tx.query("SELECT d.id,d.revision,d.approval,r.proposal->>'title' AS title,d.updated_at FROM speaking.authoring_drafts d JOIN speaking.authoring_revisions r ON r.draft_id=d.id AND r.revision=d.revision WHERE d.owner_tenant_id IS NOT DISTINCT FROM $1::uuid AND d.approval IN ('pending','approved','returned','published') ORDER BY d.updated_at DESC LIMIT 100", [tenant])).rows };
+      const rows=(await tx.query("SELECT d.id,d.revision,d.approval,r.proposal->>'title' AS title,d.updated_at FROM speaking.authoring_drafts d JOIN speaking.authoring_revisions r ON r.draft_id=d.id AND r.revision=d.revision WHERE d.owner_tenant_id IS NOT DISTINCT FROM $1::uuid AND d.approval=ANY($2::text[]) AND strpos(lower(r.proposal->>'title'),lower($3))>0 ORDER BY d.updated_at DESC,d.id LIMIT 101 OFFSET $4", [tenant,states[status],search.trim(),offset])).rows;
+      return {capabilities:ctx,items:rows.slice(0,100),hasMore:rows.length>100,offset};
     });
   }
   async function permissions(actor, tenant) {
@@ -223,7 +236,7 @@ export function createCoursePublication(database, { enabled = false, now = Date.
   async function publishedList(actor, tenant) {
     return database.transaction(async tx => { const ctx = await access(tx, actor, tenant);
       const rows = (await tx.query('SELECT p.id,p.draft_id AS "draftId",p.revision,p.visibility,p.snapshot->\'proposal\'->>\'title\' AS title,p.published_at AS "publishedAt",s.state,s.version,s.reason,m.state AS "sourceState",p.revision=(SELECT max(v.revision) FROM speaking.course_publications v WHERE v.draft_id=p.draft_id) AS "isLatest" FROM speaking.course_publications p JOIN speaking.course_publication_state s ON s.publication_id=p.id JOIN speaking.material_selections ms ON ms.id=p.selection_id JOIN speaking.materials m ON m.id=ms.material_id WHERE p.owner_tenant_id IS NOT DISTINCT FROM $1::uuid OR ($1::uuid IS NOT NULL AND p.visibility=\'platform_shared\') ORDER BY p.published_at DESC LIMIT 100', [tenant])).rows;
-      return { items: rows, capabilities: { publish: ctx.canPublish, manager: ctx.manager }, runtimeIntegration: 'activity-learning-v1' };
+      return { items: rows, capabilities: { publish: ctx.canPublish, manager: ctx.manager, canAuthor: ctx.canAuthor }, runtimeIntegration: 'activity-learning-v1' };
     });
   }
   async function published(actor, tenant, id) {

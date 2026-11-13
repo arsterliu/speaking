@@ -79,13 +79,16 @@ test('I8a3 independent review/publish permission, locked revisions, immutable re
 test('I8a3 public source revisions stay pinned; revocation fans out, bad structure/unsupported mode cannot enter review',async t=>{
   const f=await accountFixture(t),h=await publicationFixture(f);t.after(()=>h.close());const p=h.publication;
   const course=await h.make({actor:f.platform,tenant:null});await h.preview(course);let s=await h.approve(course);await fail(p.publish(f.platform.id,null,course.draft.id,h.publishInput(1,s.reviewId,null)),'CONTENT_SCOPE_INVALID');
+  assert.equal((await p.detail(f.platform.id,null,course.draft.id)).publicationReadiness.code,'revision_not_shared');
   await h.materials.changeState(f.platform.id,null,course.source.id,{version:course.source.version,action:'share',confirmed:true});const release=await p.publish(f.platform.id,null,course.draft.id,h.publishInput(1,s.reviewId,null));
   assert.equal((await p.published(f.other.id,f.beta.id,release.publicationId)).visibility,'platform_shared');
   const source=await h.materials.get(f.platform.id,null,course.source.id);await h.materials.savePages(f.platform.id,null,source.id,{version:source.version,pages:[{number:1,text:'The robot is reading.',reviewed:true,excluded:false}]});
   const revised=await h.materials.get(f.platform.id,null,source.id);await h.materials.changeState(f.platform.id,null,source.id,{version:revised.version,action:'share',confirmed:true});assert.equal((await p.published(f.other.id,f.beta.id,release.publicationId)).source.revision,1);
+  const ready=(await p.detail(f.platform.id,null,course.draft.id)).publicationReadiness;assert.equal(ready.ready,true);assert.equal(ready.revision,1);assert.ok(ready.publicRevision>ready.revision);
   const current=await h.materials.get(f.platform.id,null,source.id);const result=await h.materials.changeState(f.platform.id,null,source.id,{version:current.version,action:'revoke',confirmed:true});assert.equal(result.affectedPublications,1);const revoked=await p.published(f.other.id,f.beta.id,release.publicationId);assert.equal(revoked.state,'revoked');assert.equal(revoked.proposal,null);
   assert.equal((await p.published(f.platform.id,null,release.publicationId)).canCreateRevision,false);
   const detail=await p.detail(f.platform.id,null,course.draft.id);assert.equal(detail.proposal,null);assert.equal(detail.latestReview.source_snapshot,undefined);await fail(h.db.transaction(tx=>assertPublicationUsable(tx,release.publicationId,f.beta.id,{continuation:true})),'CONTENT_UNAVAILABLE');
+  assert.equal(detail.publicationReadiness.code,'source_unavailable');
   const invalid=syntheticProposal();invalid.activities[0].type='retell';assert.throws(()=>validateProposal(invalid,[{id:'page-1'}]),e=>e.code==='AUTHORING_INVALID');
 });
 
@@ -100,4 +103,19 @@ test('I8a3 already-generated candidates cannot bypass a submitted review; lost a
   const imageCourse=await h.make({source:await h.materials.get(f.teacher.id,f.alpha.id,source.id)});await h.preview(imageCourse);
   const page=(await h.materials.getSelection(f.teacher.id,f.alpha.id,imageCourse.selection.id)).pages[0];await h.db.query('DELETE FROM speaking.material_previews WHERE id=$1',[page.previewId]);await fail(h.publication.submit(f.teacher.id,f.alpha.id,imageCourse.draft.id,h.submission(1)),'CONTENT_SOURCE_INVALID');
   assert.equal((await h.db.query('SELECT approval FROM speaking.authoring_drafts WHERE id=$1',[imageCourse.draft.id])).rows[0].approval,'unreviewed');
+});
+
+test('审核队列先按状态名称和机构筛选，再分页，历史不会挤掉待办',async t=>{
+  const f=await accountFixture(t),h=await publicationFixture(f);t.after(()=>h.close());const c=await h.make(),id=c.draft.id;
+  // Synthetic queue rows only: this test does not bypass any submit/publish action.
+  await h.db.query("UPDATE speaking.authoring_drafts SET approval='pending',updated_at=now()-interval '1 day' WHERE id=$1",[id]);
+  const copies=Array.from({length:205},(_,i)=>({id:randomUUID(),state:i<102?'pending':'published'}));
+  await h.db.query(`INSERT INTO speaking.authoring_drafts(id,owner_tenant_id,created_by,selection_id,revision,approval) SELECT x.id,d.owner_tenant_id,d.created_by,d.selection_id,1,x.state FROM speaking.authoring_drafts d CROSS JOIN jsonb_to_recordset($2::jsonb) AS x(id uuid,state text) WHERE d.id=$1`,[id,JSON.stringify(copies)]);
+  await h.db.query(`INSERT INTO speaking.authoring_revisions(draft_id,revision,job_id,proposal,review) SELECT x.id,1,r.job_id,jsonb_set(r.proposal,'{title}',to_jsonb(CASE WHEN x.state='pending' THEN '做客待办' ELSE '历史课' END::text)),r.review FROM speaking.authoring_revisions r CROSS JOIN jsonb_to_recordset($2::jsonb) AS x(id uuid,state text) WHERE r.draft_id=$1 AND r.revision=1`,[id,JSON.stringify(copies)]);
+  const first=await h.publication.queue(f.owner.id,f.alpha.id,{status:'todo',search:'做客'});assert.equal(first.items.length,100);assert.equal(first.hasMore,true);assert.ok(first.items.every(r=>r.approval==='pending'));
+  const last=await h.publication.queue(f.owner.id,f.alpha.id,{status:'todo',search:'做客',offset:100});assert.equal(last.items.length,2);assert.equal(last.hasMore,false);assert.equal(new Set([...first.items,...last.items].map(r=>r.id)).size,102);
+  const platform=await h.publication.queue(f.platform.id,null,{status:'todo'});assert.equal(platform.items.length,0);
+  const history=await h.publication.queue(f.owner.id,f.alpha.id,{status:'published',search:'历史'});assert.equal(history.items.length,100);assert.equal(history.hasMore,true);
+  await fail(h.publication.queue(f.teacher.id,f.alpha.id,{status:'todo'}),'CONTENT_FORBIDDEN');await fail(h.publication.queue(f.owner.id,f.alpha.id,{status:'bad'}),'CONTENT_FILTER_INVALID');
+  assert.equal((await h.publication.queue(f.owner.id,f.alpha.id,{status:'todo',search:'%'})).items.length,0);
 });

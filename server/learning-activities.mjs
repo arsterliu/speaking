@@ -1,5 +1,6 @@
 import { createHash,randomUUID } from 'node:crypto';
 import { assertPublicationUsable,restorePublishedActivities } from './course-publication.mjs';
+import {speechForActivity} from './speech-profile.mjs';
 import { courseRuntimeHash } from './learning-catalog.mjs';
 import { stableJson } from './authoring-contract.mjs';
 import { requireValue } from './errors.mjs';
@@ -20,7 +21,7 @@ export async function materializeActivities(tx,p,tenant) {
     let version=(await tx.query('SELECT version_id FROM speaking.publication_activity_versions WHERE publication_id=$1 AND activity_id=$2',[p.id,a.id])).rows[0]?.version_id;
     if(!version){
       const adapter=adapters.find(x=>x.id===a.id).adapter,runtime=p.snapshot.runtime.activities.find(x=>x.id===a.id);
-      const definition={kind:'oral',packageSource:runtime.packageSource,runtimeHash:courseRuntimeHash,...(p.snapshot.art?.activities[a.id]?{art:p.snapshot.art.activities[a.id]}:{})};
+      const definition={kind:'oral',packageSource:runtime.packageSource,runtimeHash:courseRuntimeHash,...(p.snapshot.speech?{speech:speechForActivity(p.snapshot.speech.profile,a.id)}:{}),...(p.snapshot.art?.activities[a.id]?{art:p.snapshot.art.activities[a.id]}:{})};
       const metadata={title:a.title,description:p.snapshot.proposal.description,steps:adapter.course.steps.length};
       version=randomUUID();
       await tx.query(`INSERT INTO speaking.course_versions(id,course_key,engine_version,content_hash,definition,metadata,owner_tenant_id,reviewed_by,review_note,published_at)
@@ -34,7 +35,7 @@ export async function materializeActivities(tx,p,tenant) {
 }
 export async function readTaskActivities(tx,tenant,task) {
   const rows=(await tx.query(`SELECT a.activity_id AS id,a.version_id AS "versionId",a.title,a.minutes,a.prerequisites,v.definition FROM speaking.learning_task_activities a JOIN speaking.course_versions v ON v.id=a.version_id WHERE a.tenant_id=$1 AND a.task_id=$2 ORDER BY a.position`,[tenant,task])).rows;
-  return rows.map(({definition,...a})=>{const pkg=definition.kind==='oral'?JSON.parse(definition.packageSource):null;return{...a,...(definition.art?{art:definition.art}:{}),...(pkg?.schemaVersion==='oral-scene-package-v1'?{roles:pkg.roles.filter(r=>r.playable).map(r=>({id:r.id,nameZh:r.nameZh,relationshipZh:r.relationshipZh}))}:{})};});
+  return rows.map(({definition,...a})=>{const pkg=definition.kind==='oral'?JSON.parse(definition.packageSource):null;return{...a,...(definition.art?{art:definition.art}:{}),...(pkg?.schemaVersion==='oral-scene-package-v1'?{roles:pkg.roles.filter(r=>r.playable).map(r=>({id:r.id,nameZh:r.nameZh,relationshipZh:r.relationshipZh,goals:pkg.turns.filter(t=>t.speakerRoleId===r.id).map(t=>t.goal.labelZh)}))}:{})};});
 }
 export async function taskNotice(tx,tenant,task) {
   const row=(await tx.query("SELECT created_at FROM speaking.audit_events WHERE tenant_id=$1 AND target_id=$2 AND action='task.deadline_changed' ORDER BY created_at DESC,id DESC LIMIT 1",[tenant,task])).rows[0];

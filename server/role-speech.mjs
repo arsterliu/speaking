@@ -36,7 +36,7 @@ function pcmWave(bytes){
 // from the waveform itself, including the pauses between individual voices.
 export async function synthesizeRoleSpeech(provider,response,roles,config,signal){
   const turns=response.dialogueTurns?.length?response.dialogueTurns:[{text:response.text,dialogue:response.dialogue}];
-  const voices=roleVoices(roles,config),chunks=[],segments=[];let format,rate,length=0;
+  const voices=config.speechProfile?new Map(Object.entries(config.speechProfile.roles)):roleVoices(roles,config),chunks=[],segments=[];let format,rate,length=0;
   for(const [index,turn]of turns.entries()){
     signal.throwIfAborted();
     const voice=voices.get(turn.dialogue?.speakerRoleId)??config.ttsVoice;

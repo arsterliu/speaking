@@ -95,10 +95,10 @@ test('迁移旧库时只下线旧正式版，保留课程、审核及发布快�
     ALTER TABLE speaking.authoring_policy DROP COLUMN default_token_budget;
     ALTER TABLE speaking.authoring_connections DROP COLUMN previous_id;
     DROP TABLE speaking.authoring_token_budgets;
-    DROP TABLE speaking.authoring_preview_feedback,speaking.authoring_preview_media,speaking.authoring_preview_usage,speaking.authoring_preview_requests; ALTER TABLE speaking.authoring_previews DROP COLUMN runtime_version,DROP COLUMN public_view,DROP COLUMN start_request,DROP COLUMN lease_id,DROP COLUMN lease_until; DROP TABLE speaking.course_art_jobs,speaking.course_art_slots,speaking.course_art_assets,speaking.course_art_settings; DELETE FROM speaking.schema_migrations WHERE version>=14;`));
+    DROP TABLE speaking.authoring_preview_feedback,speaking.authoring_preview_media,speaking.authoring_preview_usage,speaking.authoring_preview_requests; ALTER TABLE speaking.authoring_previews DROP COLUMN runtime_version,DROP COLUMN public_view,DROP COLUMN start_request,DROP COLUMN lease_id,DROP COLUMN lease_until; DROP TABLE speaking.course_art_jobs,speaking.course_art_slots,speaking.course_art_assets,speaking.course_art_settings; DROP TABLE speaking.speech_preview_requests,speaking.authoring_revision_speech,speaking.platform_speech_settings; DROP FUNCTION speaking.fixed_speech_baseline(); DELETE FROM speaking.schema_migrations WHERE version>=14;`));
   const capture = async () => Object.fromEntries(await Promise.all(['authoring_drafts','authoring_revisions','authoring_reviews','course_publications'].map(async name => [name, (await h.db.query(`SELECT * FROM speaking.${name} ORDER BY 1,2`)).rows.map(({budget_id,curriculum_id,art_checked_at,...row})=>row)])));
   const before = await capture();
-  assert.deepEqual(await migrateDatabase(h.db), { applied: ['014_single_live_course.sql','015_authoring_tokens.sql','016_material_parse_progress.sql','017_material_course_preparation.sql','018_material_scope_review.sql','019_authoring_model_edits.sql','020_authoring_workflow.sql','021_authoring_curricula.sql','022_student_runtime_preview.sql','023_course_art.sql','024_course_art_styles.sql','025_curriculum_art.sql','026_authoring_model_services.sql','027_authoring_recovery.sql'], version: 27 });
+  assert.deepEqual(await migrateDatabase(h.db), { applied: ['014_single_live_course.sql','015_authoring_tokens.sql','016_material_parse_progress.sql','017_material_course_preparation.sql','018_material_scope_review.sql','019_authoring_model_edits.sql','020_authoring_workflow.sql','021_authoring_curricula.sql','022_student_runtime_preview.sql','023_course_art.sql','024_course_art_styles.sql','025_curriculum_art.sql','026_authoring_model_services.sql','027_authoring_recovery.sql','028_course_voice_settings.sql'], version: 28 });
   assert.deepEqual(await capture(), before);
   const old = (await h.db.query('SELECT * FROM speaking.course_publication_state WHERE publication_id=$1', [first])).rows[0];
   const current = (await h.db.query('SELECT * FROM speaking.course_publication_state WHERE publication_id=$1', [second])).rows[0];
@@ -107,6 +107,6 @@ test('迁移旧库时只下线旧正式版，保留课程、审核及发布快�
   await assert.rejects(h.db.query("UPDATE speaking.course_publication_state SET state='active' WHERE publication_id=$1", [first]), e => e.code === '23505');
   await assert.rejects(h.db.query('UPDATE speaking.course_publication_state SET course_id=$2 WHERE publication_id=$1', [first,randomUUID()]), e => e.code === '23514');
   const states = (await h.db.query('SELECT * FROM speaking.course_publication_state ORDER BY publication_id')).rows;
-  assert.deepEqual(await migrateDatabase(h.db), { applied: [], version: 27 });
+  assert.deepEqual(await migrateDatabase(h.db), { applied: [], version: 28 });
   assert.deepEqual((await h.db.query('SELECT * FROM speaking.course_publication_state ORDER BY publication_id')).rows, states);
 });

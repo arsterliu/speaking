@@ -5,6 +5,18 @@ import {ViewNode,walkView} from './helpers/view-dom.mjs';
 const el=(...a)=>new ViewNode(...a),ui={el,p:(s,c)=>el('p',{class:c},s),button:(s,work,c)=>el('button',{work,class:c},s)};
 const host={speakerRoleId:'host',speakerRoleZh:'主人',addresseeRoleId:'guest',addresseeRoleZh:'客人'},mum={...host,speakerRoleId:'mum',speakerRoleZh:'妈妈'};
 const partner=(text,dialogue=host)=>({role:'assistant',text,dialogue});
+
+test('学生先开口时显示当前目标，不要求等待伙伴，也不重复英文平台提示',()=>{
+  const render=createPracticeConversation(ui,{}),node=render({instruction:'欢迎客人进门',conversation:[],response:{text:'Your turn.',speaker:'system',dialogue:{speakerRoleId:'platform'}}},()=>{},{student:true});
+  assert.match(node.textContent,/这次由你先开口：欢迎客人进门/);
+  assert.doesNotMatch(node.textContent,/请先听|Your turn/);
+});
+
+test('学生文字表达保留输入类型，管理端仍保留验证边界说明',()=>{
+  const view={conversation:[{role:'user',text:'Hello!',inputMode:'text',dialogue:{speakerRoleZh:'主人'}}],response:{speaker:'system',text:'提示'}};
+  assert.match(createPracticeConversation(ui,{})(view,()=>{},{student:true}).textContent,/主人 · 打字练习/);
+  assert.match(createPracticeConversation(ui,{})(view,()=>{}).textContent,/不计入口语成果/);
+});
 test('完整话轮按顺序展示，学生回答和多人连续发言均保留',()=>{
   const render=createPracticeConversation(ui,{}),conversation=[partner('Welcome!'),{role:'user',text:'Thank you!',dialogue:{speakerRoleId:'guest',speakerRoleZh:'客人',addresseeRoleZh:'主人'}},partner('This is my mum.'),partner('Nice to meet you!',mum)];
   const node=render({conversation,response:{text:'Nice to meet you!'}},()=>{});

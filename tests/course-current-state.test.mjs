@@ -30,7 +30,7 @@ test('当前课程身份贯穿生成、修订和采用，工作台、方案和�
   list=await h.authoring.list(actor,tenant);current=list.courses.find(c=>c.draftId===draftId);
   assert.deepEqual(list.courses.map(c=>c.id).sort(),ids);assert.equal(current.state,'unreviewed');assert.equal(current.jobId,null);
   batch=await h.batches.getBatch(actor,tenant,b.id);
-  assert.equal(batch.courses[0].currentState,'unreviewed');assert.equal(courseCounts(batch.courses),'2 节待预演确认');
+  assert.equal(batch.courses[0].currentState,'unreviewed');assert.equal(courseCounts(batch.courses),'2 节待确认配图');
   const view=await home.read(actor,{area:'org',tenantId:tenant});
   const groups=view.recent.filter(c=>c.kind==='课程');assert.equal(groups.length,1);assert.equal(groups[0].items.length,2);
   assert.ok(groups[0].href.includes(p.curriculumId));assert.equal(view.todo.find(g=>g.key==='authoring').count,0);assert.equal(view.todo.find(g=>g.key==='preview').count,2);
@@ -44,7 +44,7 @@ test('当前课程身份贯穿生成、修订和采用，工作台、方案和�
   assert.equal(todoView.todo.find(g=>g.key==='authoring').count,1);
   assert.equal(todoView.courseTodos.length,1);assert.equal(todoView.courseTodos[0].lessonCount,2);
   assert.ok(todoView.courseTodos[0].items.some(i=>i.status==='生成未完成'));
-  assert.ok(todoView.courseTodos[0].items.some(i=>i.status==='待预演确认'));
+  assert.ok(todoView.courseTodos[0].items.some(i=>i.status==='待确认配图'));
   assert.ok(todoView.courseTodos[0].items.every(i=>i.href.includes('&course=')));
   await f.database.query("UPDATE speaking.authoring_drafts SET approval='returned' WHERE id=$1",[draftId]);
   let returned=await home.read(actor,{area:'org',tenantId:tenant});
@@ -70,7 +70,7 @@ test('历史材料归组迁移保留规划、小节、批次及草稿，重复�
   await h.batches.createPlan(actor,tenant,h.planInput());
   const capture=async()=>Object.fromEntries(await Promise.all(['authoring_plans','authoring_jobs','authoring_batches','authoring_batch_courses','authoring_drafts','authoring_revisions'].map(async table=>[table,(await f.database.query(`SELECT * FROM speaking.${table} ORDER BY 1,2`)).rows.map(({curriculum_id,...row})=>row)])));
   const before=await capture();
-  await f.database.transaction(tx=>tx.exec('ALTER TABLE speaking.authoring_connections DROP COLUMN timeout_seconds; ALTER TABLE speaking.authoring_calls DROP COLUMN deadline_at,DROP COLUMN reserved_tokens; DROP TABLE speaking.authoring_image_tests; ALTER TABLE speaking.authoring_connections DROP COLUMN capability; ALTER TABLE speaking.authoring_policy DROP COLUMN image_model_required; DROP TABLE speaking.curriculum_art_settings; ALTER TABLE speaking.authoring_drafts DROP COLUMN curriculum_id,DROP COLUMN art_checked_at; ALTER TABLE speaking.authoring_jobs DROP COLUMN curriculum_id; ALTER TABLE speaking.authoring_plans DROP COLUMN curriculum_id; DROP TABLE speaking.authoring_curricula; DROP TABLE speaking.authoring_preview_feedback,speaking.authoring_preview_media,speaking.authoring_preview_usage,speaking.authoring_preview_requests; ALTER TABLE speaking.authoring_previews DROP COLUMN runtime_version,DROP COLUMN public_view,DROP COLUMN start_request,DROP COLUMN lease_id,DROP COLUMN lease_until; DROP TABLE speaking.course_art_jobs,speaking.course_art_slots,speaking.course_art_assets,speaking.course_art_settings; DELETE FROM speaking.schema_migrations WHERE version>=21;'));
+  await f.database.transaction(tx=>tx.exec('ALTER TABLE speaking.authoring_connections DROP COLUMN timeout_seconds; ALTER TABLE speaking.authoring_calls DROP COLUMN deadline_at,DROP COLUMN reserved_tokens; DROP TABLE speaking.authoring_image_tests; ALTER TABLE speaking.authoring_connections DROP COLUMN capability; ALTER TABLE speaking.authoring_policy DROP COLUMN image_model_required; DROP TABLE speaking.curriculum_art_settings; ALTER TABLE speaking.authoring_drafts DROP COLUMN curriculum_id,DROP COLUMN art_checked_at; ALTER TABLE speaking.authoring_jobs DROP COLUMN curriculum_id; ALTER TABLE speaking.authoring_plans DROP COLUMN curriculum_id; DROP TABLE speaking.authoring_curricula; DROP TABLE speaking.authoring_preview_feedback,speaking.authoring_preview_media,speaking.authoring_preview_usage,speaking.authoring_preview_requests; ALTER TABLE speaking.authoring_previews DROP COLUMN runtime_version,DROP COLUMN public_view,DROP COLUMN start_request,DROP COLUMN lease_id,DROP COLUMN lease_until; DROP TABLE speaking.course_art_jobs,speaking.course_art_slots,speaking.course_art_assets,speaking.course_art_settings; DROP TABLE speaking.speech_preview_requests,speaking.authoring_revision_speech,speaking.platform_speech_settings; DROP FUNCTION speaking.fixed_speech_baseline(); DELETE FROM speaking.schema_migrations WHERE version>=21;'));
   await migrateDatabase(f.database);assert.deepEqual(await capture(),before);
   const catalogue=await h.batches.list(actor,tenant);assert.equal(catalogue.groups.length,1);
   const course=catalogue.groups[0],detail=await h.batches.getPlan(actor,tenant,course.current.id);

@@ -1,3 +1,4 @@
+import {workspaceLocation as location} from './workspace-routes.js';
 // Classroom views share the authenticated shell; no identity is read from browser storage.
 import { createDesignHelpers } from './workspace-design.js';
 export function createTeachingViews(ui) {
@@ -147,12 +148,14 @@ export function createTeachingViews(ui) {
   async function learner(main) {
     const data=await api(`${base('learn')}/learning`),pupil=data.student;
     document.title='我的学习 · 开口小伙伴';
-    if(!query.has('session'))main.append(heading(current().tenant.name,`你好，${pupil.displayName}`,'选一个练习，和小伙伴聊一聊。'));
+    const learningPage=query.get('view');
+    if(!query.has('session'))main.append(heading(current().tenant.name,learningPage==='history'?'回看每一次练习':learningPage==='review'?'选一个目标，再练一次':`你好，${pupil.displayName}`,learningPage==='history'?'语音、文字和单句练习分别记录。':learningPage==='review'?'从已有记录中选一个重点，试着更独立地表达。':'选一个练习，和小伙伴聊一聊。'));
     await ui.learningViews.learner(main);
     const consent=disclosure('录音与隐私',consentBadge(pupil.authorization),p(pupil.authorization.allowed?'录音会转成文字，用来帮助对话继续、生成发音反馈，并供老师了解练习情况。每段最多 30 秒，离开页面会取消还没发送的录音。你可以随时停止录音授权，需要帮助时请找老师。':'现在还不能录音，请和老师一起确认录音授权。'));
     consent.classList.add('learning-privacy');
     if(pupil.authorization.allowed) consent.append(button('停止我的录音授权',()=>stopConsent('learn',pupil),'secondary'));
-    main.append(consent);
+    const practiceMenu=query.has('session')?document.querySelector('.practice-header .identity-menu .disclosure-body'):null;
+    if(practiceMenu){practiceMenu.append(consent);if(!pupil.authorization.allowed)main.prepend(p('现在还不能录音，请和老师一起确认录音授权。可在“更多 → 录音与隐私”查看。','step-note'));}else main.append(consent);
     if(!query.has('session'))main.append(disclosure('我的班级',data.classes.length?el('div',{class:'actions'},...data.classes.map(x=>el('span',{class:'badge'},x.name))):p('老师正在安排你的班级。')));
   }
   let stationTimer,stationGeneration=0;

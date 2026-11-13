@@ -1,6 +1,8 @@
+import {completionEvidence as projectCompletion} from './practice-results.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { createTenantService } from './tenant-service.mjs';
 import { createTeachingService } from './teaching-service.mjs';
+import {legacySpeech,speechForActivity,speechRuntime} from './speech-profile.mjs';
 import { createEngine } from './engine.mjs';
 import { createStore } from './store.mjs';
 import { createProvider, loadConfig } from './providers.mjs';
@@ -17,6 +19,8 @@ const duration=15*60_000;
 const clone=value=>structuredClone(value);
 import { practiceSessionView as publicView,practiceRoleCast } from './practice-session-view.mjs';
 import {artContains} from './course-art-manifest.mjs';
+import {teachingProgress} from '../public/course-structure.js';
+import {savedReview} from '../public/learning-review.js';
 export function createInstitutionLearning(database,{enabled=false,preview=false,config=loadConfig(),providerFactory,fixedMedia=new Map(),courseMedia=new Map(),now=Date.now,pronunciation={}}={}) {
   const running=new Map(),budget={used:0};
   const transaction=work=>database.transaction(work);
@@ -75,6 +79,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
     // Labels describe the saved course, not whether earlier steps were completed.
     const pkg=row.definition.kind==='fruit'?null:JSON.parse(row.definition.packageSource),root=restoreCurriculum(row),selected=root.forRole?root.forRole(row.state?.learnerRoleId??output.learnerRoleId):root,goals=pkg?selected.definition.tasks.flatMap(task=>task.goals):null;
     output.roleCast=practiceRoleCast(pkg,row.state?.learnerRoleId??output.learnerRoleId);
+    Object.assign(output,teachingProgress(pkg,{...output,learnerRoleId:output.learnerRoleId??row.state?.learnerRoleId,completedGoals:row.state?.completedGoals,skipped:row.state?.skipped}));
     const stepLabels=output.rehearsal?['再练这一句']:row.definition.kind==='fruit'
       ?['聊聊苹果','聊聊香蕉','问问小伙伴','一起选水果']
       :goals.map(goal=>goal.labelZh);
@@ -88,9 +93,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
     const records=(await tx.query('SELECT id,activity_id,status,started_at,public_view FROM speaking.learning_sessions WHERE tenant_id=$1 AND task_id=$2 AND student_id=$3 AND content_deleted_at IS NULL ORDER BY started_at DESC,id DESC',[row.tenant_id,row.task_id,row.student_id])).rows;
     const progress=taskProgress(row.taskActivities,records,now()),availability=await publicationAvailability(tx,row.publication_id,row.tenant_id);
     for(const score of scores)score.canRehearse&&=availability.canStart;
-    const state=row.state,completionEvidence=goals?.map(goal=>({id:goal.id,title:goal.labelZh??goal.id,completed:state?.completedGoals?.includes(goal.id)??false,
-      evidence:(state?.attempts??[]).filter(a=>a.goalEvidence?.some(e=>e.goalId===goal.id)).map(a=>({attemptId:a.id,text:a.transcript,inputMode:a.inputMode})),
-      help:(state?.helpHistory??[]).filter(h=>h.target===goal.id).length}));
+    const state=row.state,completionEvidence=goals?projectCompletion(state,goals):undefined;
     const spoken=output.outcome?.spoken??0;
     return {...output,taskProgress:progress,availability,taskDueAt:row.due_at,notice:await taskNotice(tx,row.tenant_id,row.task_id),completionEvidence,feedbackCoverage:{spoken,obtained:scores.filter(s=>s.status==='succeeded').length,pending:scores.filter(s=>s.status==='pending').length,unavailable:scores.filter(s=>!['pending','succeeded'].includes(s.status)).length,notSent:Math.max(0,spoken-scores.length)},stepLabels,currentStep,feedbackAvailable:feedback.available(),latestRecording:attempt?{attemptId:attempt.id,text:attempt.transcript}:null,feedback:scores};
   }
@@ -113,16 +116,19 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
       const current=await session(tx,p,row.id,true);requireValue(current.lease_id===lease,'STALE_REQUEST','本次练习操作已结束。',409);signal.throwIfAborted();
       return beginUsage(tx,{tenantId:p.tenantId,sessionId:row.id,provider:entry.provider,stage:entry.stage,model:entry.model,now:now()});
     }),after:(usageId,entry)=>finishUsage(database,p.tenantId,usageId,{...entry,sessionId:row.id})};
-    const provider=providerFactory?providerFactory({usageHooks}):createProvider({mode:preview?'demo':'live',config,budget,usageHooks});
+    let speech=row.state?.speech??row.definition.speech;
+    if(!speech){const platform=(await database.query('SELECT legacy_baseline FROM speaking.platform_speech_settings WHERE id=1')).rows[0];const pkg=row.definition.kind==='oral'?JSON.parse(row.definition.packageSource):{};speech={...speechForActivity(legacySpeech({activities:[{id:row.activity_id,package:pkg}]},platform?.legacy_baseline??config),row.activity_id),legacyMedia:true};}
+    const runtimeConfig=speechRuntime(config,speech);
+    const provider=providerFactory?providerFactory({usageHooks,config:runtimeConfig}):createProvider({mode:preview?'demo':'live',config:runtimeConfig,budget,usageHooks});
     const guarded=new Proxy(provider,{get(target,key){const value=target[key];if(typeof value!=='function')return value;return async(...args)=>{
       if(key==='transcribe')requireValue(args[0].durationSeconds<=30.25,'AUDIO_TOO_LONG','每次录音最多 30 秒。');
       await authorize();args[1]=AbortSignal.any([signal,...(args[1] instanceof AbortSignal?[args[1]]:[])]);
       const result=await value.apply(target,args);await authorize();return result;
     };}});
-    const engine=createEngine({store,now,newSessionId:()=>row.id,config,providerFactory:()=>guarded,fixedMedia,courseMedia,courses:{get:id=>id===adapter.course.id?adapter:undefined,list:()=>[]}});
+    const engine=createEngine({store,now,newSessionId:()=>row.id,config:runtimeConfig,providerFactory:()=>guarded,fixedMedia,courseMedia,courses:{get:id=>id===adapter.course.id?adapter:undefined,list:()=>[]}});
       await authorize();
-      let value=operation==='start'?await engine.createSession(row.student_id,{courseId:adapter.course.id,provider:preview?'demo':'live',mode:'fixed',roleId:row.state?.learnerRoleId??input.roleId},{requireSpeech:!preview,classroom:true}):await engine[operation](row.student_id,row.id,input);
-      await authorize();const state=store.get(row.id);
+      let value=operation==='start'?await engine.createSession(row.student_id,{courseId:adapter.course.id,provider:preview?'demo':'live',mode:'fixed',roleId:row.state?.learnerRoleId??input.roleId},{requireSpeech:!preview,classroom:true,speech}):await engine[operation](row.student_id,row.id,input);
+      await authorize();const state=store.get(row.id);state.speech=speech;
       if(row.rehearsalSeed) {
         state.rehearsal=clone(row.rehearsalSeed.details);
         // The engine resets skipped goals on creation. Restore them for the
@@ -141,11 +147,12 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
       }
       value.rehearsal=state.rehearsal??null;
       if(state.rehearsal)value.skipped=(value.skipped??[]).filter(step=>!(state.rehearsalPriorSkipped??[]).includes(step));
-      const output=publicView(value,row,adapter.definition);
+      // forRole().definition is compiled into legacy tasks. Persist the map
+      // from the immutable source package so reports retain teaching stages.
+      const output=publicView(value,row,row.definition.kind==='fruit'?null:JSON.parse(row.definition.packageSource));
       if(row.publication_id)output.taskComplete=!state.rehearsal&&state.status==='completed'&&!(state.skipped??[]).length&&adapter.definition.tasks.flatMap(t=>t.goals).every(g=>state.completedGoals.includes(g.id));
       if(output.taskComplete)output.completedAt=new Date(now()).toISOString();
-      if(row.publication_id)output.completionEvidence=adapter.definition.tasks.flatMap(t=>t.goals).map(g=>({id:g.id,title:g.labelZh,completed:state.completedGoals.includes(g.id),
-        evidence:state.attempts.filter(a=>a.goalEvidence?.some(e=>e.goalId===g.id)).map(a=>({attemptId:a.id,text:a.transcript,inputMode:a.inputMode})),help:state.helpHistory.filter(h=>h.target===g.id).length}));
+      if(row.publication_id)output.completionEvidence=projectCompletion(state,adapter.definition.tasks.flatMap(t=>t.goals));
       let media;
       if(value.response?.audioUrl) {
         const id=value.response.audioUrl.split('/').at(-1);media={id,...engine.getMedia(row.student_id,row.id,id)};
@@ -185,8 +192,9 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
         LEFT JOIN speaking.class_enrollments e ON e.tenant_id=t.tenant_id AND e.class_id=t.class_id AND e.membership_id=r.student_id
         WHERE t.tenant_id=$1 AND r.student_id=$2 AND ($3::uuid IS NULL OR t.class_id=$3) ORDER BY t.created_at DESC`,[p.tenantId,who.studentId,who.classId ?? null])).rows;
       const records=(await tx.query(`SELECT id,activity_id,task_id AS "taskId",public_view,started_at AS "startedAt",status FROM speaking.learning_sessions WHERE tenant_id=$1 AND student_id=$2 AND content_deleted_at IS NULL AND ($3::uuid IS NULL OR class_id=$3) ORDER BY started_at DESC,id DESC`,[p.tenantId,who.studentId,who.classId ?? null])).rows;
+      const assessments=records.length?(await tx.query("SELECT session_id,result->'words' AS words FROM speaking.learning_assessments WHERE tenant_id=$1 AND session_id=ANY($2::uuid[]) AND status='succeeded' ORDER BY created_at",[p.tenantId,records.map(r=>r.id)])).rows:[];
       for(const t of tasks){t.progress=taskProgress(await readTaskActivities(tx,p.tenantId,t.id),records.filter(r=>r.taskId===t.id),now());t.availability=await publicationAvailability(tx,t.publication_id,p.tenantId);t.notice=await taskNotice(tx,p.tenantId,t.id);delete t.publication_id;}
-      return {enabled,preview,tasks,records:records.map(r=>({id:r.id,activityId:r.activity_id,taskId:r.taskId,startedAt:r.startedAt,status:r.status==='completed'&&r.public_view?.taskComplete===false&&!r.public_view?.rehearsal?'ended':r.public_view && r.public_view.status==='active' && r.public_view.expiresAt<=now()?'stopped':r.status,outcome:r.public_view?.outcome,rehearsal:!!r.public_view?.rehearsal}))};
+      return {enabled,preview,tasks,records:records.map(r=>({id:r.id,activityId:r.activity_id,taskId:r.taskId,startedAt:r.startedAt,status:r.status==='completed'&&r.public_view?.taskComplete===false&&!r.public_view?.rehearsal?'ended':r.public_view && r.public_view.status==='active' && r.public_view.expiresAt<=now()?'stopped':r.status,outcome:r.public_view?.outcome,rehearsal:!!r.public_view?.rehearsal,review:savedReview({...r.public_view,feedback:assessments.filter(a=>a.session_id===r.id).map(a=>({status:'succeeded',words:a.words}))})}))};
     });},
     async get(p,id) {return transaction(async tx=>detail(tx,await session(tx,p,id)));},
     async authorizeArt(p,resource,id,assetId){return transaction(async tx=>{
@@ -244,7 +252,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
     },
     async action(p,id,operation,input,signal) {
       requireValue(['submit','help','skip','decide'].includes(operation),'INVALID_ACTION','练习操作无效。');learningId(input.requestId);
-      const allowed={submit:['revision','requestId','text','audio'],help:['revision','requestId','kind','target'],skip:['revision','requestId'],decide:['revision','requestId','choice']}[operation];
+      const allowed={submit:['revision','requestId','text','audio'],help:['revision','requestId','kind','target','audio'],skip:['revision','requestId'],decide:['revision','requestId','choice']}[operation];
       requireValue(Object.keys(input).every(k=>allowed.includes(k)),'INVALID_INPUT','包含不允许的字段。');
       const fingerprint=createHash('sha256').update(JSON.stringify([operation,Object.keys(input).sort().map(k=>[k,input[k]])])).digest('hex');
       const reserved=await transaction(async tx=>{
@@ -264,7 +272,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
       running.get(id)?.abort();
       const output=row.public_view?clone(row.public_view):{id,status:'stopped',revision:row.revision,response:{text:'本次练习已结束。',audioUrl:null},conversation:[],outcome:{}};
       if(['active','starting'].includes(row.status)){output.status='stopped';output.revision++;output.response.audioUrl=null;await tx.query("UPDATE speaking.learning_sessions SET status='stopped',revision=$3,public_view=$4::jsonb,lease_id=NULL,lease_until=NULL WHERE tenant_id=$1 AND id=$2",[p.tenantId,id,output.revision,JSON.stringify(output)]);}
-      await tx.query('DELETE FROM speaking.learning_media WHERE tenant_id=$1 AND session_id=$2',[p.tenantId,id]);return output;
+      await tx.query('DELETE FROM speaking.learning_media WHERE tenant_id=$1 AND session_id=$2',[p.tenantId,id]);return detail(tx,await session(tx,p,id));
     });},
     async media(p,id,mediaId) {return transaction(async tx=>{const row=await session(tx,p,id);if(row.publication_id)await assertPublicationUsable(tx,row.publication_id,p.tenantId,{continuation:true});requireValue(row.status!=='stopped' && row.public_view?.expiresAt>now(),'MEDIA_EXPIRED','这段播放音频已过期。',410);
       const data=(await tx.query('SELECT bytes,mime_type FROM speaking.learning_media WHERE tenant_id=$1 AND session_id=$2 AND id=$3 AND revision=$4 AND expires_at>$5',[p.tenantId,id,learningId(mediaId),row.revision,new Date(now())])).rows[0];requireValue(data,'MEDIA_EXPIRED','这段播放音频已过期。',410);return {bytes:data.bytes,mimeType:data.mime_type};});},

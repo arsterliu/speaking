@@ -5,6 +5,7 @@ import { retentionDays } from './learning-retention.mjs';
 import { learningAudit } from './learning-catalog.mjs';
 import { requireValue } from './errors.mjs';
 import { readTaskActivities,taskProgress,publicationAvailability,taskNotice } from './learning-activities.mjs';
+import {familyPeriodSummary} from './family-period-summary.mjs';
 
 const day=86400000;
 export function createFamilyLearning(database,{now=Date.now,days=30}={}) {
@@ -32,10 +33,11 @@ export function createFamilyLearning(database,{now=Date.now,days=30}={}) {
         JOIN speaking.tenant_courses g ON g.tenant_id=t.tenant_id AND g.version_id=t.version_id
         LEFT JOIN speaking.class_enrollments e ON e.tenant_id=t.tenant_id AND e.class_id=t.class_id AND e.membership_id=r.student_id
         WHERE t.tenant_id=$1 AND r.student_id=$2 ORDER BY t.created_at DESC,t.id`,[tenant,scope.studentId])).rows;
-      const sessions=(await tx.query(`SELECT id,activity_id,task_id,status,started_at,jsonb_build_object('outcome',public_view->'outcome','rehearsal',public_view->'rehearsal','expiresAt',public_view->'expiresAt','taskComplete',public_view->'taskComplete','completedAt',public_view->'completedAt') AS public_view,public_view->'outcome' AS outcome,public_view->'rehearsal' AS rehearsal,public_view->>'expiresAt' AS expires_at FROM speaking.learning_sessions
+      const sessions=(await tx.query(`SELECT id,activity_id,task_id,status,started_at,jsonb_build_object('outcome',public_view->'outcome','rehearsal',public_view->'rehearsal','expiresAt',public_view->'expiresAt','taskComplete',public_view->'taskComplete','completedAt',public_view->'completedAt') AS public_view,public_view->'outcome' AS outcome,public_view->'rehearsal' AS rehearsal,public_view->>'expiresAt' AS expires_at,
+        (SELECT coalesce(jsonb_agg(jsonb_build_object('title',g->'title','completed',g->'completed','resultVersion',g->'resultVersion','result',g->'result')),'[]'::jsonb) FROM jsonb_array_elements(coalesce(public_view->'completionEvidence','[]'::jsonb)) g) AS goals FROM speaking.learning_sessions
         WHERE tenant_id=$1 AND student_id=$2 AND content_deleted_at IS NULL AND started_at >= $3
         ORDER BY started_at DESC,id DESC`,[tenant,scope.studentId,new Date(now()-days*day)])).rows;
-      return {retentionDays:days,tasks:await Promise.all(tasks.map(async task=>{
+      return {retentionDays:days,periods:[...new Set([Math.min(7,days),days])].map(period=>familyPeriodSummary(sessions,tasks,{days:period,now:now()})),tasks:await Promise.all(tasks.map(async task=>{
         const attempts=sessions.filter(s=>s.task_id===task.id),latest=attempts[0];
         const progress=taskProgress(await readTaskActivities(tx,tenant,task.id),attempts,now()),availability=await publicationAvailability(tx,task.publication_id,tenant);
         const count=k=>Math.max(0,Math.min(10000,Number.isSafeInteger(latest?.outcome?.[k])?latest.outcome[k]:0));

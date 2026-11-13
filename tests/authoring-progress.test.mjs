@@ -12,7 +12,7 @@ test('制作进度展示真实步骤、等待与历史，断线保留最后状�
  const view=createAuthoringProgress(ui,job);assert.match(view.root.textContent,/理解材料已完成/);assert.match(view.root.textContent,/已等待 2 分 0 秒/);assert.doesNotMatch(view.root.textContent,/%/);
  assert.equal(view.root.querySelector('[aria-current=step] strong').textContent,'生成课程');
  view.disconnected();assert.match(view.root.textContent,/最近确认的进度/);assert.match(view.root.textContent,/已等待 2 分 0 秒/);
- view.update({...job,stage:'review',progress:{...job.progress,automaticRevision:true,activityCount:2}});assert.match(view.root.textContent,/根据检查结果完善/);assert.match(view.root.textContent,/已保存 2 个活动/);
+ view.update({...job,stage:'review',progress:{...job.progress,automaticRevision:true,activityCount:2}});assert.match(view.root.textContent,/根据检查结果完善/);assert.match(view.root.textContent,/已保存 2 个完整情境/);
  assert.equal(walkView(view.root).filter(n=>n.tagName==='FORM').length,0);
 });
 

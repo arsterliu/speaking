@@ -10,6 +10,9 @@ export async function courseArtPreparation(tx,d,{manifest}={}){
   const settings=await effectiveDraftArtSettings(tx,d);
   manifest??=await courseArtManifest(tx,d);
   const rows=(await tx.query('SELECT * FROM speaking.course_art_slots WHERE draft_id=$1',[d.id])).rows;
+  return courseArtPreparationFor(d,{settings,manifest,rows});
+}
+export function courseArtPreparationFor(d,{settings,manifest,rows}){
   const slots=courseArtSlots(d.proposal,settings.styleId).map(slot=>{
     const row=rows.find(r=>r.slot_key===slot.key&&artBindingStyle(slot,r));
     const art=manifest.activities[slot.activityId];

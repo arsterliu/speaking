@@ -46,9 +46,19 @@ test('整课生成、全部角色预演、审核发布和学生角色选择使�
   await assert.rejects(l.learning.start(l.principal,{taskId:task.id,activityId:'first',roleId:'host',requestId}),{code:'REQUEST_CONFLICT'});
   await assert.rejects(l.learning.start(l.principal,{taskId:task.id,activityId:'first',roleId:'host',requestId:randomUUID()}),{code:'PRACTICE_IN_PROGRESS'});
   const restart=createInstitutionLearning(f.database,{enabled:true,preview:true});t.after(()=>restart.close());
-  assert.equal((await restart.get(l.principal,view.id)).roleCast.learner.id,'guest');
+  const restored=await restart.get(l.principal,view.id);assert.equal(restored.roleCast.learner.id,'guest');
+  assert.equal(restored.currentTeachingActivityId,scene.turns.find(t=>t.speakerRoleId==='guest').stageId);
+  assert.equal(restored.teachingActivities.length,scene.stages.length);
   for(const turn of scene.turns.filter(x=>x.speakerRoleId==='guest'))view=await l.learning.action(l.principal,view.id,'submit',{revision:view.revision,requestId:randomUUID(),text:turn.text});
   assert.equal(view.status,'completed');assert.equal(view.taskComplete,true);assert.equal(view.completionEvidence.length,scene.turns.filter(x=>x.speakerRoleId==='guest').length);
+  assert.equal(view.currentTeachingActivityId,null);assert.ok(view.teachingActivities.flatMap(a=>a.goals).every(g=>g.completed));
+  const saved=(await f.database.query('SELECT public_view FROM speaking.learning_sessions WHERE id=$1',[view.id])).rows[0].public_view;
+  assert.equal(saved.teachingActivities.length,scene.stages.length);
+  // Older cached student results are enriched from their own fixed version.
+  delete saved.teachingActivities;await f.database.query('UPDATE speaking.learning_sessions SET public_view=$2::jsonb WHERE id=$1',[view.id,JSON.stringify(saved)]);
+  const results=await l.catalog.results(f.teacher.id,tenant,task.id),reported=results.find(r=>r.id===view.id);
+  assert.equal(reported.result.teachingActivities.length,scene.stages.length);assert.ok(reported.result.teachingActivities.flatMap(a=>a.goals).every(g=>g.completed));
+  assert.equal(reported.course_definition,undefined);
   const history=view.conversation.filter(x=>x.role==='user');assert.ok(history.every(x=>x.dialogue.speakerRoleId==='guest'));
   const again=await l.learning.start(l.principal,{taskId:task.id,activityId:'first',roleId:'host',requestId:randomUUID()});assert.notEqual(again.id,view.id);assert.equal(again.progress.current,0);assert.equal(again.roleCast.learner.id,'host');
 });

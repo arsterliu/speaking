@@ -4,10 +4,11 @@ const byId = id => document.getElementById(id);
 const supported = Boolean(navigator.mediaDevices?.getUserMedia && globalThis.MediaRecorder);
 const ready = globalThis.isSecureContext && supported;
 const returnPath = new URLSearchParams(location.search).get('returnTo');
-if (['/learn','/station','/login','/workspaces'].includes(returnPath)) {
+const returnToHelp=/^\/account\?view=help(?:&returnTo=[a-zA-Z0-9%_.~-]+)?$/u.test(returnPath??'');
+if (['/learn','/station','/login','/workspaces'].includes(returnPath)||returnToHelp) {
   document.querySelector('.brand').href = returnPath;
   byId('return-link').href = returnPath;
-  byId('return-link').textContent = returnPath === '/station' ? '返回练习 →' : returnPath === '/login' ? '返回登录 →' : returnPath === '/workspaces' ? '返回工作台 →' : '返回我的练习 →';
+  byId('return-link').textContent = returnToHelp ? '返回使用帮助 →' : returnPath === '/station' ? '返回练习 →' : returnPath === '/login' ? '返回登录 →' : returnPath === '/workspaces' ? '返回工作台 →' : '返回我的练习 →';
 }
 byId('secure-check').textContent = isSecureContext ? '✓ 当前连接允许使用麦克风' : '请使用安全的 HTTPS 地址打开此页面';
 byId('support-check').textContent = supported ? '✓ 浏览器支持录音' : '当前浏览器无法录音，请换用 Chrome 等浏览器';

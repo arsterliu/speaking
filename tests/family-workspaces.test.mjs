@@ -63,6 +63,9 @@ test('I7 家庭 HTTP 流程：邀请、最小学习摘要、独立授权、撤�
     assert.doesNotMatch(JSON.stringify(response.data),/transcript|conversation|referenceText|audioUrl|provider|cost|Yes, I like|actorId/u);
     assert.deepEqual(Object.keys(response.data.tasks[0].latest).sort(),['at','help','kind','skipped','spoken','status','written']);
     assert.equal(response.data.tasks[0].latest.written,1);assert.equal(response.data.tasks[0].latest.kind,'task');
+    assert.deepEqual(response.data.periods.map(p=>p.days),[7,20]);
+    assert.equal(response.data.periods[0].sessions,1);assert.equal(response.data.periods[0].tasks[0].written,1);
+    assert.equal(response.data.periods[0].tasks[0].spoken,0);
   });
   await t.test('家长授权绑定当前告知与留存配置；撤回阻止既有练习继续，未知范围不可写',async()=>{
     const policy=(await request(`${base}/authorization`,{session:parentSession})).data.notice;assert.equal(policy.retentionDays,20);
@@ -96,6 +99,7 @@ test('I7 家庭 HTTP 流程：邀请、最小学习摘要、独立授权、撤�
     const p=await login(parent),retention=createLearningRetention(db),preview=await retention.preview(f.owner.id,f.alpha.id,f.studentMember.id);
     await retention.deleteStudent(f.owner.id,f.alpha.id,f.studentMember.id,{confirmed:true,before:preview.before});
     assert.equal((await request(`${base}/summary`,{session:p})).data.tasks[0].attempts,0);
+    assert.equal((await request(`${base}/summary`,{session:p})).data.periods[0].sessions,0);
     assert.equal((await request(base,{method:'DELETE',session:p})).status,200);
     assert.equal((await request(`${base}/summary`,{session:p})).status,404);
     assert.equal((await request(`${base}/authorization`,{method:'DELETE',session:p})).status,404);

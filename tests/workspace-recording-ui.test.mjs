@@ -28,7 +28,7 @@ function walk(node){return node instanceof Node?[node,...node.children.flatMap(w
 function matches(node,selector){
   if(selector==='.panel-header p')return node.tagName==='P';
   if(selector.startsWith('.'))return (node.class??'').split(' ').includes(selector.slice(1));
-  const tag=/^[a-z]+/iu.exec(selector)?.[0],type=/\[type=([^\]]+)\]/u.exec(selector)?.[1];
+  const tag=/^[a-z][a-z0-9]*/iu.exec(selector)?.[0],type=/\[type=([^\]]+)\]/u.exec(selector)?.[1];
   return (!tag||node.tagName===tag.toUpperCase())&&(!type||node.type===type);
 }
 const el=(...args)=>new Node(...args);
@@ -90,10 +90,10 @@ test('预演查询临时限流保留对话和输入、退避后恢复，不重�
     return state;
   },'existing',false,false,{simulation:true,onReturn:()=>{}});
   const portrait=walk(f.root).find(n=>n.class==='partner-portrait');
-  const input=walk(f.root).find(n=>n.tagName==='INPUT');input.value='My unsent answer';input.listeners.input();
+  assert.equal(walk(f.root).some(n=>n.tagName==='INPUT'),false);
   await tick();assert.equal(reads,1);assert.equal(cleared,0);assert.equal(walk(f.root).find(n=>n.class==='partner-portrait'),portrait);
   assert.match(text(f.root),/Hi!/);assert.doesNotMatch(text(f.root),/练习已暂停/);assert.ok(walk(f.root).some(n=>n.class==='practice-connection'));
-  assert.equal(walk(f.root).find(n=>n.tagName==='INPUT').value,'My unsent answer');
+  assert.equal(walk(f.root).some(n=>n.tagName==='INPUT'),false);
   await tick();assert.equal(reads,1,'退避期间不继续轮询');
   clock+=10000;mode='ok';await tick();assert.equal(reads,2);assert.equal(writes,0);assert.equal(walk(f.root).some(n=>n.class==='practice-connection'),false);
   mode='forbidden';await tick();assert.ok(cleared>0);assert.match(text(f.root),/练习已暂停/);assert.ok(walk(f.root).some(n=>n.class==='practice-recovery'));
@@ -138,11 +138,12 @@ test('提交失败和随后查询失败不冒充结束，错误留在仿真内�
   await learning.practice(f.root,async(path,options={})=>{
     if(initial){initial=false;return state;}
     if(options.method==='POST')writes++;
-    throw Object.assign(Error('临时无法连接'),{status:503});
+    throw Object.assign(Error('ASR HTTP 503 provider-secret'),{status:503});
   },'existing',false,false,{simulation:true});
-  await walk(f.root).find(n=>n.tagName==='FORM').work({text:'Hello'});
-  assert.equal(writes,1);assert.match(text(f.root),/临时无法连接/);assert.doesNotMatch(text(f.root),/这次练习回顾|本次练习已结束/);
+  await walk(f.root).find(n=>n.dataset.focus==='tutor-mode').work();
+  await walk(f.root).find(n=>n.dataset.focus==='help-keyword').work();
+  assert.equal(writes,1);assert.match(text(f.root),/老师的提示还没准备好/);assert.doesNotMatch(text(f.root),/ASR|HTTP|provider-secret/);assert.doesNotMatch(text(f.root),/这次练习回顾|本次练习已结束/);
   assert.ok(walk(f.root).some(n=>n.class==='recording-error practice-action-error'&&n.role==='alert'));
-  assert.ok(controls(f.root).some(label=>label.includes('点击开始说话')));
+  assert.ok(controls(f.root).some(label=>label.includes('点击说出问题')));
 });
 

@@ -3,6 +3,12 @@ export const courseStatus = {queued:'等待制作',running:'正在制作',needs_
 export function courseAction(state){return ({queued:'查看制作进度',running:'查看制作进度',failed:'查看原因并继续',needs_revision:'核对问题并处理',needs_input:'补充所需信息',waiting_service:'查看恢复方式',interrupted:'继续制作',unknown:'继续制作',candidate:'查看修改并确认',returned:'按退回意见修改',unreviewed:'预演并确认',reviewable:'预演并确认',pending:'查看审核进度',approved:'查看并发布',published:'查看课程'})[state]??'查看课程';}
 export function courseCounts(courses){const counts=new Map();for(const c of courses){const label=c.currentLabel??c.label??courseStatus[c.currentState??c.state??c.approval??c.status]??'已保存';counts.set(label,(counts.get(label)??0)+1);}return [...counts].map(([label,n])=>`${n} 节${label}`).join(' · ');}
 export const attentionStatuses=['needs_input','waiting_service','interrupted','unknown','failed','needs_revision','returned','candidate'];
+export function courseWaitingState(job){
+  if(job.status!=='waiting_service')return null;
+  const budgetReady=!job.budget||job.budget.remaining>0&&!job.budget.running;
+  const modelsReady=job.models?.enabled!==false&&(job.models?.savedAvailable||job.models?.currentAvailable&&(job.models.changed||!job.understanding));
+  return {ready:Boolean(job.writable!==false&&budgetReady&&modelsReady&&!job.retryMayInvoke),label:'已具备继续条件'};
+}
 export function productionHint(job){
   if(!['queued','running'].includes(job.status))return '';
   if(job.stage==='generate'&&(job.review?.ready===false||job.reason?.startsWith('正在自动修正')))return '正在根据检查结果修正课程，已完成的材料理解会继续沿用。暂时无需操作。';
@@ -13,6 +19,7 @@ export function courseSteps(el,state){const current=courseStageIndex(state);retu
 export function recoverySummary(job){
   const stage={understand:'材料理解',generate:'课程生成',review:'内容复核'}[job.stage]??'当前步骤';
   const saved=job.understanding?'材料理解结果已保存，继续时从当前步骤开始。':'材料与任务已保存。';
+  if(courseWaitingState(job)?.ready)return {title:'已具备继续条件',detail:`当前预算和模型已可用，请选择下方继续操作。${saved}`,action:'继续制作'};
   if(job.status==='unknown')return {title:`${stage}已中断`,detail:`${job.diagnostic?.kind==='timeout'?'模型超过等待上限，未能完成当前步骤。':job.diagnostic?.reason??'本次未取得完整结果。'} ${saved} 点击继续尝试，系统会先检查已保存结果，再处理当前步骤。`,action:'继续尝试'};
   if(job.status==='failed')return {title:`${stage}未完成`,detail:job.guidance?.detail??`${job.reason??'本次未取得可用结果。'} ${saved}`,saved:job.guidance?.saved,nextStep:job.guidance?.nextStep,notice:job.guidance?.notice,action:job.guidance?.action??({understand:'重新理解材料',generate:'重新生成课程',review:'重新复核内容'}[job.stage]??'重试当前步骤')};
   if(job.status==='interrupted')return {title:'制作已中断',detail:saved,action:'继续制作'};

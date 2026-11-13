@@ -13,6 +13,7 @@ import { verifyOralEvidence } from './oral-model-contract.mjs';
 import { recoveryFor, recoveryContext, checkRecoveryCandidate, recoveryTexts } from './conversation-recovery.mjs';
 import { createLanguageReviewRuntime } from './language-review-runtime.mjs';
 import { synthesizeRoleSpeech } from './role-speech.mjs';
+import {sessionVoice,speechRuntime} from './speech-profile.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const clone = value => structuredClone(value);
@@ -110,7 +111,7 @@ export async function produceResponse(provider, text, decision, state, signal, c
   }
 }
 
-export function createEngine({ store, providerFactory, config = loadConfig(), now = Date.now, newSessionId = randomUUID, maxTurns = 40, fixedMedia = new Map(), courseMedia = new Map(), courses = createCourses(), maxMediaBytes = 32 * 1024 * 1024 } = {}) {
+export function createEngine({ store, providerFactory, config = loadConfig(), now = Date.now, newSessionId = randomUUID, maxTurns, enforceSessionLimits = true, fixedMedia = new Map(), courseMedia = new Map(), courses = createCourses(), maxMediaBytes = 32 * 1024 * 1024 } = {}) {
   const providers = new Map();
   const running = new Map();
   const translating = new Map();
@@ -122,8 +123,10 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
     requireValue(curriculum && curriculum.course.version === session.courseVersion, 'COURSE_UNAVAILABLE', '这次练习的课程版本不可用，请保留记录并重新开始。', 409);
     return curriculum;
   }
+  // Trusted server construction only; learner requests cannot select this policy.
+  const turnLimit=session=>enforceSessionLimits?(maxTurns??(courseFor(session).sceneMode?Math.min(140,Math.max(40,10+6*courseFor(session).course.steps.length)):40)):Infinity;
   const getProvider = session => {
-    if (!providers.has(session.id)) providers.set(session.id, providerFactory ? providerFactory(session.provider) : createProvider({ mode: session.provider, config, budget }));
+    if (!providers.has(session.id)) providers.set(session.id, providerFactory ? providerFactory(session.provider) : createProvider({ mode: session.provider, config:speechRuntime(config,session.speech??config.speechProfile), budget }));
     return providers.get(session.id);
   };
 
@@ -148,7 +151,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
   }
 
   function expireIfNeeded(session) {
-    if (session.status === 'active' && (Object.keys(session.requests).length >= maxTurns || now() >= session.createdAt + sessionDurationMs)) {
+    if (enforceSessionLimits && session.status === 'active' && (Object.keys(session.requests).length >= turnLimit(session) || now() >= session.createdAt + sessionDurationMs)) {
       markSessionLimit(session);
       store.set(session);
     }
@@ -159,7 +162,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
     const curriculum=courseFor(session);
     const selectedCourse=curriculum.course;
     const { owner, requests, createdAt, privateAudits, chineseTranslations, translationCallsCount, ...result } = clone(session);
-    result.expiresAt = createdAt + sessionDurationMs;
+    result.expiresAt = enforceSessionLimits ? createdAt + sessionDurationMs : null;
     const history = conversationOf(session);
     result.conversation = history.messages;
     result.conversationIncomplete = history.incomplete;
@@ -232,11 +235,13 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
     mediaAvailable: url => { const item = media.get(url.split('/').at(-1)); return item && item.expiresAt > now(); },
     translationBusy: id => translating.has(id) });
 
-  async function prepareAudio(provider, response, signal, fallbackText, courseId = course.id) {
+  async function prepareAudio(provider, response, signal, fallbackText, courseId = course.id, session) {
     signal.throwIfAborted();
     if (response.speaker === 'system') return null;
     const selectedMedia=courseId === course.id ? fixedMedia : courseMedia.get(courseId) ?? new Map();
-    const existing = selectedMedia.get(response.text);
+    const currentConfig=speechRuntime(config,session?.speech??config.speechProfile);
+    const candidateMedia=selectedMedia.get(response.text);
+    const existing=currentConfig.speechProfile&&!currentConfig.speechProfile.legacyMedia?null:candidateMedia;
     const recovered = ['conversation', 'meaning_unclear'].includes(response.recovery?.kind);
     // Authored courses may have no prepared audio. Live practice synthesizes
     // their fixed lines through the same speech service as dynamic replies.
@@ -248,8 +253,8 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
     if (recovered && existing) return existing;
     try {
       const curriculum=courses.get(courseId),roles=curriculum?.sceneDefinition?.roles??curriculum?.definition?.rolePlan?.roles;
-      if(response.dialogueTurns?.length||roles?.length&&response.dialogue?.speakerRoleId&&response.dialogue.speakerRoleId!=='platform')return await synthesizeRoleSpeech(provider,response,roles,config,signal);
-      return await provider.synthesize({ text: response.text }, signal);
+      if(response.dialogueTurns?.length||roles?.length&&response.dialogue?.speakerRoleId&&response.dialogue.speakerRoleId!=='platform')return await synthesizeRoleSpeech(provider,response,roles,currentConfig,signal);
+      return await provider.synthesize({ text: response.text,voice:response.speechRoleId?currentConfig.speechProfile?.roles?.[response.speechRoleId]??currentConfig.ttsVoice:currentConfig.ttsVoice }, signal);
     }
     catch (error) {
       if (recovered) {
@@ -291,7 +296,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
     }
     const controller = new AbortController();
     const turnTimeout=courseFor(session).sceneMode?Math.min(115000,config.timeoutMs*10):config.timeoutMs;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turnTimeout), AbortSignal.timeout(Math.max(1, session.createdAt + sessionDurationMs - now()))]);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turnTimeout), ...(enforceSessionLimits?[AbortSignal.timeout(Math.max(1, session.createdAt + sessionDurationMs - now()))]:[])]);
     const assertCurrent = () => {
       const current = store.get(id);
       if (current) expireIfNeeded(current);
@@ -304,6 +309,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
     const started = performance.now();
     task.promise = Promise.resolve().then(async () => {
       const working = clone(session);
+      if(operationName!=='help')delete working.practiceResponse;
       seedConversation(working);
       let audio;
       try {
@@ -318,7 +324,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
         working.response.latencyMs = Math.round(performance.now() - started);
         attachMedia(working, audio);
         appendConversation(working, operationName, input, now());
-        if (Object.keys(working.requests).length + 1 >= maxTurns) markSessionLimit(working);
+        if (Object.keys(working.requests).length + 1 >= turnLimit(working)) markSessionLimit(working);
         const result = visible(working);
         working.requests[input.requestId] = { fingerprint, result };
         store.set(working);
@@ -347,13 +353,14 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
       for (const [id, task] of translating) if (!store.get(id)) task.controller.abort();
       for (const id of providers.keys()) if (!store.get(id) && !running.has(id)) { providers.delete(id); purgeMedia(id); }
     },
-    async createSession(owner, { mode = 'fixed', provider = 'demo', courseId = course.id, roleId } = {}, { requireSpeech = false, classroom = false } = {}) {
+    async createSession(owner, { mode = 'fixed', provider = 'demo', courseId = course.id, roleId } = {}, { requireSpeech = false, classroom = false, speech } = {}) {
       requireValue(['fixed', 'dynamic'].includes(mode) && ['demo', 'live'].includes(provider), 'INVALID_MODE', '练习模式无效。');
       const selected=courses.get(courseId);
       const curriculum=selected?.forRole&&(!selected.selectedRoleId||selected.selectedRoleId!==roleId)?selected.forRole(roleId):selected;
       requireValue(curriculum && !curriculum.archived, 'INVALID_COURSE', '所选课程不可用或已归档，请返回场景页选择。');
       for (const id of providers.keys()) if (!store.get(id) && !running.has(id)) { providers.delete(id); purgeMedia(id); }
-      const session = { ...curriculum.initialState(), id: newSessionId(), owner, mode, provider, courseId, courseVersion: curriculum.course.version, revision: 0, status: 'active', createdAt: now(), requests: {}, usage: [], skipped: [], playbackEvents: [], response: { text: curriculum.start, source: 'fixed', fallbackReason: null, audioUrl: null } };
+      const session = { ...curriculum.initialState(), id: newSessionId(), owner, mode, provider, courseId, resultVersion: 1, courseVersion: curriculum.course.version, revision: 0, status: 'active', createdAt: now(), requests: {}, usage: [], skipped: [], playbackEvents: [], response: { text: curriculum.start, source: 'fixed', fallbackReason: null, audioUrl: null } };
+      if(speech??config.speechProfile)session.speech=clone(speech??config.speechProfile);
       if (curriculum.initialDialogue) session.response.dialogue = clone(curriculum.initialDialogue);
       if(curriculum.initialDialogueTurns)session.response.dialogueTurns=clone(curriculum.initialDialogueTurns);
       session.conversation = [];
@@ -363,7 +370,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
       const adapter = getProvider(session);
       if (!adapter.capabilities.text) { providers.delete(session.id); throw fault('PROVIDER_NOT_CONFIGURED', '真实模型尚未配置，请先在本机填写密钥。', 503); }
       if (requireSpeech && (provider !== 'live' || !adapter.capabilities.speech)) { providers.delete(session.id); throw fault('PROVIDER_NOT_CONFIGURED', '真实语音服务尚未配置，请大人帮忙准备一下。', 503); }
-      const audio = await prepareAudio(adapter, session.response, AbortSignal.timeout(session.response.dialogueTurns?.length>1?Math.min(115000,config.timeoutMs*session.response.dialogueTurns.length):config.timeoutMs), curriculum.start, courseId);
+      const audio = await prepareAudio(adapter, session.response, AbortSignal.timeout(session.response.dialogueTurns?.length>1?Math.min(115000,config.timeoutMs*session.response.dialogueTurns.length):config.timeoutMs), curriculum.start, courseId,session);
       attachMedia(session, audio);
       session.usage.push(...clone(adapter.usage || []));
       store.set(session);
@@ -509,17 +516,17 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
         const decision = curriculum.actionFor(understanding, session);
         decision.understanding = understanding;
         decision.recovery = recoveryFor({ technicalError, stage: understandingStage, understanding, action: decision.action,
-          inputMode:input.audio?'audio':'text',transcript:text,practiceLanguage:isOral?'English':undefined });
+          inputMode:input.audio?'audio':'text',transcript:text,practiceLanguage:isOral?'English':undefined,context:isOral?curriculum.context(session):undefined });
         if (decision.recovery?.kind === 'conversation') decision.next.unknownCount = 0;
         const evidenceTarget = decision.evidenceTarget || session.step;
-        const relevantHelp = session.helpHistory.filter(help => (help.target === evidenceTarget || !isFruit && understanding.goalIds?.includes(help.target)) && ['keyword', 'starter', 'example', 'material', 'translation'].includes(help.kind));
+        const relevantHelp = session.helpHistory.filter(help => (help.target === evidenceTarget || !isFruit && understanding.goalIds?.includes(help.target)) && ['voice', 'keyword', 'starter', 'example', 'material', 'translation'].includes(help.kind));
         const attempt = { id: randomUUID(), target: evidenceTarget, inputMode: input.audio ? 'audio' : 'text', transcript: text || null, transcriptSource: input.audio ? 'asr-unverified' : 'typed-debug', understanding, technicalError, informationComplete: !technicalError && decision.informationComplete, targetExpression: !technicalError && decision.targetExpression, oralEvidence: Boolean(input.audio) && !technicalError && decision.informationComplete, unprompted: relevantHelp.length === 0, helpIds: relevantHelp.map(help => help.id), courseVersion: session.courseVersion, ruleVersion: !isFruit ? 'party-policy-v1' : decision.action.type === 'decision' ? 'policy-v2-voice-choice' : 'policy-v1', occurredAt: now() };
         if (isOral) {
           if (curriculum.learnerDialogue) attempt.dialogue = curriculum.learnerDialogue(before);
           attempt.ruleVersion = 'oral-policy-v1';
           attempt.languageFeedback = [];
           attempt.goalEvidence = (technicalError ? [] : decision.evidenceGoalIds ?? []).map(goalId => {
-            const helps = session.helpHistory.filter(help => help.target === goalId && ['keyword', 'starter', 'example', 'material', 'translation'].includes(help.kind));
+            const helps = session.helpHistory.filter(help => help.target === goalId && ['voice', 'keyword', 'starter', 'example', 'material', 'translation'].includes(help.kind));
             const evidence = understanding.goalEvidence?.find(item => item.goalId === goalId);
             return { goalId, informationComplete: true, targetExpression: evidence?.targetExpression ?? decision.targetExpression,
               ...(evidence?.evidenceText ? { evidenceText: evidence.evidenceText, speechAct: evidence.speechAct } : {}),
@@ -563,7 +570,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
           ? curriculum.platformDialogue() : curriculum.responseDialogue(before, decision);
         if(!technicalError&&!decision.recovery&&decision.action.dialogueTurns)session.response.dialogueTurns=clone(decision.action.dialogueTurns);
         assertCurrent();
-        const audio = session.status === 'stopped' || session.status === 'active' && Object.keys(session.requests).length + 1 >= maxTurns ? null : await prepareAudio(provider, session.response, signal, baseline, curriculum.course.id);
+        const audio = session.status === 'stopped' || session.status === 'active' && Object.keys(session.requests).length + 1 >= turnLimit(session) ? null : await prepareAudio(provider, session.response, signal, baseline, curriculum.course.id,session);
         const { audit, ...approved } = session.response;
         if (audit) {
           session.privateAudits ??= [];
@@ -576,14 +583,30 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
       });
     },
     async help(owner, id, input) {
-      return mutate(owner, id, input, 'help', async (session, provider, signal) => {
+      return mutate(owner, id, input, 'help', async (session, provider, signal, assertCurrent) => {
         const curriculum=courseFor(session);
-        const text = curriculum.helpText(input.kind, session, input.target);
+        let question=null,text;
+        if(input.kind==='voice'){
+          requireValue(input.audio&&typeof input.audio.base64==='string'&&input.audio.base64.length>0&&input.audio.base64.length%4===0&&input.audio.base64.length<=Math.ceil(8*1024*1024/3)*4&&!/[^A-Za-z0-9+/]/.test(input.audio.base64.replace(/={1,2}$/,''))
+            &&['audio/webm','audio/webm;codecs=opus','audio/mp4','audio/mp4;codecs=mp4a.40.2','audio/wav','audio/ogg','audio/ogg;codecs=opus'].includes(input.audio.mimeType),'INVALID_AUDIO','请提交一段有效的求助录音。');
+          const audio=await normalizeAudio(input.audio,signal);assertCurrent();
+          question=(await provider.transcribe(audio,signal,{purpose:'tutor',practiceLanguage:'Chinese or English'})).text;
+          requireValue(typeof question==='string'&&question.trim().length>0&&question.length<=2000,'ASR_UNCERTAIN','没听清这次问题，请重新录音或选择下方提示。',502);question=question.trim();assertCurrent();
+          const hints=Object.fromEntries(['instruction','keyword','starter','example'].map(kind=>[kind,curriculum.helpText(kind,session)]).filter(([,value])=>value));
+          const context=curriculum.view?.(session);
+          const answer=await provider.answerTutor({question,goal:curriculum.course.instructions[session.step],role:context?.learnerRoleZh??session.learnerRoleId??'学生',hints,
+            history:session.helpHistory.filter(h=>h.target===session.step&&h.question).slice(-3).map(h=>({question:h.question,answer:h.answer}))},signal);
+          requireValue(typeof answer?.text==='string'&&answer.text.trim().length>0&&answer.text.length<=600,'TUTOR_INVALID','老师的回答暂时未准备好，请重新提问。',502);text=answer.text.trim();
+        }else text=curriculum.helpText(input.kind, session, input.target);
         requireValue(text, 'INVALID_HELP', '提示类型无效。');
-        session.helpHistory.push({ id: randomUUID(), kind: input.kind, target: curriculum.course.engineType === 'oral' ? input.target ?? session.step : session.step, occurredAt: now() });
-        session.response = { text, source: 'fixed', fallbackReason: null };
+        assertCurrent();
+        session.practiceResponse??=clone(session.response);
+        session.practiceResponse.audioUrl=null;delete session.practiceResponse.audioSegments;
+        session.helpHistory.push({ id: randomUUID(), kind: input.kind, target: curriculum.course.engineType === 'oral'&&input.kind!=='voice' ? input.target ?? session.step : session.step, ...(question?{question,answer:text}:{}),occurredAt: now() });
+        session.response = { text, source: input.kind==='voice'?'dynamic':'fixed', fallbackReason: null, tutoring:true };
+        if(input.kind!=='voice'&&session.learnerRoleId)session.response.speechRoleId=session.learnerRoleId;
         if (curriculum.platformDialogue) session.response.dialogue = curriculum.platformDialogue();
-        return prepareAudio(provider, session.response, signal, text, curriculum.course.id);
+        return prepareAudio(provider, session.response, signal, text, curriculum.course.id,session);
       });
     },
     async skip(owner, id, input) {
@@ -601,7 +624,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
           session.response={text,source:'fixed',fallbackReason:null};
           if(decision.action.dialogueTurns)session.response.dialogueTurns=clone(decision.action.dialogueTurns);
           if (curriculum.responseDialogue) session.response.dialogue=curriculum.responseDialogue(session,decision);
-          return prepareAudio(provider,session.response,signal,text,curriculum.course.id);
+          return prepareAudio(provider,session.response,signal,text,curriculum.course.id,session);
         }
         session.skipped.push(session.step);
         session.step = ({ apples: 'bananas', bananas: 'ask', ask: 'choose', choose: 'done' })[session.step];
@@ -609,7 +632,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
         if (session.step === 'done') { session.status = 'completed'; session.endReason = 'skipped'; }
         const text = ({ bananas: fixed.bananas, ask: fixed.invite, choose: fixed.choose, done: fixed.skipped })[session.step];
         session.response = { text, source: 'fixed', fallbackReason: null };
-        return prepareAudio(provider, session.response, signal, text);
+        return prepareAudio(provider, session.response, signal, text,session.courseId,session);
       });
     },
     async decide(owner, id, input) {
@@ -618,7 +641,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
         const decision = actionFor({ intent: 'choice', fruit: input.choice === 'none' ? null : input.choice, polarity: null, targetExpression: false }, session);
         applyDecision(session, decision, 'click');
         session.response = { text: fixedResponse(decision.action), source: 'fixed', fallbackReason: null };
-        return prepareAudio(provider, session.response, signal, session.response.text);
+        return prepareAudio(provider, session.response, signal, session.response.text,session.courseId,session);
       });
     },
     stop(owner, id) {

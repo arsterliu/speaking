@@ -2,18 +2,20 @@ const words = text => String(text).replaceAll('’', "'").toLowerCase().match(/[
 const recoveryVocabulary = words("I'm listening. Could you say that another way? Sorry, hello hi okay thanks thank you yes no let's keep talking tell me more about it sounds good nice great please can we and or the a an is are at in to your our my now together");
 
 export const recoveryTexts = Object.freeze({
+  preview_limit: '本次演练的服务调用额度已用完，已有记录已保留。请返回预演记录，开始新的演练。',
   meaning_unclear: 'Could you say that another way?',
   conversation: "I'm listening.",
   recognition_language: '本次语音被识别为中文，暂未确认英语表达。如果你刚才说的是英语，请再录一次；也可以先查看提示。',
   recognition_failed: '刚才没有识别出你说的话。请再录一次，不算答错。',
-  recognition_service: '语音识别暂时没连接好。请稍后再录一次，不算答错。',
-  service_error: '刚才没能处理这句话。请稍后再试，不算答错。',
+  recognition_service: '刚才这段暂时没接收到，请稍后再说一次。',
+  service_error: '刚才这句暂时没接上，请稍后再试一次。',
   response_service: '回应暂时没准备好，可以继续说，也可以稍后再试。',
   audio_service: '这句语音暂时没准备好，可以先看文字继续说。'
 });
 
-export function recoveryFor({ technicalError, stage, understanding = {}, action = {},inputMode,transcript,practiceLanguage } = {}) {
+export function recoveryFor({ technicalError, stage, understanding = {}, action = {},inputMode,transcript,practiceLanguage,context } = {}) {
   if (technicalError) {
+    if (technicalError === 'PREVIEW_LIMIT') return {kind:'preview_limit',speaker:'system',text:recoveryTexts.preview_limit};
     const recognition = stage === 'transcribe' && technicalError === 'ASR_UNCERTAIN';
     return { kind: recognition ? 'recognition_failed' : 'service_error', speaker: 'system',
       text: recognition ? recoveryTexts.recognition_failed : stage === 'transcribe' ? recoveryTexts.recognition_service : recoveryTexts.service_error };
@@ -21,6 +23,10 @@ export function recoveryFor({ technicalError, stage, understanding = {}, action 
   if (action.type === 'clarification') return { kind: 'missing_information', speaker: 'partner', text: action.baseline };
   if (!['uncertain', 'out_of_scope'].includes(action.type)) return null;
   if(inputMode==='audio'&&practiceLanguage==='English'&&/[\u3400-\u9fff]/u.test(transcript??'')&&!/[a-z]/iu.test(transcript??''))return {kind:'recognition_language',speaker:'system',text:recoveryTexts.recognition_language};
+  if(context?.sceneMode){
+    const goal=context.goals.find(g=>!context.completedGoalIds?.includes(g.id));
+    if(goal)return {kind:'goal_unconfirmed',speaker:'system',text:`这句话尚未确认完成当前沟通目标：${goal.meaningZh}。可以换一种说法，或查看提示后继续。`};
+  }
   const understood = understanding.meaningUnderstood === true || ['answer', 'question', 'out_of_scope'].includes(understanding.intent);
   const kind = understood ? 'conversation' : 'meaning_unclear';
   return { kind, speaker: 'partner', text: recoveryTexts[kind] };

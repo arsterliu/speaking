@@ -17,12 +17,12 @@ export function previewRuntimeOptions({pronunciation=false,onCall=()=>{},beforeC
     const goal=context.goals?.find(g=>g.id===id),intent=goal?.expectedIntent??'uncertain';
     let result;
     if(input.attempts)result=input.items?{decisions:input.items.map((item,index)=>({index,decision:'accept',reason:item.kind==='correction'?'grammar_correction':'natural_expression'}))}:{items:typeof reviewItems==='function'?reviewItems(input):reviewItems};
-    else if(input.learnerText!==undefined)result={intent,goalEvidence:goal?[{goalId:id,targetExpression:true,evidenceText:text,speechAct:goal.completionCheck?.speechAct??(intent==='question'?'question':'description')}]:[],clarifyGoalId:null,meaningUnderstood:!!goal};
+    else if(input.learnerText!==undefined)result={intent,goalEvidence:goal?[{goalId:id,targetExpression:true,evidenceText:text,speechAct:goal.completionCheck?.speechAct??(intent==='question'?'question':'description'),...(context.sceneMode?{meaningComplete:true,rolesConsistent:true}:{})}]:[],clarifyGoalId:null,meaningUnderstood:!!goal};
     else if(context.goals)result={intent,goalIds:goal?[id]:[],targetExpression:!!goal,clarifyGoalId:null,meaningUnderstood:!!goal};
     else if(input.candidate)result={ok:true,reason:'synthetic'};
     else result={text:input.action?.baseline??input.baseline??'Okay.'};
     return Response.json({choices:[{message:{content:JSON.stringify(result)}}],usage:{prompt_tokens:10,completion_tokens:10}});
   };
-  return {config,providerFactory:({mode,usageHooks})=>createProvider({mode,config,usageHooks,fetchImpl}),
+  return {config,providerFactory:({mode,usageHooks,config:runtimeConfig=config})=>createProvider({mode,config:runtimeConfig,usageHooks,fetchImpl}),
     assessmentConfig:pronunciation?syntheticConfig:()=>({}),normalize:async audio=>audio,assessorFactory:async()=>({assess:async()=>syntheticResult()})};
 }

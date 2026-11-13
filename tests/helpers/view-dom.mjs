@@ -29,6 +29,7 @@ export class ViewNode {
   dispatchEvent(event){this.listeners[event.type]?.(event);return true;}
   click(){if(this.disabled)return;const event={target:this,currentTarget:this,preventDefault(){}};this.listeners.click?.(event);if(this.tagName==='SUMMARY'&&this.parent?.tagName==='DETAILS')this.parent.open=!this.parent.open;return (this.onclick??this.work)?.(event);}
   focus(){document.activeElement=this;}
+  setSelectionRange(start,end,direction='none'){this.selectionStart=start;this.selectionEnd=end;this.selectionDirection=direction;}
   showModal(){this.open=true;}
   close(){this.open=false;this.listeners.close?.({target:this});}
   scrollIntoView(){}

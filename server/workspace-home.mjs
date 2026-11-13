@@ -43,7 +43,7 @@ export function createWorkspaceHome(database,{now=Date.now}={}) {
         const needs=courses.filter(c=>c.needsAttention&&c.state!=='returned');
         group('authoring','制作待处理',needs.slice(0,3).map(c=>({...c,total:needs.length})),entry,route('authoring'));
         const previews=courses.filter(c=>['unreviewed','reviewable'].includes(c.state));
-        group('preview','待预演确认',previews.slice(0,3).map(c=>({...c,total:previews.length})),entry,route('authoring'));
+        group('preview','课时待确认',previews.slice(0,3).map(c=>({...c,total:previews.length})),entry,route('authoring'));
         lessonTasks.push(...[...returned,...needs,...previews].map(entry));
         const plans=(await tx.query(`SELECT DISTINCT ON(p.curriculum_id) p.id,p.material_id,p.curriculum_id,c.title,p.updated_at,
           (SELECT status FROM speaking.authoring_plan_jobs WHERE plan_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1) AS status
@@ -118,7 +118,7 @@ export function createWorkspaceHome(database,{now=Date.now}={}) {
 // Group authorized action records only; titles never determine identity.
 export function groupCourseTodos(tasks){
   const groups=new Map();
-  const priority={生成未完成:0,需要核对问题:0,退回待修改:0,规划尚未完成:0,待预演确认:1,待审核:2,待发布:3};
+  const priority={生成未完成:0,需要核对问题:0,退回待修改:0,规划尚未完成:0,待确认配图:1,待预演确认:1,待提交审核:1,待审核:2,待发布:3};
   for(const task of [...tasks].sort((a,b)=>(priority[a.status]??0)-(priority[b.status]??0))){
     const key=task.curriculumId??task.id;
     if(!groups.has(key))groups.set(key,{id:key,title:task.curriculumTitle??task.title,href:task.groupHref,items:[]});
