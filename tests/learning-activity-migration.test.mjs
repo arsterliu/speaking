@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir,mkdtemp,readdir,copyFile } from 'node:fs/promises';
-import { resolve,join } from 'node:path';
+import { mkdir,mkdtemp,readdir,copyFile,rm } from 'node:fs/promises';
+import { resolve,join,dirname } from 'node:path';
 import { accountFixture } from './helpers/accounts.mjs';
 import { createTeachingService } from '../server/teaching-service.mjs';
 import { createLearningCatalog,restoreCurriculum } from '../server/learning-catalog.mjs';
@@ -14,6 +14,7 @@ import { seedHistoricalCourse } from './helpers/learning.mjs';
 
 test('I8a4 migration from 010 preserves historical task/session/version and charged reservation byte-for-byte',async t=>{
   const parent=resolve('artifacts/private');await mkdir(parent,{recursive:true});const directory=await mkdtemp(join(parent,'i8a4-migration-'));
+  t.after(async()=>{assert.equal(dirname(directory),parent);await rm(directory,{recursive:true,force:true});});
   for(const file of (await readdir('db/migrations')).filter(n=>Number(n.slice(0,3))<=10))await copyFile(join('db/migrations',file),join(directory,file));
   const f=await accountFixture(t,{migrationDirectory:directory}),db=f.database,teaching=createTeachingService(db);
   const group=await teaching.createClass(f.owner.id,f.alpha.id,{name:'历史课堂'});

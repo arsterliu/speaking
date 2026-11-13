@@ -14,13 +14,13 @@
 
 产品按“平台—机构租户—教师/学生”推进：[机构版 Roadmap 与迭代状态](doc/ROADMAP.md)。供应商、密钥与内部成本归平台管理端；机构管理教学组织，教师聚焦班级与练习。I2—I4 已接通账号、组织、课程任务及机构练习；I5 已加入句子发音反馈、班级任务报告、周期额度和平台账单核对。真实语音默认关闭，学生试用仍须完成 I6 运行与真实样本验收。
 
-I8a1—I8a6 首版已接材料选用、课程制作、审核发布、活动学习、内容修订和多课批量制作。单课可以直达；多课、单元或有效上限内的整本材料可先生成拆课建议，选择本批课程，逐课恢复、预演和审核。旧任务与成果保留原版本，教师无需手编规则，平台管理模型与课程 token 预算。详见[材料](doc/CONTENT_MATERIALS.md)、[课程制作](doc/COURSE_AUTHORING.md)、[审核发布](doc/COURSE_PUBLICATION.md)、[活动学习](doc/LEARNING_ACTIVITIES.md)、[内容修订](doc/COURSE_ISSUES.md)和[多课批量制作](doc/AUTHORING_BATCHES.md)。本机数据库升级至迁移 016，账号保留；实际发布开关保持关闭。开发验证使用合成数据，没有付费调用；真实课件质量、模型费用及课堂效果仍待实测。
+I8a1—I8a6 首版已接材料选用、课程制作、审核发布、活动学习、内容修订和多课批量制作。单课可以直达；多课、单元或有效上限内的整本材料可先生成拆课建议，选择本批课程，逐课恢复、预演和审核。旧任务与成果保留原版本，教师无需手编规则，平台管理模型与课程 token 预算。详见[材料](doc/CONTENT_MATERIALS.md)、[课程制作](doc/COURSE_AUTHORING.md)、[审核发布](doc/COURSE_PUBLICATION.md)、[活动学习](doc/LEARNING_ACTIVITIES.md)、[内容修订](doc/COURSE_ISSUES.md)和[多课批量制作](doc/AUTHORING_BATCHES.md)。该阶段对应迁移 016；当前环境应执行全部数据库迁移。开发验证使用合成数据，没有付费调用；真实课件质量、模型费用及课堂效果仍待实测。
 
-学生与家长共用 `/learn` 学习端和统一登录入口，使用各自账号。I7a/I7b 已接入机构核验邀请、指定家长确认、孩子任务与学习摘要、录音授权管理和退出后学生本人登录的设备交接。家长关联可选、按机构与孩子分别授权；不要求每个学生绑定家长。家长模块使用迁移 007，当前完整应用需升级至 016；实现和验证边界见 [家长关联与家庭学习](doc/GUARDIAN_LINKS.md)。真实口语与课堂条件仍按 I6 验收。
+学生与家长共用 `/learn` 学习端和统一登录入口，使用各自账号。I7a/I7b 已接入机构核验邀请、指定家长确认、孩子任务与学习摘要、录音授权管理和退出后学生本人登录的设备交接。家长关联可选、按机构与孩子分别授权；不要求每个学生绑定家长。家长模块使用迁移 007，当前完整应用需执行全部数据库迁移；实现和验证边界见 [家长关联与家庭学习](doc/GUARDIAN_LINKS.md)。真实口语与课堂条件仍按 I6 验收。
 
 课堂试用版的设计依据见 [全产品页面与流程](doc/PRODUCT_DESIGN.md)、[统一设计规范](doc/DESIGN_SYSTEM.md)、[逐页验收清单](doc/DESIGN_ACCEPTANCE.md) 和 [当前设计验收报告](design-qa.md)。本轮覆盖学生、教师、机构、平台及统一入口；设计验收不替代 I6 的真实课堂条件。无真实数据的流程预览可用 `node tests/helpers/workspace-preview.mjs --design-states` 启动，访问终端输出的本机地址；账号仅在内存中存在，麦克风关闭，不调用付费语音服务。
 
-实现见 [租户基础](doc/TENANT_FOUNDATION.md)、[登录与工作台](doc/IDENTITY_WORKSPACES.md)、[教学组织与授权](doc/TEACHING_ORGANIZATION.md)、[课程分配与机构练习](doc/INSTITUTION_LEARNING.md)、[发音反馈、报告与额度](doc/LEARNING_FEEDBACK_USAGE.md) 和 [I6 本机验收与运行](doc/CLASSROOM_OPERATIONS.md)。默认启动需要显式配置 PostgreSQL 和认证密钥，当前迁移版本为 19；开发环境未配置时只显示登录未开放页，部署环境配置缺失则拒绝启动。供应商实验室仅平台管理员可访问，不自动迁移旧浏览器练习记录。
+实现见 [租户基础](doc/TENANT_FOUNDATION.md)、[登录与工作台](doc/IDENTITY_WORKSPACES.md)、[教学组织与授权](doc/TEACHING_ORGANIZATION.md)、[课程分配与机构练习](doc/INSTITUTION_LEARNING.md)、[发音反馈、报告与额度](doc/LEARNING_FEEDBACK_USAGE.md) 和 [I6 本机验收与运行](doc/CLASSROOM_OPERATIONS.md)。默认启动需要显式配置 PostgreSQL 和认证密钥，当前迁移版本为 028；开发环境未配置时只显示登录未开放页，部署环境配置缺失则拒绝启动。供应商实验室仅平台管理员可访问，不自动迁移旧浏览器练习记录。
 
 I6 已补学习内容到期清理、机构核对后清除、健康检查、可信代理与备份恢复工具。启用真实课堂还需配置 `SPEAKING_LEARNING_RETENTION_DAYS`，并通过实际环境与设备验收。`npm run ops:check` 只读检查配置，`npm run test:operations` 验证本地运行逻辑；`npm run test:postgres` 只面向显式配置的独立合成测试库。备份恢复及手机 HTTPS 步骤见上述运行文档。
 

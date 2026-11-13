@@ -7,7 +7,7 @@ import {courseWorkflow} from '../public/course-workflow.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createCoursePreview } from './course-preview.mjs';
 import { requireValue } from './errors.mjs';
-import { shape, text, uuid, authoringPurposes, validateUnderstanding, validateProposal, validateReview, proposalDiff, stableJson } from './authoring-contract.mjs';
+import { shape, text, uuid, authoringPurposes, proposalDiff, stableJson } from './authoring-contract.mjs';
 import { assertDraftEditable, invalidateDraftReview } from './course-publication.mjs';
 import { createTokenBudget, tokenBudget, changeTokenBudget } from './authoring-token-budget.mjs';
 import { modelMaterialPages } from './authoring-material-input.mjs';

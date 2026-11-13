@@ -126,10 +126,10 @@ npm run test:postgres
 也可提供从可信发行方获取的便携 PostgreSQL `bin` 目录，运行完整隔离演练：
 
 ```powershell
-npm run test:postgres:local -- --bin artifacts/private/i6-postgres-tools/native/pgsql/bin
+node scripts/local-postgres-qa.mjs --bin data/local-postgres/runtime/bin
 ```
 
-此命令不读 `.env.local`，为每次执行创建全新集群与随机密码，仅监听 `127.0.0.1` 的临时端口；自动执行真实数据库测试、备份、独立空库恢复、全部表的数量/内容摘要核对及恢复后登录，结束时停止集群。临时文件留在忽略目录供复核，不安装 Windows 服务。程序不会自行下载二进制；本轮使用 [EDB 官方便携包](https://www.enterprisedb.com/download-postgresql-binaries) 中的 PostgreSQL 17.11，保留源码和测试库都不等于已配置可供课堂持续使用的数据库。
+此命令使用本机项目已安装的 PostgreSQL 运行程序，不读 `.env.local`，为每次执行创建全新集群与随机密码，仅监听 `127.0.0.1` 的临时端口；自动执行真实数据库测试、备份、独立空库恢复、全部表的数量/内容摘要核对及恢复后登录，结束时停止集群。验收成功后删除临时集群，备份、日志与证据留在忽略目录供复核；失败时保留临时集群便于排查，不安装 Windows 服务。新机器须自行提供有效的 `--bin` 路径，程序不会下载二进制；本机使用 [EDB 官方便携包](https://www.enterprisedb.com/download-postgresql-binaries) 中的 PostgreSQL 17.11。
 
 ## 备份与恢复演练
 

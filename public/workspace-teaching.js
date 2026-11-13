@@ -147,10 +147,12 @@ export function createTeachingViews(ui) {
   }
   async function learner(main) {
     const data=await api(`${base('learn')}/learning`),pupil=data.student;
+    if(document.hidden||!main.isConnected)return;
     document.title='我的学习 · 开口小伙伴';
     const learningPage=query.get('view');
     if(!query.has('session'))main.append(heading(current().tenant.name,learningPage==='history'?'回看每一次练习':learningPage==='review'?'选一个目标，再练一次':`你好，${pupil.displayName}`,learningPage==='history'?'语音、文字和单句练习分别记录。':learningPage==='review'?'从已有记录中选一个重点，试着更独立地表达。':'选一个练习，和小伙伴聊一聊。'));
     await ui.learningViews.learner(main);
+    if(document.hidden||!main.isConnected)return;
     const consent=disclosure('录音与隐私',consentBadge(pupil.authorization),p(pupil.authorization.allowed?'录音会转成文字，用来帮助对话继续、生成发音反馈，并供老师了解练习情况。每段最多 30 秒，离开页面会取消还没发送的录音。你可以随时停止录音授权，需要帮助时请找老师。':'现在还不能录音，请和老师一起确认录音授权。'));
     consent.classList.add('learning-privacy');
     if(pupil.authorization.allowed) consent.append(button('停止我的录音授权',()=>stopConsent('learn',pupil),'secondary'));
@@ -180,11 +182,12 @@ export function createTeachingViews(ui) {
   }
   // Revalidate before displaying a shared student's information after switching away.
   document.addEventListener('visibilitychange',()=>{
+    if(ui.learningViews)return;
     if(location.pathname!=='/station') return;
     clearTimeout(stationTimer); stationGeneration++;
     if(document.hidden) document.querySelector('#app').replaceChildren(el('main',{class:'station-page'},p('返回后将确认当前学生。')));
     else station();
   });
-  window.addEventListener('pageshow',event=>{if(event.persisted&&location.pathname==='/station')station();});
+  window.addEventListener('pageshow',event=>{if(!ui.learningViews&&event.persisted&&location.pathname==='/station')station();});
   return {organization,orgTabs,teacher,learner,station};
 }

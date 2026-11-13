@@ -32,7 +32,7 @@ for(const curriculum of courses.all()) {
   let imported=null;
   let production=null;
   try {
-    const usage=JSON.parse(readFileSync(resolve('artifacts/private/import-surprise-2026-10-03/usage.json'),'utf8'));
+    const usage=JSON.parse(readFileSync(resolve(directory,'imports/surprise-2026-10-03/usage.json'),'utf8'));
     imported={scope:'text-organize-only',estimatedCny:usage.estimatedCny ?? null,actualBilledCny:null};
   } catch {}
   try {

@@ -23,7 +23,7 @@ identityChannel?.addEventListener('message', event => {
 });
 // Do not preserve a teacher's roster in browser back/forward cache on a shared device.
 window.addEventListener('pagehide', () => { if (protectedPage) app.replaceChildren(); });
-window.addEventListener('pageshow', event => { if (event.persisted && protectedPage) location.reload(); });
+window.addEventListener('pageshow', event => { if (event.persisted && protectedPage && path!=='/learn') location.reload(); });
 const roleNames = { org_owner: '机构负责人', org_admin: '教务管理员', teacher: '教师', student: '学生' };
 const stateNames = { trial: '试用中', active: '已启用', suspended: '已停用', closed: '已关闭', removed: '已移除', pending: '待接受', accepted: '已接受', revoked: '已撤销', expired: '已过期' };
 let ctx;
@@ -407,7 +407,9 @@ async function account(main) {
   ], async (data, node) => { if (data.newPassword !== data.confirmation) throw new Error('两次输入的新密码不一致。'); await api('/api/account/password', { method: 'POST', body: { currentPassword: data.currentPassword, newPassword: data.newPassword } }); node.reset(); ctx = await api('/api/workspace/context'); notice('密码已更新，其他登录设备已退出。'); })),
     help,el('a',{href:'/account?view=help&returnTo=%2Faccount',target:'_blank',rel:'noopener'},'查看使用帮助（新页面）'));
 }
+let pageRenderGeneration=0;
 async function renderPage() {
+  const mark=++pageRenderGeneration;
   speechViews.clear();
   materialViews.clear();
   authoringViews.clear();
@@ -417,7 +419,9 @@ async function renderPage() {
   if (path === '/login') return loginView();
   if (path === '/join') return joinView();
   if (path === '/family-join') return familyViews.join(inviteToken);
-  ctx = await api('/api/workspace/context');
+  const context = await api('/api/workspace/context');
+  if(mark!==pageRenderGeneration||path==='/learn'&&document.hidden)return;
+  ctx=context;
   const main = shell();
   const loading=p('正在加载，请稍等…','inline-loading');loading.setAttribute('role','status');main.append(loading);main.setAttribute('aria-busy','true');
   try {
@@ -440,6 +444,7 @@ async function renderPage() {
 }
 async function render() {
   const previousFocus=document.activeElement;
+  const mark=pageRenderGeneration+1;
   try {
     await renderPage();
     if(previousFocus&&previousFocus!==document.body&&!previousFocus.isConnected){
@@ -447,10 +452,11 @@ async function render() {
     }
   }
   catch(error) {
+    if(mark!==pageRenderGeneration||['/learn','/station'].includes(path)&&document.hidden)return;
     const recovery=pageRecovery(error,{context:ctx,path});
     document.title=`${recovery.title} · 开口小伙伴`;
     const panel=el('section',{class:'state-panel',role:'alert',tabindex:'-1'},p('暂时无法继续','eyebrow'),el('h1',{},recovery.title),p(recovery.detail),
-      el('div',{class:'actions'},recovery.retry?button('重新打开页面',()=>location.reload(),''):null,el('a',{href:'/workspaces'},'返回工作台'),el('a',{href:'/login'},'返回登录')));
+      el('div',{class:'actions'},recovery.retry?button(['/learn','/station'].includes(path)?'重新连接':'重新打开页面',()=>['/learn','/station'].includes(path)?render():location.reload(),''):null,el('a',{href:'/workspaces'},'返回工作台'),el('a',{href:'/login'},'返回登录')));
     const main=document.querySelector('#main');
     if(main){main.replaceChildren(panel);main.classList.remove('is-practicing');}
     else app.replaceChildren(el('main',{id:'main',class:'main'},panel));

@@ -1,4 +1,5 @@
 import {previewRuntimeOptions} from '../helpers/preview-runtime.mjs';
+import {skipMissingArt} from '../helpers/art-preparation.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -171,6 +172,7 @@ test('I6 真实 PostgreSQL：双机构隔离、十连接竞争、幂等与清除
       await Promise.all([one.runNext(),two.runNext()]);assert.equal(invokes,4);await one.runNext();await two.runNext();assert.equal(invokes,6);
       const result=await one.get(f.owner.id,f.alpha.id,created[0].id);assert.equal(result.status,'reviewable');
       await assert.rejects(one.getDraft(f.other.id,f.beta.id,result.draftId),{code:'AUTHORING_NOT_FOUND'});
+      await skipMissingArt(database,result.draftId);
       const p=await one.preview(f.owner.id,f.alpha.id,result.draftId,{revision:1,activityId:'first',confirmed:true,requestId:randomUUID()});
       const restored=await two.preview(f.owner.id,f.alpha.id,result.draftId,{revision:1,activityId:'first',previewId:p.id});assert.equal(restored.response,p.response);
       assert.equal((await database.query('SELECT count(*)::integer n FROM speaking.authoring_previews WHERE draft_id=$1',[result.draftId])).rows[0].n,1);

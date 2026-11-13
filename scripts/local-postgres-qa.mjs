@@ -1,8 +1,8 @@
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, writeFile, unlink } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
+import { mkdir, mkdtemp, writeFile, unlink, rm } from 'node:fs/promises';
+import { resolve, join, dirname } from 'node:path';
 import { createPostgresDatabase } from '../server/database.mjs';
 import { runTool, backupDatabase, assertEmptyRestoreTarget } from './pg-operations.mjs';
 import { createAccountAuth } from '../server/account-auth.mjs';
@@ -11,7 +11,7 @@ import { databaseReadiness } from '../server/runtime-operations.mjs';
 
 // A disposable real cluster, bound only to loopback. No installation, no service
 // registration, no .env import, and no access to an existing application DB.
-let admin, restored, running = false, directory, passwordFile, bin;
+let admin, restored, running = false, verified = false, directory, passwordFile, bin;
 const native = name => join(bin, process.platform === 'win32' ? `${name}.exe` : name);
 try {
   const [flag, value, ...extra] = process.argv.slice(2);
@@ -69,6 +69,7 @@ try {
   await writeFile(join(directory, 'evidence.json'), JSON.stringify({ version, migrationVersion, realPostgres: true,
     concurrentAcceptance: true, backupRestored: true, restoredLogin: true, tables, backupSha256: backup.sha256,
     syntheticDataOnly: true, realAudioTested: false, classroomApproved: false }, null, 2), { mode: 0o600 });
+  verified = true;
   process.stdout.write(`真实 PostgreSQL 并发验收、${tables.length} 张表恢复核对和恢复后登录均通过。\n证据目录：${directory}\n仅含合成数据，尚未验证真实录音或课堂。\n`);
 } catch {
   process.stderr.write('临时 PostgreSQL 验收未完成。请核对 --bin 目录和临时目录日志；不输出数据库密码。\n'); process.exitCode = 1;
@@ -76,7 +77,14 @@ try {
   await restored?.close(); await admin?.close();
   if (passwordFile) await unlink(passwordFile).catch(() => {});
   if (running) {
-    try { await runTool(native('pg_ctl'), ['-D', join(directory, 'cluster'), '-m', 'fast', '-w', 'stop']); }
+    try { await runTool(native('pg_ctl'), ['-D', join(directory, 'cluster'), '-m', 'fast', '-w', 'stop']); running = false; }
     catch { process.stderr.write('临时数据库未确认停止，请检查该次临时目录中的进程记录。\n'); process.exitCode = 1; }
+  }
+  // Keep the dump and acceptance evidence; only a verified, stopped cluster is disposable.
+  if (verified && !running) {
+    try {
+      if (dirname(directory) !== resolve('artifacts/private')) throw new Error('unexpected temporary directory');
+      await rm(join(directory, 'cluster'), { recursive: true, force: true });
+    } catch { process.stderr.write('验收已通过，但临时数据库目录清理失败；证据与备份仍保留。\n'); process.exitCode = 1; }
   }
 }

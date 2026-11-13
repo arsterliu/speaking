@@ -13,7 +13,7 @@ import { verifyOralEvidence } from './oral-model-contract.mjs';
 import { recoveryFor, recoveryContext, checkRecoveryCandidate, recoveryTexts } from './conversation-recovery.mjs';
 import { createLanguageReviewRuntime } from './language-review-runtime.mjs';
 import { synthesizeRoleSpeech } from './role-speech.mjs';
-import {sessionVoice,speechRuntime} from './speech-profile.mjs';
+import {speechRuntime} from './speech-profile.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const clone = value => structuredClone(value);

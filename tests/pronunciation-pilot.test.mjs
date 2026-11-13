@@ -1,6 +1,6 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { readFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -19,8 +19,17 @@ export function wave(seconds = 3) {
   return bytes;
 }
 
+const temporaryRoots = [];
+after(async () => {
+  for (const root of temporaryRoots) {
+    assert.equal(path.dirname(path.resolve(root)), path.resolve(tmpdir()));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 async function fixture(samples = [{ id: 'normal', file: 'normal.wav', category: 'normal', heardText: '<script>alert(1)</script>', notes: '成人测试' }]) {
   const root = await mkdtemp(path.join(tmpdir(), 'speaking-pilot-'));
+  temporaryRoots.push(root);
   await mkdir(path.join(root, 'inputs'));
   await writeFile(path.join(root, 'inputs', 'normal.wav'), wave());
   await writeFile(path.join(root, 'inputs', 'samples.json'), JSON.stringify({ version: 1, adultOnly: true, samples }));

@@ -3,7 +3,7 @@ import {loadConfig} from './providers.mjs';
 import {requireValue} from './errors.mjs';
 import {shape,uuid,stableJson} from './authoring-contract.mjs';
 import {catalogVersion,speechVoices,voiceIds,validVoice,supportsVoiceSelection,sampleVersion,speechSample} from './speech-voices.mjs';
-import {draftSpeech,resolveSpeech,speechHash,speechService,rolesOf} from './speech-profile.mjs';
+import {draftSpeech,resolveSpeech,speechHash,rolesOf} from './speech-profile.mjs';
 
 export async function initializeSpeechSettings(db,config){
   new URL(config.ttsUrl);requireValue(typeof config.ttsVoice==='string'&&config.ttsVoice.length>0&&config.ttsVoice.length<=100,'SPEECH_VOICE_INVALID','默认音色配置无效。');

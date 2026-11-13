@@ -2,7 +2,7 @@ import { readCourseSummaries,attachCourseSummaries } from './authoring-course-su
 import { createHash,randomUUID } from 'node:crypto';
 import { requireValue } from './errors.mjs';
 import { shape,text,uuid,stableJson,authoringPurposes } from './authoring-contract.mjs';
-import { batchLimits,pageNumbers,validateScan,validatePlan,planDiff,scanQuestions,applyScanQuestions,planRepairContext } from './batch-contract.mjs';
+import { batchLimits,pageNumbers,validateScan,planDiff,scanQuestions,applyScanQuestions,planRepairContext } from './batch-contract.mjs';
 import { createContentMaterials } from './content-materials.mjs';
 import { createCourseAuthoring } from './course-authoring.mjs';
 import { createCoursePublication } from './course-publication.mjs';
@@ -12,7 +12,7 @@ import { authoringModelState,currentAuthoringModels } from './authoring-model-st
 import { appendPlanProgress,planProgressEvent,planProgressTimeline,planProgressMilestones } from './plan-progress.mjs';
 import { planFailureGuidance } from './plan-failure-guidance.mjs';
 import { readCallDiagnostic } from './authoring-call-diagnostics.mjs';
-import {curriculumArtSettings,artSettingsDTO,saveNewCurriculumArt,validateCurriculumArt,frozenArtStates} from './curriculum-art-settings.mjs';
+import {curriculumArtSettings,artSettingsDTO,saveNewCurriculumArt,validateCurriculumArt} from './curriculum-art-settings.mjs';
 import {courseArtManifest} from './course-art-manifest.mjs';
 import {materialPublicationReadiness} from './material-publication-readiness.mjs';
 const within=tx=>({query:(...a)=>tx.query(...a),transaction:fn=>fn(tx)});

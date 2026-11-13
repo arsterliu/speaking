@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createTenantService } from './tenant-service.mjs';
-import { requireValue, fault } from './errors.mjs';
+import { requireValue } from './errors.mjs';
 import { parseMaterialFile } from './material-parser.mjs';
 
 import { materialLimits } from './material-limits.mjs';
