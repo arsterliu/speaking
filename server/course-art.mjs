@@ -6,7 +6,6 @@ import {courseArtSlots,courseArtManifest} from './course-art-manifest.mjs';
 import {generateCodexArt} from './course-art-codex.mjs';
 import {courseArtStyles,resolveArtStyle,matchesArtSlot,artBindingStyle,artGroupState} from './course-art-description.mjs';
 import {effectiveDraftArtSettings,frozenArtStates} from './curriculum-art-settings.mjs';
-import {assessReview} from './authoring-review-evidence.mjs';
 import {courseArtPreparation} from './course-art-preparation.mjs';
 
 export function createCourseArt(database,{publication,models,store=createCourseArtStore(),generate=generateCodexArt,autoRun=true}={}){
@@ -118,53 +117,12 @@ export function createCourseArt(database,{publication,models,store=createCourseA
     });
     if(autoRun)void tick();return result;
   }
-  async function scheduleAutomatic(){
-    const candidates=(await database.query(`SELECT d.id,s.actor_id,d.owner_tenant_id FROM speaking.authoring_drafts d
-      JOIN speaking.curriculum_art_settings s ON s.curriculum_id=d.curriculum_id AND s.enabled
-      WHERE d.approval IN ('unreviewed','returned') AND EXISTS(SELECT 1 FROM speaking.authoring_plans p WHERE p.curriculum_id=d.curriculum_id)
-      ORDER BY d.art_checked_at NULLS FIRST,d.id LIMIT 4`)).rows;
-    for(const item of candidates){
-      try{await database.transaction(async tx=>{
-        const d=await access(tx,item.actor_id,item.owner_tenant_id,item.id,true);
-        if(!d.artCurriculum?.enabled)return;
-        await tx.query('UPDATE speaking.authoring_drafts SET art_checked_at=now() WHERE id=$1',[d.id]);
-        if(!assessReview(d.review,d.proposal).ready)return;
-        await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`course-art-queue:${item.actor_id}`]);
-        let capacity=80-(await tx.query("SELECT count(*)::int n FROM speaking.course_art_jobs WHERE actor_id=$1 AND status IN ('queued','running')",[item.actor_id])).rows[0].n;
-        if(capacity<=0)return;
-        const slots=courseArtSlots(d.proposal,d.artStyleId),rows=(await tx.query('SELECT * FROM speaking.course_art_slots WHERE draft_id=$1',[d.id])).rows;
-        const assets=(await tx.query('SELECT * FROM speaking.course_art_assets WHERE draft_id=$1',[d.id])).rows;
-        const jobs=(await tx.query('SELECT * FROM speaking.course_art_jobs WHERE draft_id=$1',[d.id])).rows,seen=new Set();
-        for(const slot of slots){
-          if(capacity<=0)break;
-          if(seen.has(slot.fingerprint))continue;seen.add(slot.fingerprint);
-          const row=rows.find(r=>r.slot_key===slot.key&&artBindingStyle(slot,r));
-          if(row?.skipped||row?.asset_id&&artBindingStyle(slot,row)===d.artStyleId)continue;
-          const related=assets.filter(a=>matchesArtSlot(slot,a,slots)),limits=(await effectiveDraftArtSettings(tx,d)).limits,cap=limits[slot.kind==='avatar'?'avatarKB':'backgroundKB']*1024;
-          if(related.some(a=>a.bytes<=cap))continue;
-          if(related.length){const bytes=await store.read(related[0].storage_key),image=await compressCourseArt(bytes,slot.kind,limits);await persist(tx,d,slot,image,related[0].origin);continue;}
-          const matching=jobs.filter(j=>matchesArtSlot(slot,j,slots));
-          // Recover only confirmed, unsent failures. Unknown or already sent calls
-          // must never be replayed automatically, even after a text-only revision.
-          const resumable=j=>j.automatic&&j.status==='failed'&&!j.provider_started_at;
-          if(matching.some(j=>!resumable(j)))continue;
-          const failed=matching.find(resumable);
-          if(failed){const restored=await tx.query("UPDATE speaking.course_art_jobs SET status='queued',automatic_disabled=false,revision=$2,slot_key=$3,fingerprint=$4,message=NULL,updated_at=now() WHERE id=$1 AND status='failed' AND provider_started_at IS NULL RETURNING id",[failed.id,d.revision,slot.key,slot.fingerprint]);if(restored.rows.length)capacity--;continue;}
-          const service=await models?.imageConnection(tx);
-          await tx.query("INSERT INTO speaking.course_art_jobs(id,draft_id,actor_id,tenant_id,revision,slot_key,fingerprint,status,automatic,connection_id) VALUES($1,$2,$3,$4,$5,$6,$7,'queued',true,$8) ON CONFLICT DO NOTHING",[randomUUID(),d.id,item.actor_id,item.owner_tenant_id,d.revision,slot.key,slot.fingerprint,service?.id??null]);capacity--;
-        }
-      });}catch(e){
-        // Permission/source checks still apply to unattended work. Rotate past
-        // an inaccessible draft without retrying any image provider request.
-        await database.query('UPDATE speaking.authoring_drafts SET art_checked_at=now() WHERE id=$1',[item.id]);
-      }
-    }
-  }
   async function run(){
-    await scheduleAutomatic();
+    // Retire legacy unattended jobs; only an explicit generate action can dispatch.
+    await database.query("UPDATE speaking.course_art_jobs SET status='failed',automatic_disabled=true,message='已改为手动生成，请点击生成图片。',updated_at=now() WHERE automatic AND status='queued'");
     await database.query("UPDATE speaking.course_art_jobs SET status='unknown',message='上次生成已中断或超时，未自动重试。请检查后明确重试。',updated_at=now() WHERE status='running' AND lease_until<now()");
     const job=await database.transaction(async tx=>{
-      const j=(await tx.query("SELECT * FROM speaking.course_art_jobs WHERE status='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1")).rows[0];
+      const j=(await tx.query("SELECT * FROM speaking.course_art_jobs WHERE status='queued' AND NOT automatic ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1")).rows[0];
       if(j)await tx.query("UPDATE speaking.course_art_jobs SET status='running',lease_until=now()+interval '10 minutes',updated_at=now() WHERE id=$1",[j.id]);return j;
     });
     if(!job)return;

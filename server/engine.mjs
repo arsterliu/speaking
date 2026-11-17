@@ -14,6 +14,7 @@ import { recoveryFor, recoveryContext, checkRecoveryCandidate, recoveryTexts } f
 import { createLanguageReviewRuntime } from './language-review-runtime.mjs';
 import { synthesizeRoleSpeech } from './role-speech.mjs';
 import {speechRuntime} from './speech-profile.mjs';
+import {communicationPolicyVersion} from './communication-judgment.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const clone = value => structuredClone(value);
@@ -111,7 +112,7 @@ export async function produceResponse(provider, text, decision, state, signal, c
   }
 }
 
-export function createEngine({ store, providerFactory, config = loadConfig(), now = Date.now, newSessionId = randomUUID, maxTurns, enforceSessionLimits = true, fixedMedia = new Map(), courseMedia = new Map(), courses = createCourses(), maxMediaBytes = 32 * 1024 * 1024 } = {}) {
+export function createEngine({ store, providerFactory, config = loadConfig(), now = Date.now, newSessionId = randomUUID, maxTurns, enforceSessionLimits = true, fixedMedia = new Map(), courseMedia = new Map(), courses = createCourses(), maxMediaBytes = 32 * 1024 * 1024, fixedSpeechCache=null, speechCacheScope='', onTranscript } = {}) {
   const providers = new Map();
   const running = new Map();
   const translating = new Map();
@@ -253,8 +254,11 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
     if (recovered && existing) return existing;
     try {
       const curriculum=courses.get(courseId),roles=curriculum?.sceneDefinition?.roles??curriculum?.definition?.rolePlan?.roles;
-      if(response.dialogueTurns?.length||roles?.length&&response.dialogue?.speakerRoleId&&response.dialogue.speakerRoleId!=='platform')return await synthesizeRoleSpeech(provider,response,roles,currentConfig,signal);
-      return await provider.synthesize({ text: response.text,voice:response.speechRoleId?currentConfig.speechProfile?.roles?.[response.speechRoleId]??currentConfig.ttsVoice:currentConfig.ttsVoice }, signal);
+      const cached=provider.mode==='live'&&response.source==='fixed'&&!response.recovery&&fixedSpeechCache;
+      const speaker=cached?{synthesize:(input,signal)=>cached.getOrCreate({scope:speechCacheScope,courseId,version:curriculum.course.version,
+        model:currentConfig.ttsModel,endpoint:currentConfig.ttsUrl,service:currentConfig.speechProfile?.serviceFingerprint??null,text:input.text,voice:input.voice},signal,()=>provider.synthesize(input,signal))}:provider;
+      if(response.dialogueTurns?.length||roles?.length&&response.dialogue?.speakerRoleId&&response.dialogue.speakerRoleId!=='platform')return await synthesizeRoleSpeech(speaker,response,roles,currentConfig,signal);
+      return await speaker.synthesize({ text: response.text,voice:response.speechRoleId?currentConfig.speechProfile?.roles?.[response.speechRoleId]??currentConfig.ttsVoice:currentConfig.ttsVoice }, signal);
     }
     catch (error) {
       if (recovered) {
@@ -492,6 +496,10 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
             text = (await provider.transcribe(audio, signal, { step: session.step,...(isOral?{practiceLanguage:'English',namedEntities}:{}) })).text;
             requireValue(typeof text === 'string' && text.trim().length > 0 && text.length <= 2000, 'ASR_UNCERTAIN', '本次语音未形成可用识别结果。', 502);
             text = text.trim();
+            assertCurrent();
+            // UI progress is best-effort; no state/goal is committed here.
+            try{await onTranscript?.({sessionId:session.id,requestId:input.requestId,revision:session.revision,text});}catch{}
+            assertCurrent();
           }
           assertCurrent();
           const choice = isFruit && session.step === 'choose' ? parseChoice(text) : null;
@@ -523,7 +531,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
         const attempt = { id: randomUUID(), target: evidenceTarget, inputMode: input.audio ? 'audio' : 'text', transcript: text || null, transcriptSource: input.audio ? 'asr-unverified' : 'typed-debug', understanding, technicalError, informationComplete: !technicalError && decision.informationComplete, targetExpression: !technicalError && decision.targetExpression, oralEvidence: Boolean(input.audio) && !technicalError && decision.informationComplete, unprompted: relevantHelp.length === 0, helpIds: relevantHelp.map(help => help.id), courseVersion: session.courseVersion, ruleVersion: !isFruit ? 'party-policy-v1' : decision.action.type === 'decision' ? 'policy-v2-voice-choice' : 'policy-v1', occurredAt: now() };
         if (isOral) {
           if (curriculum.learnerDialogue) attempt.dialogue = curriculum.learnerDialogue(before);
-          attempt.ruleVersion = 'oral-policy-v1';
+          attempt.ruleVersion = 'oral-policy-v2';
           attempt.languageFeedback = [];
           attempt.goalEvidence = (technicalError ? [] : decision.evidenceGoalIds ?? []).map(goalId => {
             const helps = session.helpHistory.filter(help => help.target === goalId && ['voice', 'keyword', 'starter', 'example', 'material', 'translation'].includes(help.kind));
@@ -535,6 +543,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
           attempt.unprompted = attempt.goalEvidence.length > 0 && attempt.goalEvidence.every(item => item.unprompted);
           attempt.helpIds = [...new Set(attempt.goalEvidence.flatMap(item => item.helpIds))];
         }
+        if (provider.mode === 'live') attempt.communicationPolicyVersion = communicationPolicyVersion;
         session.attempts.push(attempt);
         if (input.audio) attempt.inputAudioHash = inputAudioHash(input.audio);
         if (understandingFailure) {

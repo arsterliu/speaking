@@ -44,7 +44,7 @@ export async function invalidateDraftReview(tx, id) {
   await tx.query("UPDATE speaking.authoring_reviews SET state='invalidated' WHERE draft_id=$1 AND state='approved'", [id]);
 }
 
-export function createCoursePublication(database, { enabled = false, now = Date.now,config=loadConfig() } = {}) {
+export function createCoursePublication(database, { now = Date.now,config=loadConfig() } = {}) {
   async function access(tx, actor, tenant, write = false) {
     const service = createTenantService(within(tx), { now });
     let manager, membershipId, writable = true, canAuthor = false;
@@ -58,7 +58,7 @@ export function createCoursePublication(database, { enabled = false, now = Date.
     }
     const permission = (await tx.query('SELECT * FROM speaking.content_workflow_permissions WHERE tenant_id IS NOT DISTINCT FROM $1::uuid AND actor_id=$2 FOR SHARE', [tenant, actor])).rows[0];
     requireValue(!write || writable, 'CONTENT_UNAVAILABLE', '机构服务暂不可用，审核记录仍已保存。', 409);
-    return { actor, tenant, membershipId, manager, writable, canAuthor, canReview: permission?.can_review ?? manager, canPublish: permission?.can_publish ?? manager, publicationEnabled: enabled };
+    return { actor, tenant, membershipId, manager, writable, canAuthor, canReview: permission?.can_review ?? manager, canPublish: permission?.can_publish ?? manager };
   }
   async function draft(tx, ctx, id, capability = 'read') {
     const d = (await tx.query('SELECT d.*,r.proposal,r.review,r.job_id FROM speaking.authoring_drafts d JOIN speaking.authoring_revisions r ON r.draft_id=d.id AND r.revision=d.revision WHERE d.id=$1 AND d.owner_tenant_id IS NOT DISTINCT FROM $2::uuid FOR UPDATE OF d', [uuid(id), ctx.tenant])).rows[0];
@@ -80,7 +80,10 @@ export function createCoursePublication(database, { enabled = false, now = Date.
     const previews = previewIds.length ? (await tx.query('SELECT id FROM speaking.material_previews WHERE material_id=$1 AND id=ANY($2::uuid[])', [m.id, previewIds])).rows : [];
     const valid = m.allow_adapt && !['revoked','deleted'].includes(m.state) && (!publish || m.state === 'active') && pages.length === s.page_numbers.length && pages.every(p => p.state === 'ready' && !p.excluded && !Object.hasOwn(p, 'candidateText')) && previews.length === previewIds.length;
     if (!allowUnavailable) requireValue(valid, 'CONTENT_SOURCE_INVALID', '引用材料已撤销、停止新使用或不完整，请先处理来源。', 409);
-    if (publicUse) requireValue(m.owner_tenant_id === null && m.visibility === 'platform_shared' && (await tx.query('SELECT 1 FROM speaking.material_shared_revisions WHERE material_id=$1 AND revision=$2', [m.id, s.revision])).rows.length, 'CONTENT_SCOPE_INVALID', '公共课程只能引用已明确开放的材料修订。', 409);
+    if (publicUse) {
+      const permission=await materialPublicationReadiness(tx,{materialId:m.id,revision:s.revision,tenant:d.owner_tenant_id,sourceValid:valid,draftId:d.id,selectionId:s.id});
+      requireValue(permission.ready,'CONTENT_SCOPE_INVALID','请先确认本课引用内容可用于公共课程；无需开放整份材料。',409);
+    }
     const sources = pages.map(p => ({ id: `page-${p.number}`, kind: 'material-page', materialId: m.id, revision: r.revision, page: p.number }));
     return { valid, materialId: m.id, selectionId: s.id, revision: s.revision, title: m.title, state: m.state, usageNote: m.usage_note, sources,
       pages: pages.map(p => ({ number: p.number, text: p.text ?? '', previewId: p.previewId ?? null, kind: p.kind })) };
@@ -112,6 +115,23 @@ export function createCoursePublication(database, { enabled = false, now = Date.
     await tx.query('INSERT INTO speaking.content_workflow_events(id,tenant_id,actor_id,request_id,action,fingerprint,draft_id,publication_id,details,response) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb)', [randomUUID(), ctx.tenant, ctx.actor, input.requestId, action, fingerprint, dId, pId, JSON.stringify({ note: input.note ?? input.reason ?? null, revision: input.revision ?? null }), JSON.stringify(result)]);
     await learningAudit(tx, ctx.actor, ctx.tenant, action, dId ?? pId ?? input.membershipId ?? ctx.actor, { requestId: input.requestId, revision: input.revision ?? null }); return result;
   }
+  async function confirmUse(actor,tenant,id,input){
+    shape(input,['requestId','revision','selectionId','scope','confirmed']);
+    requireValue(input.confirmed===true&&input.scope==='platform_shared','CONTENT_CONFIRM_REQUIRED','请明确确认本课引用内容可用于公共课程。');
+    return database.transaction(async tx=>{
+      const ctx=await access(tx,actor,tenant,true);
+      requireValue(tenant===null&&ctx.manager,'CONTENT_FORBIDDEN','需要材料所属平台的管理权限。',403);
+      const d=await draft(tx,ctx,id,'edit');
+      return event(tx,ctx,'content.material_use_confirmed',input,id,null,async()=>{
+        requireValue(d.revision===input.revision&&d.selection_id===input.selectionId,'CONTENT_CHANGED','课程或引用版本已变化，请重新核对。',409);
+        const selected=await source(tx,d,{publish:true});
+        const readiness=await materialPublicationReadiness(tx,{materialId:selected.materialId,revision:selected.revision,tenant,canManage:ctx.manager,sourceValid:selected.valid,draftId:id,selectionId:d.selection_id});
+        requireValue(readiness.canConfirmCourseUse,'CONTENT_FORBIDDEN','当前材料不能由此账号确认发布用途。',403);
+        await tx.query(`INSERT INTO speaking.course_material_uses(draft_id,selection_id,scope,confirmed_by) VALUES($1,$2,'platform_shared',$3) ON CONFLICT DO NOTHING`,[id,d.selection_id,actor]);
+        return {confirmed:true,scope:'platform_shared',selectionId:d.selection_id};
+      });
+    });
+  }
   async function submit(actor, tenant, id, input) {
     shape(input, ['requestId','revision','note','sourceConfirmed','teachingConfirmed']);
     requireValue(input.sourceConfirmed === true && input.teachingConfirmed === true, 'CONTENT_CONFIRM_REQUIRED', '请核对引用材料、教学适用性和仿真验证记录。'); text(input.note ?? '', 1000, true);
@@ -119,7 +139,7 @@ export function createCoursePublication(database, { enabled = false, now = Date.
       return event(tx, ctx, 'content.submitted', input, id, null, async () => {
         requireValue(d.revision === input.revision && ['unreviewed','returned'].includes(d.approval), 'CONTENT_CHANGED', '课程修订或审核状态已变化，请刷新。', 409);
         await freezeDraftArtSettings(tx,d);
-        const checked = await check(tx, d), reviewId = randomUUID();
+        const checked = await check(tx, d, {publish:true,publicUse:tenant===null}), reviewId = randomUUID();
         await tx.query('INSERT INTO speaking.authoring_reviews(id,draft_id,revision,owner_tenant_id,submitted_by,content_hash,source_snapshot,previews_snapshot,state,submission_note) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,\'pending\',$9)', [reviewId, id, d.revision, tenant, actor, checked.contentHash, JSON.stringify(checked.selected), JSON.stringify(checked.previews), input.note?.trim() || '已核对引用材料与教学适用性，已查看学生体验仿真记录。']);
         await tx.query("UPDATE speaking.authoring_drafts SET approval='pending',updated_at=now() WHERE id=$1", [id]); return { reviewId, revision: d.revision, state: 'pending' };
       });
@@ -155,7 +175,6 @@ export function createCoursePublication(database, { enabled = false, now = Date.
     return database.transaction(async tx => { const ctx = await access(tx, actor, tenant, true); requireValue(ctx.canPublish, 'CONTENT_FORBIDDEN', '需要课程发布权限。', 403); const d = await draft(tx, ctx, id);
       return event(tx, ctx, 'content.published', input, id, null, async () => {
         const old = (await tx.query('SELECT id FROM speaking.course_publications WHERE draft_id=$1 AND revision=$2', [id, input.revision])).rows[0]; if (old) return { publicationId: old.id, revision: input.revision, published: true };
-        requireValue(enabled, 'CONTENT_PUBLICATION_DISABLED', tenant===null?'发布暂未开放；审核结果已保存，请由部署维护人员核对发布配置。':'发布暂未开放；审核结果已保存，请联系平台管理员核对。', 409);
         const r = (await tx.query('SELECT * FROM speaking.authoring_reviews WHERE id=$1 AND draft_id=$2 FOR UPDATE', [uuid(input.reviewId), id])).rows[0];
         requireValue(d.approval === 'approved' && d.revision === input.revision && r?.state === 'approved' && r.revision === d.revision, 'CONTENT_REVIEW_REQUIRED', '请先审核当前修订，审核与发布分别确认。', 409);
         const checked = await check(tx, d, { publish: true, publicUse: tenant === null }); requireValue(checked.contentHash === r.content_hash, 'CONTENT_CHANGED', '来源状态或内容已变化，请重新提交审核。', 409);
@@ -197,8 +216,8 @@ export function createCoursePublication(database, { enabled = false, now = Date.
       const readiness=selected.valid?(await readDraftReadiness(tx,[d],{actor})).get(id):null;
       const revisionTask=d.canEdit?(await tx.query(`SELECT status,base_revision FROM speaking.authoring_jobs WHERE target_draft_id=$1 AND operation='revise'
         AND ($2::boolean OR created_by=$3) ORDER BY created_at DESC,id DESC LIMIT 1`,[id,ctx.manager,actor])).rows[0]:null;
-      return { publicationReadiness:await materialPublicationReadiness(tx,{materialId:selected.materialId,revision:selected.revision,tenant,actor,canManage:ctx.manager,sourceValid:selected.valid}),id: d.id, revision: d.revision, state: d.approval, proposal: selected.valid ? d.proposal : null, source: selected.valid ? selected : { title: selected.title, state: selected.state, revision: selected.revision, valid: false },
-        ...(readiness?{...readiness,workflow:courseWorkflow({...d,...readiness,revisionStatus:revisionTask?.status,baseRevision:revisionTask?.base_revision})}:{}),art:readiness?.art??null,machineReview: selected.valid ? d.review : null, latestReview, reviews: safeReviews, publications, history, editorIds, capabilities: { edit: d.canEdit && ctx.writable, review: ctx.canReview && ctx.writable, publish: ctx.canPublish && ctx.writable, manage: ctx.manager, publicationEnabled: enabled }, writable: ctx.writable };
+      return { publicationReadiness:await materialPublicationReadiness(tx,{materialId:selected.materialId,revision:selected.revision,tenant,actor,canManage:ctx.manager,sourceValid:selected.valid,draftId:id,selectionId:d.selection_id}),id: d.id, revision: d.revision, state: d.approval, proposal: selected.valid ? d.proposal : null, source: selected.valid ? selected : { title: selected.title, state: selected.state, revision: selected.revision, valid: false },
+        ...(readiness?{...readiness,workflow:courseWorkflow({...d,...readiness,revisionStatus:revisionTask?.status,baseRevision:revisionTask?.base_revision})}:{}),art:readiness?.art??null,machineReview: selected.valid ? d.review : null, latestReview, reviews: safeReviews, publications, history, editorIds, capabilities: { edit: d.canEdit && ctx.writable, review: ctx.canReview && ctx.writable, publish: ctx.canPublish && ctx.writable, manage: ctx.manager }, writable: ctx.writable };
     });
   }
   async function queue(actor, tenant, {status='all',search='',offset=0}={}) {
@@ -288,5 +307,5 @@ export function createCoursePublication(database, { enabled = false, now = Date.
     const ctx=await access(tx,actor,tenant,write),d=await draft(tx,ctx,id,write?'edit':'read');
     await source(tx,d);if(write)assertDraftEditable(d);return{...d,canEdit:d.canEdit&&ctx.writable,artManager:ctx.manager};
   }
-  return { artAccess,access: (actor,tenant) => database.transaction(tx => access(tx,actor,tenant)), submit, withdraw, decide, publish, createRevision, detail, queue, permissions, setPermissions, editors, publishedList, published, changeState, previewAsset, sourceForEditor };
+  return { artAccess,access: (actor,tenant) => database.transaction(tx => access(tx,actor,tenant)), confirmUse, submit, withdraw, decide, publish, createRevision, detail, queue, permissions, setPermissions, editors, publishedList, published, changeState, previewAsset, sourceForEditor };
 }

@@ -138,7 +138,7 @@ test('描述阶段不可用的已知澄清安全放弃，未知澄清仍报告�
   await assert.rejects(broken.provider.verifyOralUnderstanding({ text: 'That is drawing man.', context: describeContext, proposal }), { code: 'PROVIDER_INVALID' });
 });
 
-test('礼貌邀请的问句形式规范为交流请求，仍须独立复核', async () => {
+test('礼貌邀请保留整句问句标签，目标仍须独立复核', async () => {
   const inviteContext = { taskType: 'invite', taskId: 'invite', goalIds: ['invite-home'], goals: [{ id: 'invite-home', expectedIntent: 'answer', meaningZh: '邀请朋友来家里' }] };
   const { provider, calls } = providerFor([
     { intent: 'question', goalIds: ['invite-home'], targetExpression: true, clarifyGoalId: null },
@@ -146,14 +146,14 @@ test('礼貌邀请的问句形式规范为交流请求，仍须独立复核', as
   ]);
   const text = 'Could you invite your friend to our home?';
   const proposal = await provider.understandOralTask({ text, context: inviteContext });
-  assert.equal(proposal.intent, 'answer');
+  assert.equal(proposal.intent, 'question');
   const result = await provider.verifyOralUnderstanding({ text, context: inviteContext, proposal });
   assert.deepEqual(result.goalIds, ['invite-home']);
-  assert.equal(result.intent, 'answer');
+  assert.equal(result.intent, 'question');
   assert.equal(calls.length, 2);
 });
 
-test('邀请规范不补全复核拒绝的目标，也不放行非法字段', async () => {
+test('标签脱钩不补全复核拒绝的目标，也不放行非法字段', async () => {
   const inviteContext = { taskType: 'invite', goalIds: ['invite-home'], goals: [{ id: 'invite-home', expectedIntent: 'answer', meaningZh: '邀请到家' }] };
   const { provider } = providerFor([{ intent: 'uncertain', goalEvidence: [], clarifyGoalId: null }]);
   const result = await provider.verifyOralUnderstanding({ text: "Could you not invite your friend home?", context: inviteContext, proposal: { intent: 'answer', goalIds: ['invite-home'], clarifyGoalId: null } });
@@ -201,8 +201,7 @@ test('理解拒绝未允许目标、错误意图类型、重复及伪布尔', as
     { intent: 'question', goalIds: ['hidden'], targetExpression: true, clarifyGoalId: null },
     { intent: 'question', goalIds: ['ask-place', 'ask-place'], targetExpression: true, clarifyGoalId: null },
     { intent: 'question', goalIds: ['ask-place'], targetExpression: 'true', clarifyGoalId: null },
-    { intent: 'help', goalIds: ['ask-place'], targetExpression: true, clarifyGoalId: null },
-    { intent: 'answer', goalIds: ['ask-place'], targetExpression: true, clarifyGoalId: null }
+    { intent: 'help', goalIds: ['ask-place'], targetExpression: true, clarifyGoalId: null }
   ]) {
     const { provider } = providerFor([result]);
     assert.equal(typeof provider.understandOralTask, 'function');

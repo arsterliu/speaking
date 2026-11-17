@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {accountFixture} from './helpers/accounts.mjs';
+import {publicationFixture} from './helpers/publication-fixture.mjs';
+import {createCoursePublication,assertPublicationUsable} from '../server/course-publication.mjs';
+import {publicationHttp} from '../server/course-publication-http.mjs';
+
+test('公共课程用途按课时与引用版本确认，保持材料私有；默认服务可审核发布',async t=>{
+  const f=await accountFixture(t),h=await publicationFixture(f);t.after(()=>h.close());
+  const c=await h.make({actor:f.platform,tenant:null}),id=c.draft.id,p=createCoursePublication(h.db);
+  await h.preview(c);
+  await assert.rejects(p.submit(f.platform.id,null,id,h.submission(1)),e=>e.code==='CONTENT_SCOPE_INVALID');
+  const before=(await h.db.query('SELECT state FROM speaking.authoring_previews WHERE draft_id=$1',[id])).rows;
+  const body={requestId:randomUUID(),revision:1,selectionId:c.selection.id,scope:'platform_shared',confirmed:true};
+  await assert.rejects(p.confirmUse(f.owner.id,f.alpha.id,id,body),e=>e.code==='CONTENT_FORBIDDEN');
+  await assert.rejects(p.confirmUse(f.platform.id,null,id,{...body,confirmed:false}),e=>e.code==='CONTENT_CONFIRM_REQUIRED');
+  await assert.rejects(p.confirmUse(f.platform.id,null,id,{...body,selectionId:randomUUID()}),e=>e.code==='CONTENT_CHANGED');
+  let result;
+  await publicationHttp({req:{method:'POST'},res:{},path:`/api/platform/content/drafts/${id}/confirm-use`,login:{actorId:f.platform.id},service:p,rate:async()=>{},bodyOf:async()=>body,json:(_,value)=>result=value});
+  assert.equal(result.confirmed,true);assert.deepEqual(await p.confirmUse(f.platform.id,null,id,body),result);
+  assert.equal((await h.db.query('SELECT count(*)::int n FROM speaking.course_material_uses WHERE draft_id=$1',[id])).rows[0].n,1);
+  assert.deepEqual((await h.db.query('SELECT state FROM speaking.authoring_previews WHERE draft_id=$1',[id])).rows,before);
+  const readiness=(await p.detail(f.platform.id,null,id)).publicationReadiness;assert.equal(readiness.ready,true);assert.equal(readiness.courseUseConfirmed,true);assert.equal(readiness.materialShared,false);
+  const original=await h.materials.get(f.platform.id,null,c.source.id);assert.equal(original.publicRevision,null);assert.notEqual(original.visibility,'platform_shared');
+  await assert.rejects(h.materials.get(f.other.id,f.beta.id,c.source.id));
+  const other=await h.make({actor:f.platform,tenant:null,source:original});assert.equal((await p.detail(f.platform.id,null,other.draft.id)).publicationReadiness.ready,false);
+  const review=await h.approve(c);
+  // Simulate an old approved draft without the new independent use confirmation.
+  await h.db.query('DELETE FROM speaking.course_material_uses WHERE draft_id=$1',[id]);
+  await assert.rejects(p.publish(f.platform.id,null,id,h.publishInput(1,review.reviewId,null)),e=>e.code==='CONTENT_SCOPE_INVALID');
+  assert.equal((await p.detail(f.platform.id,null,id)).state,'approved');
+  await p.confirmUse(f.platform.id,null,id,{...body,requestId:randomUUID()});
+  assert.equal((await p.detail(f.platform.id,null,id)).latestReview.id,review.reviewId);
+  const source=await h.materials.get(f.platform.id,null,c.source.id);
+  await h.materials.changeState(f.platform.id,null,source.id,{version:source.version,action:'retire',confirmed:true});
+  await assert.rejects(p.publish(f.platform.id,null,id,h.publishInput(1,review.reviewId,null)),e=>e.code==='CONTENT_SOURCE_INVALID');
+  const stopped=await h.materials.get(f.platform.id,null,source.id);
+  await h.materials.changeState(f.platform.id,null,source.id,{version:stopped.version,action:'restore',confirmed:true});
+  const release=await p.publish(f.platform.id,null,id,h.publishInput(1,review.reviewId,null));
+  assert.equal((await h.db.transaction(tx=>assertPublicationUsable(tx,release.publicationId,f.beta.id))).visibility,'platform_shared');
+  assert.equal((await p.published(f.other.id,f.beta.id,release.publicationId)).source.revision,1);
+  await assert.rejects(h.materials.get(f.other.id,f.beta.id,c.source.id));
+  assert.equal((await h.materials.get(f.platform.id,null,c.source.id)).publicRevision,null);
+  // Material editing creates a new selection and must not inherit another scope.
+  const current=await h.materials.get(f.platform.id,null,c.source.id);
+  await h.materials.savePages(f.platform.id,null,current.id,{version:current.version,pages:[{number:1,text:'The robot is reading.',reviewed:true,excluded:false}]});
+  const newer=await h.make({actor:f.platform,tenant:null,source:await h.materials.get(f.platform.id,null,c.source.id)});
+  assert.equal((await p.detail(f.platform.id,null,newer.draft.id)).publicationReadiness.ready,false);
+});

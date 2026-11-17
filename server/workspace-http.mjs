@@ -1,3 +1,6 @@
+import {createAccountProfiles} from './account-profiles.mjs';
+import {createStudentFamily} from './student-family.mjs';
+import {accountProfilesHttp} from './account-profiles-http.mjs';
 import {workspaceRoute,canonicalWorkspaceHref} from '../public/workspace-routes.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -38,9 +41,10 @@ const publicFiles = { '/workspace.js': ['workspace.js', 'text/javascript; charse
 publicFiles['/workspace-teaching.js'] = ['workspace-teaching.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-family.js'] = ['workspace-family.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-learning.js'] = ['workspace-learning.js', 'text/javascript; charset=utf-8'];
-for(const name of ['learning-review','workspace-learning-history','workspace-help','practice-results','practice-errors','authoring-navigation','workspace-routes'])publicFiles[`/${name}.js`]=[`${name}.js`,'text/javascript; charset=utf-8'];
+for(const name of ['lesson-review-view','learning-review','workspace-learning-history','workspace-help','practice-results','practice-errors','authoring-navigation','workspace-routes'])publicFiles[`/${name}.js`]=[`${name}.js`,'text/javascript; charset=utf-8'];
 publicFiles['/workspace-preview-report.js'] = ['workspace-preview-report.js', 'text/javascript; charset=utf-8'];
 publicFiles['/practice-conversation.js'] = ['practice-conversation.js', 'text/javascript; charset=utf-8'];
+publicFiles['/transcript-preview.js'] = ['transcript-preview.js', 'text/javascript; charset=utf-8'];
 publicFiles['/preview-notes.js'] = ['preview-notes.js', 'text/javascript; charset=utf-8'];
 publicFiles['/dialogue-label.js'] = ['dialogue-label.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-design.js'] = ['workspace-design.js', 'text/javascript; charset=utf-8'];
@@ -62,6 +66,7 @@ publicFiles['/workspace-authoring-progress.js'] = ['workspace-authoring-progress
 publicFiles['/workspace-course-art.js'] = ['workspace-course-art.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-art-confirmation.js'] = ['workspace-art-confirmation.js', 'text/javascript; charset=utf-8'];
 publicFiles['/course-art-images.js'] = ['course-art-images.js', 'text/javascript; charset=utf-8'];
+publicFiles['/workspace-profiles.js']=['workspace-profiles.js','text/javascript; charset=utf-8'];
 publicFiles['/workspace-token-budget.js'] = ['workspace-token-budget.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-publication.js'] = ['workspace-publication.js', 'text/javascript; charset=utf-8'];
 publicFiles['/course-review-content.js'] = ['course-review-content.js', 'text/javascript; charset=utf-8'];
@@ -99,7 +104,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
   retention ??= database && createLearningRetention(database);
   materials ??= database && createContentMaterials(database);
   authoringModels ??= database && createAuthoringModels(database, { secret });
-  publication ??= database && createCoursePublication(database, { enabled: process.env.SPEAKING_CONTENT_PUBLICATION_ENABLED === 'true' });
+  publication ??= database && createCoursePublication(database);
   art ??= database && createCourseArt(database,{publication,models:authoringModels});
   authoring ??= database && createCourseAuthoring(database, { materials, models: authoringModels, publication });
   issues ??= database && createCourseIssues(database,{publication,materials,models:authoringModels});
@@ -107,6 +112,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
   const speech=speechSettings??(database&&createSpeechSettings(database,{publication}));
   const speechPreview=providedSpeechPreview??(database&&createSpeechPreview(database,{settings:speech}));
   const guardians=database&&createGuardianLinks(database);
+  const profiles=database&&createAccountProfiles(database),studentFamily=database&&createStudentFamily(database);
   const family=database&&createFamilyLearning(database,{days:retention.days});
   const stationCookieName = baseURL.startsWith('https:') ? '__Host-speaking_station' : 'speaking_station';
   const stationToken = req => (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith(`${stationCookieName}=`))?.slice(stationCookieName.length + 1);
@@ -146,7 +152,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
     const memberships = await tenants.listMyMemberships(login.actorId);
     let tenantId = await selected(login);
     if (!memberships.some(item => item.tenant.id === tenantId)) tenantId = null;
-    return { username: login.user.username, isPlatformAdmin: await tenants.isPlatformAdmin(login.actorId), memberships, guardianLinks:await guardians.manageMine(login.actorId),
+    return { mustChangePassword:await profiles.passwordRequired(login.actorId), username: login.user.username, isPlatformAdmin: await tenants.isPlatformAdmin(login.actorId), memberships, guardianLinks:await guardians.manageMine(login.actorId),
       selectedTenantId: tenantId, csrf: csrf(login.session) };
   }
   async function rate(req, purpose, max = 90, identity = requestIp(req, trustedProxyIps)) {
@@ -198,7 +204,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
       ((pageRoute?.query??requestURL.searchParams).get('view')==='authoring'||pagePath==='/admin'&&(pageRoute?.query??requestURL.searchParams).get('view')==='courses');
     // Student-experience simulation records in the authoring document. Keep
     // microphone access same-origin and keep other management pages denied.
-    if(['/learn','/station','/device-check'].includes(path)||authoringPage)res.setHeader('Permissions-Policy','microphone=(self), camera=(), geolocation=()');
+    if(['/learn','/device-check'].includes(path)||authoringPage)res.setHeader('Permissions-Policy','microphone=(self), camera=(), geolocation=()');
     if(path==='/device-check')res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; connect-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     try {
       requireValue(req.headers.host === new URL(baseURL).host, 'INVALID_HOST', '请求地址无效。', 403);
@@ -218,23 +224,10 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
       const write = !['GET', 'HEAD'].includes(req.method);
       if (write) requireValue(req.headers.origin === baseURL, 'CSRF_REJECTED', '请求来源无效，请重新打开页面。', 403);
       requireValue(configured, 'SERVICE_NOT_CONFIGURED', '账号服务尚未启用，请由部署维护人员核对配置。', 503);
-      if(path.startsWith('/api/station/learning/')) {
-        const station=await teaching.getStation(stationToken(req));
-        if(write)requireValue(req.headers['x-csrf-token']===stationCsrf(station),'CSRF_REJECTED','页面已过期，请重新进入。',403);
-        return await learningRoute(req,res,{stationToken:stationToken(req),tenantId:station.tenantId},path.slice('/api/station/learning/'.length));
-      }
-      if (path === '/api/station/exit' && req.method === 'POST') {
-        // Origin is checked above. Ending this limited session never elevates privileges.
-        await teaching.endStation(stationToken(req)); stationCookie(res); return json(res, { ok: true });
-      }
-      if ((path === '/station' || path === '/api/station/context') && req.method === 'GET') {
-        const studentMode = await teaching.getStation(stationToken(req));
-        if (path.startsWith('/api/')) return json(res, { ...studentMode, csrf: stationCsrf(studentMode) });
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(await readFile(new URL('../public/workspace.html', import.meta.url)));
-      }
+      if(path==='/station'||path.startsWith('/api/station/')||/^\/api\/teach\/[^/]+\/classes\/[^/]+\/station$/u.test(path))throw fault('NOT_FOUND','共享设备入口已移除，请使用学生账号登录。',404);
       if (req.method === 'POST' && path === '/api/account/login') {
         await rate(req, 'login'); const input = await bodyOf(req);
-        const username = loginName(input.username);
+        const username = await profiles.resolveLogin(input.username);
         await rate(req, 'login-account', 8, username);
         const result = await auth.dispatch('/sign-in/username', { username, password: input.password, rememberMe: false }, authHeaders(req));
         if (result.ok) { await teaching.endStation(stationToken(req)); stationCookie(res); }
@@ -253,6 +246,11 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
         requireValue(!existingAccount,'ACCOUNT_EXISTS','此账号已存在，请使用原账号密码登录。',409);
         return await authResult(res,await auth.register({username:target.username,password:input.password,name:target.username},authHeaders(req)),'账号创建失败，请检查密码长度（12—128 位）或使用已有账号登录。');
       }
+      if(req.method==='POST'&&['/api/family-requests/check','/api/family-requests/register'].includes(path)){
+        await rate(req,'family-registration',12);const input=await bodyOf(req);const target=await studentFamily.validate(input.token);
+        if(path.endsWith('/check'))return json(res,target);
+        return await authResult(res,await auth.register({username:input.username,password:input.password,name:input.name},authHeaders(req)),'账号创建失败，请检查账号、密码或使用已有账号登录。');
+      }
       // A disabled business account must still be able to revoke its login.
       if (path === '/api/account/logout' && req.method === 'POST') {
         const login = await auth.session(authHeaders(req));
@@ -261,6 +259,10 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
         return await authResult(res, await auth.dispatch('/sign-out', {}, authHeaders(req)), '退出失败，请重试。');
       }
       const login = await authenticated(req);
+      if(await profiles.passwordRequired(login.actorId)&&!['/api/account/password','/api/workspace/context','/account'].includes(path)){
+        if(!path.startsWith('/api/'))return redirect(res,'/account');
+        throw fault('PASSWORD_CHANGE_REQUIRED','请先修改初始密码。',403);
+      }
       if (path === '/' || path === '/index.html') return redirect(res, '/workspaces');
       if (path === '/manage') { await platform(login); return redirect(res, '/admin/lab'); }
       if (req.method === 'GET' && pages.includes(pagePath)) {
@@ -284,6 +286,10 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
         return legacy(req, res, login);
       }
       if (write) requireValue(req.headers['x-csrf-token'] === csrf(login.session), 'CSRF_REJECTED', '页面已过期，请刷新后重试。', 403);
+      if(/^\/api\/learn\/[^/]+\/voice-notice$/u.test(path)&&req.method==='GET'){
+        const tenant=validId(path.split('/')[3]);requireValue(await selected(login)===tenant&&req.headers['x-tenant-id']===tenant,'TENANT_SELECTION_CHANGED','当前机构已切换，请刷新。',409);await teaching.myLearning(login.actorId,tenant);return json(res,family.notice());
+      }
+      if(await accountProfilesHttp({req,res,path,login,profiles,family:studentFamily,selected,json,bodyOf,rate}))return;
       if (await materialsHttp({ req,res,path,baseURL,login,service:materials,tenants,selected,json,bodyOf,rate })) return;
       if(await speechHttp({req,res,path,baseURL,login,settings:speech,preview:speechPreview,tenants,selected,json,bodyOf,rate}))return;
       if (await publicationHttp({ req,res,path,login,service:publication,art,tenants,selected,json,bodyOf,rate })) return;
@@ -340,7 +346,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
       }
       if (path === '/api/account/password' && req.method === 'POST') {
         await rate(req, 'password', 5); const input = await bodyOf(req);
-        return await authResult(res, await auth.dispatch('/change-password', { currentPassword: input.currentPassword, newPassword: input.newPassword, revokeOtherSessions: true }, authHeaders(req)), '原密码不正确或新密码不符合要求。');
+        const result=await auth.dispatch('/change-password', { currentPassword: input.currentPassword, newPassword: input.newPassword, revokeOtherSessions: true }, authHeaders(req));if(result.ok)await profiles.passwordChanged(login.actorId);return await authResult(res,result,'原密码不正确或新密码不符合要求。');
       }
       if (path === '/api/workspace/switch' && req.method === 'POST') { const input = await bodyOf(req); await switchTo(login, input.tenantId); return json(res, await context(login)); }
       if (path === '/api/invitations/accept' && req.method === 'POST') {
@@ -371,7 +377,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
         if(courseGrant&&req.method==='PUT')return json(res,await catalog.grant(login.actorId,validId(courseGrant[1]),await bodyOf(req)));
         if (path === '/api/platform/tenants' && req.method === 'GET') return json(res, await tenants.listTenants(login.actorId));
         if (path === '/api/platform/invitations' && req.method === 'GET') return json(res, await invites.list(login.actorId));
-        if (path === '/api/platform/invitations' && req.method === 'POST') return json(res, await invites.createOwner(login.actorId, await bodyOf(req)), 201);
+        if (path === '/api/platform/invitations' && req.method === 'POST') throw fault('DIRECT_PROVISIONING_REQUIRED','请直接添加机构与负责人账号。',410);
         const stateRoute = /^\/api\/platform\/tenants\/([^/]+)$/u.exec(path);
         if (stateRoute && req.method === 'PATCH') return json(res, await tenants.setTenantState(login.actorId, validId(stateRoute[1]), await bodyOf(req)));
         const revokeRoute = /^\/api\/platform\/invitations\/([^/]+)$/u.exec(path);
@@ -416,21 +422,10 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
           if (area === 'org' && resource === 'students') {
             if (!itemId && req.method === 'GET') return json(res, { students: await teaching.listStudents(actor, tenantId), noticeVersion: recordingNoticeVersion });
             if (itemId && !operation && req.method === 'PATCH') return json(res, await teaching.saveProfile(actor, tenantId, itemId, await bodyOf(req)));
-            if (itemId && operation === 'authorization' && req.method === 'POST') return json(res, await teaching.grantAuthorization(actor, tenantId, itemId, await bodyOf(req)), 201);
+            if (itemId && operation === 'authorization' && req.method === 'POST') throw fault('STUDENT_CONFIRMATION_REQUIRED','语音用途确认请在学生端完成。',410);
           }
           if (resource === 'students' && itemId && operation === 'authorization' && req.method === 'DELETE') return json(res, await teaching.revokeAuthorization(actor, tenantId, itemId, (await bodyOf(req)).reason));
-          if (area === 'teach' && resource === 'classes' && itemId && operation === 'station' && req.method === 'POST') {
-            const input = await bodyOf(req);
-            requireValue(input.confirmed === true && Object.keys(input).length === 2, 'HANDOFF_CONFIRMATION_REQUIRED', '请先确认当前学生，并同意退出本设备的教师登录。');
-            const studentMode = await teaching.createStation(actor, tenantId, itemId, validId(input.studentId));
-            try {
-              const result = await auth.dispatch('/sign-out', {}, authHeaders(req));
-              if (!result.ok) { await result.arrayBuffer(); throw fault('HANDOFF_FAILED', '交接未完成，请重试。', 503); }
-              await result.arrayBuffer(); await teaching.endStation(stationToken(req));
-              cookies(res, result.headers.getSetCookie()); stationCookie(res, studentMode.token, studentMode.expiresAt);
-              return json(res, { ok: true });
-            } catch (error) { await teaching.endStation(studentMode.token); throw error; }
-          }
+
         }
       }
       const orgRoute = /^\/api\/org\/([^/]+)\/(members|invitations|ownership|audit)(?:\/([^/]+))?$/u.exec(path);

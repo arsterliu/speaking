@@ -6,6 +6,7 @@ import { learningAudit } from './learning-catalog.mjs';
 import { requireValue } from './errors.mjs';
 import { readTaskActivities,taskProgress,publicationAvailability,taskNotice } from './learning-activities.mjs';
 import {familyPeriodSummary} from './family-period-summary.mjs';
+import {learningSessionStatus} from './learning-completion.mjs';
 
 const day=86400000;
 export function createFamilyLearning(database,{now=Date.now,days=30}={}) {
@@ -22,10 +23,11 @@ export function createFamilyLearning(database,{now=Date.now,days=30}={}) {
     return {status,allowed:status==='active',expiresAt:new Date(row.expires_at).toISOString()};
   }
   return {
+    notice,
     summary:(actor,tenant,link)=>links.withChildAccess(actor,tenant,link,'learning_summary',async(tx,scope)=>{
       // Project only teaching outcomes: no transcript, raw state, audio, provider,
       // cost, or another child's identifiers can enter the family DTO.
-      const tasks=(await tx.query(`SELECT t.id,t.title,t.status,t.publication_id,t.due_at,v.metadata->>'description' AS learning_goal,c.name AS class_name,c.status AS class_status,
+      const tasks=(await tx.query(`SELECT t.id,t.title,t.status,r.active AS recipient_active,t.publication_id,t.due_at,v.metadata->>'description' AS learning_goal,c.name AS class_name,c.status AS class_status,
         e.status AS enrollment_status,g.status AS grant_status FROM speaking.learning_tasks t
         JOIN speaking.task_recipients r ON r.tenant_id=t.tenant_id AND r.task_id=t.id
         JOIN speaking.classes c ON c.tenant_id=t.tenant_id AND c.id=t.class_id
@@ -42,9 +44,9 @@ export function createFamilyLearning(database,{now=Date.now,days=30}={}) {
         const progress=taskProgress(await readTaskActivities(tx,tenant,task.id),attempts,now()),availability=await publicationAvailability(tx,task.publication_id,tenant);
         const count=k=>Math.max(0,Math.min(10000,Number.isSafeInteger(latest?.outcome?.[k])?latest.outcome[k]:0));
         return {id:task.id,title:task.title,notice:await taskNotice(tx,tenant,task.id),learningGoal:task.learning_goal,className:task.class_name,dueAt:task.due_at?new Date(task.due_at).toISOString():null,
-          available:task.status==='active'&&task.class_status==='active'&&task.enrollment_status==='active'&&task.grant_status==='active'&&availability.canContinue&&(!task.due_at||new Date(task.due_at).getTime()>now()),
+          available:task.recipient_active&&task.status==='active'&&task.class_status==='active'&&task.enrollment_status==='active'&&task.grant_status==='active'&&availability.canContinue&&(!task.due_at||new Date(task.due_at).getTime()>now()),
           completed:progress.completed,progress:{completedActivities:progress.completedActivities,totalActivities:progress.totalActivities,activities:progress.activities.map(a=>({title:a.title,completed:a.completed,firstCompletedAt:a.firstCompletedAt,attempts:a.attempts,latest:a.latest?{status:a.latest.status,at:a.latest.at,mode:a.latest.mode}:null}))},availability,attempts:attempts.length,
-          latest:latest?{status:!latest.rehearsal&&latest.status==='completed'&&latest.public_view?.taskComplete===false?'ended':latest.status==='active'&&Number(latest.expires_at)<=now()?'stopped':latest.status,kind:latest.rehearsal?'sentence':'task',at:new Date(latest.started_at).toISOString(),spoken:count('spoken'),written:count('written'),help:count('help'),skipped:count('skipped')}:null};
+          latest:latest?{status:learningSessionStatus(latest.public_view,latest.status,now()),kind:latest.rehearsal?'sentence':'task',at:new Date(latest.started_at).toISOString(),spoken:count('spoken'),written:count('written'),help:count('help'),skipped:count('skipped')}:null};
       }))};
     }),
     authorization:(actor,tenant,link)=>links.withChildAccess(actor,tenant,link,'recording_authorization',async(tx,scope)=>({notice:notice(),authorization:await consent(tx,tenant,scope.studentId)}),{allowUnavailable:true}),

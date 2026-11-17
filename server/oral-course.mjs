@@ -3,6 +3,7 @@ import { requireValue } from './errors.mjs';
 import { platformTextVersion, platformPracticeTexts, courseFeedbackKinds } from './platform-practice-texts.mjs';
 import { sceneRoleIssues, sceneDialogue } from './scene-roles.mjs';
 import {createSceneCourse,sceneSchema} from './scene-course.mjs';
+import {oralContentIntents} from './oral-model-contract.mjs';
 
 const words = text => String(text).replaceAll('’', "'").toLowerCase().match(/[a-z]+(?:'[a-z]+)?/g) ?? [];
 const validText = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 500;
@@ -117,15 +118,16 @@ export function createOralCourse(input,{sceneCompiled=false}={}) {
       const task = taskFor(state);
       const base = { next, informationComplete: false, targetExpression: false, evidenceGoalIds: [] };
       const special = { uncertain: 'uncertain', out_of_scope: 'range', help: 'help', stop: 'stop', safety: 'safety' };
-      if (special[understanding.intent]) {
+      if (special[understanding.intent] && (!oralContentIntents.includes(understanding.intent)
+        || !understanding.goalIds?.length && !understanding.clarifyGoalId)) {
         if (understanding.intent === 'uncertain') next.unknownCount++;
         next.pendingGoalId = null;
         return { ...base, action: { type: understanding.intent, baseline: feedback[special[understanding.intent]] } };
       }
       const accepted = understanding.goalIds;
-      const valid = task && ['answer', 'question'].includes(understanding.intent) && Array.isArray(accepted)
+      const valid = task && oralContentIntents.includes(understanding.intent) && Array.isArray(accepted)
         && new Set(accepted).size === accepted.length && typeof understanding.targetExpression === 'boolean'
-        && accepted.every(id => task.goals.some(goal => goal.id === id && goal.expectedIntent === understanding.intent));
+        && accepted.every(id => task.goals.some(goal => goal.id === id));
       if (!valid) return { ...base, action: { type: 'uncertain', baseline: feedback.uncertain } };
       const clarification = task.goals.find(goal => goal.id === understanding.clarifyGoalId && goal.clarification && !resolved(next).has(goal.id));
       const fresh = accepted.filter(id => !resolved(next).has(id));

@@ -1,9 +1,15 @@
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import { validateAssessmentResult } from './pronunciation-assessment.mjs';
+import { safeAssessmentDiagnostic } from './assessment-diagnostics.mjs';
 
 // Only locally constructed messages and numeric diagnostics may reach the UI.
 // Never persist the provider's message, signed URL, or native WebSocket error.
 const failures = new WeakMap();
+const resultDiagnostics = new WeakMap();
+export function tencentResultDetails(result) {
+  const details=result && resultDiagnostics.get(result);
+  return details ? structuredClone(details) : null;
+}
 export function tencentFailureDetails(error) {
   const details = error && failures.get(error);
   return details ? structuredClone(details) : null;
@@ -84,39 +90,55 @@ export function tencentSignedUrl(config, { timestamp = Math.floor(Date.now() / 1
   return `wss://${location}?${keys.map(key => `${key}=${encodeURIComponent(parameters[key])}`).join('&')}&signature=${encodeURIComponent(signature)}`;
 }
 
-function boundedScore(value, maximum = 100) {
-  if (!Number.isFinite(value) || value < 0 || value > maximum) throw new Error('评测结果缺少可靠分数。');
-  return value;
-}
-
-function wordTiming(word, durationSeconds) {
-  if (word.MemBeginTime === -1 && word.MemEndTime === -1) return { offset: null, duration: null };
-  if (!Number.isSafeInteger(word.MemBeginTime) || !Number.isSafeInteger(word.MemEndTime)
-    || word.MemBeginTime < 0 || word.MemEndTime < word.MemBeginTime
-    || word.MemEndTime > Math.ceil(durationSeconds * 1000)) throw new Error('评测词级时间无效。');
-  return { offset: word.MemBeginTime * 10000, duration: (word.MemEndTime - word.MemBeginTime) * 10000 };
-}
-
 export function projectTencentResult(raw, durationSeconds, { mode = 'unscripted' } = {}) {
   const empty = issue => ({ status: 'unassessable', segments: [], issues: [issue], endReason: 'session-stopped' });
   if (raw == null || (Array.isArray(raw.Words) && !raw.Words.length)) return empty('no-match');
+  let detail={validationCode:'normalized-result'};
+  const check=(condition,validationCode,field,value,wordIndex)=>{
+    if(condition)return;
+    detail={validationCode,field,valueType:value===null?'null':Array.isArray(value)?'array':typeof value,
+      ...(typeof value==='number'?{observedValue:value}:{}),...(wordIndex===undefined?{}:{wordIndex})};
+    throw new Error('评测结果未通过校验。');
+  };
+  const score=(value,max,code,field,index)=>{
+    check(Number.isFinite(value)&&value>=0&&value<=max,code,field,value,index);return value;
+  };
+  const timing=(word,index)=>{
+    if(word.MemBeginTime===-1&&word.MemEndTime===-1)return {offset:null,duration:null};
+    for(const field of ['MemBeginTime','MemEndTime'])check(Number.isSafeInteger(word[field])&&word[field]>=0,'word-timing',field,word[field],index);
+    check(word.MemEndTime>=word.MemBeginTime,'word-timing-order','MemEndTime',word.MemEndTime,index);
+    check(word.MemEndTime<=Math.ceil(durationSeconds*1000),'word-timing-range','MemEndTime',word.MemEndTime,index);
+    return {offset:word.MemBeginTime*10000,duration:(word.MemEndTime-word.MemBeginTime)*10000};
+  };
   try {
-    if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > 30
-      || (raw.SentenceId != null && raw.SentenceId !== -1 && !(mode === 'sentence' && raw.SentenceId === 0))
-      || !Array.isArray(raw.Words) || raw.Words.length > 500) throw new Error('评测词级结果无效。');
-    const words = raw.Words.filter(word => word?.MatchTag !== 5).map(word => {
-      if (typeof word?.Word !== 'string' || !word.Word.trim() || word.Word.length > 100
-        || word.Word === '*' || !(mode === 'sentence' ? [0, 1, 2, 3, 4] : [0, 4]).includes(word.MatchTag)) throw new Error('评测词级结果无效。');
-      return { word: word.Word, ...wordTiming(word, durationSeconds),
-        accuracy: mode === 'sentence' && word.PronAccuracy === -1 ? null : boundedScore(word.PronAccuracy),
-        errorType: mode === 'sentence' ? ({ 1: 'Insertion', 2: 'Omission', 3: 'Mispronunciation' }[word.MatchTag] ?? null) : null, phonemes: [] };
+    check(Number.isFinite(durationSeconds)&&durationSeconds>0&&durationSeconds<=30,'audio-duration','durationSeconds',durationSeconds);
+    check(raw.SentenceId==null||raw.SentenceId===-1||mode==='sentence'&&raw.SentenceId===0,'sentence-id','SentenceId',raw.SentenceId);
+    check(Array.isArray(raw.Words)&&raw.Words.length<=500,'words-shape','Words',raw.Words);
+    const words=raw.Words.flatMap((word,index)=>{
+      if(word?.MatchTag===5)return [];
+      check(typeof word?.Word==='string'&&word.Word.trim().length>0&&word.Word.length<=100,'word-text','Word',word?.Word,index);
+      check((mode==='sentence'?[0,1,2,3,4]:[0,4]).includes(word.MatchTag),'word-match-tag','MatchTag',word.MatchTag,index);
+      // Tencent documents '*' + MatchTag=1 as unrecognized extra speech, not
+      // a recognized word. Keep the provider's valid aggregate score without
+      // fabricating a word or a zero score for this placeholder.
+      if(mode==='sentence'&&word.Word==='*'&&word.MatchTag===1)return [];
+      check(word.Word!=='*','word-placeholder','Word',word.Word,index);
+      return [{word:word.Word,...timing(word,index),
+        accuracy:mode==='sentence'&&word.PronAccuracy===-1?null:score(word.PronAccuracy,100,'word-score','PronAccuracy',index),
+        errorType:mode==='sentence'?({1:'Insertion',2:'Omission',3:'Mispronunciation'}[word.MatchTag]??null):null,phonemes:[]}];
     });
-    if (!words.length) return empty('no-match');
-    return validateAssessmentResult({ status: 'assessed', issues: [], segments: [{
-      text: words.map(word => word.word).join(' '), offset: 0, duration: Math.round(durationSeconds * 10000000),
-      accuracy: boundedScore(raw.PronAccuracy), fluency: boundedScore(raw.PronFluency, 1) * 100, words,
-    }] });
-  } catch { return empty('invalid-assessment'); }
+    if(!words.length)return empty('no-match');
+    return validateAssessmentResult({status:'assessed',issues:[],segments:[{
+      text:words.map(word=>word.word).join(' '),offset:0,duration:Math.round(durationSeconds*10000000),
+      accuracy:score(raw.PronAccuracy,100,'sentence-score','PronAccuracy'),
+      fluency:score(raw.PronFluency,1,'sentence-fluency','PronFluency')*100,words,
+    }]});
+  } catch {
+    const result=empty('invalid-assessment');
+    resultDiagnostics.set(result,safeAssessmentDiagnostic({version:1,outcome:'unassessable',stage:'validation',reason:'invalid-assessment',...detail,
+      audioDurationMs:Math.round(durationSeconds*1000),...(Array.isArray(raw.Words)?{wordCount:raw.Words.length}:{})}));
+    return result;
+  }
 }
 
 export async function createTencentAssessor(config, { WebSocketClass = globalThis.WebSocket } = {}) {

@@ -8,7 +8,7 @@ export const recoveryTexts = Object.freeze({
   recognition_language: '本次语音被识别为中文，暂未确认英语表达。如果你刚才说的是英语，请再录一次；也可以先查看提示。',
   recognition_failed: '刚才没有识别出你说的话。请再录一次，不算答错。',
   recognition_service: '刚才这段暂时没接收到，请稍后再说一次。',
-  service_error: '刚才这句暂时没接上，请稍后再试一次。',
+  service_error: '系统暂时未能完成判断，请稍后重试。这不表示你说错了。',
   response_service: '回应暂时没准备好，可以继续说，也可以稍后再试。',
   audio_service: '这句语音暂时没准备好，可以先看文字继续说。'
 });

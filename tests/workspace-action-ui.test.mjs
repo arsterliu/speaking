@@ -32,11 +32,11 @@ test('分析核对显示实际范围和独立预算，取消不写入，网络�
 });
 
 test('发布准备说明区分公共旧修订与本机构范围，不提供自动共享入口',t=>{
-  const f=fixture(t,{path:'/admin',respond:()=>({})}),info={scope:'platform_shared',ready:false,code:'revision_not_shared',materialId:'material',revision:1,latestRevision:2,publicRevision:2,canManageMaterial:true};
-  const panel=createPublicationPreparation(f.ui,info);assert.match(text(panel),/开放新版不会自动开放当前引用的旧修订/);assert.equal(panel.querySelector('a').href,'/admin?view=materials&material=material');assert.equal(panel.querySelector('form'),null);
+  const f=fixture(t,{path:'/admin',respond:()=>({})}),info={scope:'platform_shared',ready:false,code:'course_use_required',materialId:'material',revision:1,latestRevision:2,publicRevision:2,canManageMaterial:true};
+  const panel=createPublicationPreparation(f.ui,info);assert.match(text(panel),/分别确认引用材料修订 1/);assert.equal(panel.querySelector('a'),null);assert.equal(panel.querySelector('form'),null);
   assert.equal(createPublicationPreparation(f.ui,{...info,canManageMaterial:false}).querySelector('a'),null);
   assert.match(publicationMaterialMessage({scope:'tenant_private',ready:true,code:'ready'}),/无需开放到公共材料库/);
-  assert.match(publicationMaterialMessage({...info,ready:true,code:'ready'}),/修订 1 已开放/);
+  assert.match(publicationMaterialMessage({...info,ready:true,code:'ready'}),/修订 1 已获公共使用许可/);
 });
 
 test('平台导航保持旧入口语义，问题和额度独立高亮，音色保持直接入口',()=>{
@@ -44,11 +44,12 @@ test('平台导航保持旧入口语义，问题和额度独立高亮，音色�
   assert.ok(adminLinks.some(([href])=>href==='/admin?view=speech'));
 });
 
-test('新建配图说明只描述未来生成，编辑模式保留取消任务影响',t=>{
+test('新建和编辑图片设置都说明手动生成，旧开启值不显示自动开关',t=>{
   const f=fixture(t,{respond:()=>({})});
-  const fresh=createCurriculumArtFields(f.ui,{}, {creating:true});assert.match(text(fresh.root),/新课时暂不自动生成图片/);assert.doesNotMatch(text(fresh.root),/撤下|已发出的请求/);
-  const mode=fresh.root.querySelector('select');mode.value='on';mode.listeners.change();assert.match(text(fresh.root),/使用所选图片服务的额度.*人工确认/);
-  const edit=createCurriculumArtFields(f.ui,{enabled:false});assert.match(text(edit.root),/撤下尚未发送的自动任务/);
+  for(const value of [{},{enabled:true},{enabled:false}]){
+    const fields=createCurriculumArtFields(f.ui,value);assert.match(text(fields.root),/图片由你手动生成.*修改课程不会发起生图/);
+    assert.equal(fields.root.querySelector('[name=artEnabled]'),null);assert.equal(fields.read({}).enabled,false);
+  }
 });
 
 test('课程总览默认待办，筛选和页签不写数据，批量选择往返保留且排除已有课时',async t=>{
@@ -516,10 +517,10 @@ test('新建课程可一次选择整课配图设置，改变画风不提前分�
   const f=fixture(t,{path:'/admin',search:'?view=authoring&batchStart=m',respond:()=>({id:'m',title:'教材',revision:1,pageCount:4,pages:[1,2,3,4].map(number=>({number,state:'ready'})),writable:true,state:'active',allowAdapt:true})});
   let saved;const read=f.ui.api;f.ui.api=async(url,options={})=>{if(options.method==='POST'){saved=options.body;return{id:'plan'};}return read(url,options);};location.assign=()=>{};
   const view=createBatchViews(f.ui);t.after(()=>view.clear());await view.view(f.root);const form=f.root.querySelector('form');
-  assert.equal(form.elements.artEnabled.value,'off');form.elements.artEnabled.value='on';form.elements.artEnabled.listeners.change();assert.equal(saved,undefined);
+  assert.equal(form.elements.artEnabled,undefined);assert.match(text(form),/图片由你手动生成/);assert.equal(saved,undefined);
   await form.work({title:'课程',pages:'1-4',minutes:'10',artEnabled:'on',artStyleId:'soft-watercolor-v1',artAvatarKB:'15',artBackgroundKB:'250'});
   assert.equal(saved,undefined);await walk(f.root).find(n=>n.tagName==='FORM'&&text(n).includes('确认并开始分析')).work();
-  assert.deepEqual(saved.artSettings,{enabled:true,styleId:'soft-watercolor-v1',limits:{avatarKB:15,backgroundKB:250}});
+  assert.deepEqual(saved.artSettings,{enabled:false,styleId:'soft-watercolor-v1',limits:{avatarKB:15,backgroundKB:250}});
 });
 
 test('课程详情补设图片只更新课程设置，不重新分析或创建课时批次',async t=>{
@@ -528,9 +529,9 @@ test('课程详情补设图片只更新课程设置，不重新分析或创建�
   const f=fixture(t,{path:'/admin',search:'?view=authoring&batchPlan=plan',respond:()=>plan});document.body=f.root;
   const writes=[],read=f.ui.api;f.ui.api=async(url,options={})=>{if(options.method==='PUT'){writes.push({url,body:options.body});plan.artSettings={...artSettings,...options.body,version:2};return plan.artSettings;}return read(url,options);};
   const view=createBatchViews(f.ui);t.after(()=>view.clear());await view.view(f.root);assert.equal(writes.length,0);
-  const host=f.root.querySelector('.curriculum-settings');assert.match(text(host),/未启用自动配图/);await walk(host).find(n=>n.tagName==='BUTTON'&&text(n)==='课程图片设置').click();
+  const host=f.root.querySelector('.curriculum-settings');assert.match(text(host),/手动生成图片/);await walk(host).find(n=>n.tagName==='BUTTON'&&text(n)==='课程图片设置').click();
   const editor=host.querySelector('form');await editor.work({artEnabled:'on',artStyleId:'clean-cartoon-v1',artAvatarKB:'15',artBackgroundKB:'200'});
-  assert.equal(writes.length,1);assert.equal(writes[0].url,'/api/platform/authoring-batches/plans/plan/art-settings');assert.equal(writes[0].body.version,1);assert.equal(writes[0].body.enabled,true);assert.match(text(host),/已启用自动配图/);
+  assert.equal(writes.length,1);assert.equal(writes[0].url,'/api/platform/authoring-batches/plans/plan/art-settings');assert.equal(writes[0].body.version,1);assert.equal(writes[0].body.enabled,false);assert.match(text(host),/手动生成图片/);
 });
 
 test('批次页专注制作进度，不提供整课图片配置表单',async t=>{

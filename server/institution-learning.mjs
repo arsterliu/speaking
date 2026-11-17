@@ -1,4 +1,5 @@
 import {completionEvidence as projectCompletion} from './practice-results.mjs';
+import {learningTaskComplete,learningSessionStatus} from './learning-completion.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { createTenantService } from './tenant-service.mjs';
 import { createTeachingService } from './teaching-service.mjs';
@@ -11,6 +12,7 @@ import { within, learningId, restoreCurriculum } from './learning-catalog.mjs';
 import { reserveService, beginUsage, finishUsage } from './service-usage.mjs';
 import { createInstitutionPronunciation, automaticAssessmentReference } from './institution-pronunciation.mjs';
 import { readFeedback } from './learning-feedback.mjs';
+import {lessonReview} from './lesson-review.mjs';
 import { capturePracticeContext, prepareRehearsal } from './learning-rehearsal.mjs';
 import { activityAssignment,readTaskActivities,taskProgress,publicationAvailability,taskNotice } from './learning-activities.mjs';
 import { assertPublicationUsable } from './course-publication.mjs';
@@ -21,7 +23,10 @@ import { practiceSessionView as publicView,practiceRoleCast } from './practice-s
 import {artContains} from './course-art-manifest.mjs';
 import {teachingProgress} from '../public/course-structure.js';
 import {savedReview} from '../public/learning-review.js';
-export function createInstitutionLearning(database,{enabled=false,preview=false,config=loadConfig(),providerFactory,fixedMedia=new Map(),courseMedia=new Map(),now=Date.now,pronunciation={}}={}) {
+import {createFixedSpeechCache} from './fixed-speech-cache.mjs';
+import {createTranscriptProgress,pendingTranscript} from './transcript-progress.mjs';
+export function createInstitutionLearning(database,{enabled=false,preview=false,config=loadConfig(),providerFactory,fixedMedia=new Map(),courseMedia=new Map(),now=Date.now,pronunciation={},speechCache}={}) {
+  const fixedSpeechCache=speechCache??(!providerFactory?createFixedSpeechCache():null),publishTranscript=createTranscriptProgress(database,'learning');
   const running=new Map(),budget={used:0};
   const transaction=work=>database.transaction(work);
   const teaching=tx=>createTeachingService(within(tx),{now});
@@ -43,7 +48,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
   }
   async function task(tx,p,taskId,write=false,activityId,checkPublication=true) {
     const who=await principal(tx,p,write);
-    const row=(await tx.query(`SELECT t.*,v.definition,v.engine_version,v.course_key,v.metadata,g.status AS grant_status,c.status AS class_status,
+    const row=(await tx.query(`SELECT t.*,r.active AS recipient_active,v.definition,v.engine_version,v.course_key,v.metadata,g.status AS grant_status,c.status AS class_status,
       e.status AS enrollment_status FROM speaking.learning_tasks t JOIN speaking.task_recipients r ON r.tenant_id=t.tenant_id AND r.task_id=t.id
       JOIN speaking.course_versions v ON v.id=t.version_id JOIN speaking.tenant_courses g ON g.tenant_id=t.tenant_id AND g.version_id=t.version_id
       JOIN speaking.classes c ON c.tenant_id=t.tenant_id AND c.id=t.class_id LEFT JOIN speaking.class_enrollments e ON e.tenant_id=t.tenant_id AND e.class_id=t.class_id AND e.membership_id=r.student_id
@@ -51,7 +56,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
     requireValue(row && (!who.classId || who.classId===row.class_id),'TASK_NOT_FOUND','练习不存在或未布置给你。',404);
     if(write) {
       requireValue(enabled,'LEARNING_NOT_OPEN','口语练习正在准备，请联系老师。',503);
-      requireValue(row.status==='active' && row.grant_status==='active' && row.class_status==='active' && row.enrollment_status==='active' && (!row.due_at || new Date(row.due_at).getTime()>now()),'TASK_UNAVAILABLE','任务已结束或暂不可练习，已有记录保留。',403);
+      requireValue(row.recipient_active && row.status==='active' && row.grant_status==='active' && row.class_status==='active' && row.enrollment_status==='active' && (!row.due_at || new Date(row.due_at).getTime()>now()),'TASK_UNAVAILABLE','任务已结束或暂不可练习，已有记录保留。',403);
       requireValue((await tx.query('SELECT id FROM speaking.service_periods WHERE tenant_id=$1 AND enabled=true AND starts_at<=$2 AND ends_at>$2',[p.tenantId,new Date(now())])).rows.length,'SERVICE_ALLOWANCE','练习服务暂不可用，请联系老师。',403);
     }
     return activityAssignment(tx,{...row,student_id:who.studentId},activityId,{write:write&&checkPublication,continuation:true});
@@ -69,6 +74,8 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
     requireValue(!row.content_deleted_at,'LEARNING_CONTENT_DELETED','这次练习的内容已清除，请重新开始练习。',410);
     requireValue(row.public_view,'SESSION_PENDING','练习尚未准备完成，请稍后刷新。',409);
     const result=clone(row.public_view);
+    if(!result.rehearsal&&row.status==='completed')result.taskComplete=learningTaskComplete(result,row.status);
+    delete result.pendingTranscript;
     if(result.status==='active' && result.expiresAt<=now()) {result.status='stopped';result.response.audioUrl=null;}
     if(row.lease_id && new Date(row.lease_until).getTime()>now()) result.busy=true;
     return result;
@@ -95,7 +102,8 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
     for(const score of scores)score.canRehearse&&=availability.canStart;
     const state=row.state,completionEvidence=goals?projectCompletion(state,goals):undefined;
     const spoken=output.outcome?.spoken??0;
-    return {...output,taskProgress:progress,availability,taskDueAt:row.due_at,notice:await taskNotice(tx,row.tenant_id,row.task_id),completionEvidence,feedbackCoverage:{spoken,obtained:scores.filter(s=>s.status==='succeeded').length,pending:scores.filter(s=>s.status==='pending').length,unavailable:scores.filter(s=>!['pending','succeeded'].includes(s.status)).length,notSent:Math.max(0,spoken-scores.length)},stepLabels,currentStep,feedbackAvailable:feedback.available(),latestRecording:attempt?{attemptId:attempt.id,text:attempt.transcript}:null,feedback:scores};
+    const result={...output,taskProgress:progress,availability,taskDueAt:row.due_at,notice:await taskNotice(tx,row.tenant_id,row.task_id),completionEvidence,feedbackCoverage:{spoken,obtained:scores.filter(s=>s.status==='succeeded').length,pending:scores.filter(s=>s.status==='pending').length,unavailable:scores.filter(s=>!['pending','succeeded'].includes(s.status)).length,notSent:Math.max(0,spoken-scores.length)},stepLabels,currentStep,feedbackAvailable:feedback.available(),latestRecording:attempt?{attemptId:attempt.id,text:attempt.transcript}:null,feedback:scores};
+    return {...result,learningReview:lessonReview(row,scores,result)};
   }
   async function execute(p,row,operation,input,lease,externalSignal) {
     const controller=new AbortController();running.set(row.id,controller);
@@ -125,7 +133,8 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
       await authorize();args[1]=AbortSignal.any([signal,...(args[1] instanceof AbortSignal?[args[1]]:[])]);
       const result=await value.apply(target,args);await authorize();return result;
     };}});
-    const engine=createEngine({store,now,newSessionId:()=>row.id,config:runtimeConfig,providerFactory:()=>guarded,fixedMedia,courseMedia,courses:{get:id=>id===adapter.course.id?adapter:undefined,list:()=>[]}});
+    const engine=createEngine({store,now,newSessionId:()=>row.id,config:runtimeConfig,providerFactory:()=>guarded,fixedMedia,courseMedia,courses:{get:id=>id===adapter.course.id?adapter:undefined,list:()=>[]},
+      fixedSpeechCache,speechCacheScope:`${p.tenantId}:${row.version_id}:${row.activity_id}`,onTranscript:async value=>{await authorize();await publishTranscript(row.id,lease,value);}});
       await authorize();
       let value=operation==='start'?await engine.createSession(row.student_id,{courseId:adapter.course.id,provider:preview?'demo':'live',mode:'fixed',roleId:row.state?.learnerRoleId??input.roleId},{requireSpeech:!preview,classroom:true,speech}):await engine[operation](row.student_id,row.id,input);
       await authorize();const state=store.get(row.id);state.speech=speech;
@@ -151,6 +160,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
       // from the immutable source package so reports retain teaching stages.
       const output=publicView(value,row,row.definition.kind==='fruit'?null:JSON.parse(row.definition.packageSource));
       if(row.publication_id)output.taskComplete=!state.rehearsal&&state.status==='completed'&&!(state.skipped??[]).length&&adapter.definition.tasks.flatMap(t=>t.goals).every(g=>state.completedGoals.includes(g.id));
+      else if(state.status==='completed')output.taskComplete=learningTaskComplete(output,state.status);
       if(output.taskComplete)output.completedAt=new Date(now()).toISOString();
       if(row.publication_id)output.completionEvidence=projectCompletion(state,adapter.definition.tasks.flatMap(t=>t.goals));
       let media;
@@ -177,7 +187,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
       // The request reservation survives failure. Never replay uncertain external calls.
       await transaction(async tx=>{
         await tx.query("UPDATE speaking.learning_requests SET status='unknown' WHERE tenant_id=$1 AND session_id=$2 AND request_id=$3 AND status='pending'",[p.tenantId,row.id,input.requestId]);
-        await tx.query(`UPDATE speaking.learning_sessions SET lease_id=NULL,lease_until=NULL,status=CASE WHEN status='starting' THEN 'failed' ELSE status END WHERE tenant_id=$1 AND id=$2 AND lease_id=$3`,[p.tenantId,row.id,lease]);
+        await tx.query(`UPDATE speaking.learning_sessions SET public_view=public_view-'pendingTranscript',lease_id=NULL,lease_until=NULL,status=CASE WHEN status='starting' THEN 'failed' ELSE status END WHERE tenant_id=$1 AND id=$2 AND lease_id=$3`,[p.tenantId,row.id,lease]);
         if(operation==='start')await tx.query("UPDATE speaking.service_reservations SET status='unknown' WHERE tenant_id=$1 AND kind='practice' AND operation_key=$2",[p.tenantId,row.id]);
       });
       throw fault('LEARNING_INTERRUPTED','本次操作未完成，已保存的进度保留。请刷新查看；不会自动重发录音。',409);
@@ -186,7 +196,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
   return {
     async list(p) {return transaction(async tx=>{
       const who=await principal(tx,p);
-      const tasks=(await tx.query(`SELECT t.id,t.title,t.status,t.publication_id,t.due_at AS "dueAt",t.class_id AS "classId",COALESCE(t.assignment_snapshot->>'courseTitle',v.metadata->>'title') AS "courseTitle",c.name AS "className",g.status AS "courseStatus",c.status AS "classStatus",e.status AS "enrollmentStatus" FROM speaking.learning_tasks t
+      const tasks=(await tx.query(`SELECT t.id,t.title,t.note,r.active AS "recipientActive",t.status,t.publication_id,t.due_at AS "dueAt",t.class_id AS "classId",COALESCE(t.assignment_snapshot->>'courseTitle',v.metadata->>'title') AS "courseTitle",c.name AS "className",g.status AS "courseStatus",c.status AS "classStatus",e.status AS "enrollmentStatus" FROM speaking.learning_tasks t
         JOIN speaking.task_recipients r ON r.tenant_id=t.tenant_id AND r.task_id=t.id JOIN speaking.course_versions v ON v.id=t.version_id
         JOIN speaking.tenant_courses g ON g.tenant_id=t.tenant_id AND g.version_id=t.version_id JOIN speaking.classes c ON c.tenant_id=t.tenant_id AND c.id=t.class_id
         LEFT JOIN speaking.class_enrollments e ON e.tenant_id=t.tenant_id AND e.class_id=t.class_id AND e.membership_id=r.student_id
@@ -194,7 +204,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
       const records=(await tx.query(`SELECT id,activity_id,task_id AS "taskId",public_view,started_at AS "startedAt",status FROM speaking.learning_sessions WHERE tenant_id=$1 AND student_id=$2 AND content_deleted_at IS NULL AND ($3::uuid IS NULL OR class_id=$3) ORDER BY started_at DESC,id DESC`,[p.tenantId,who.studentId,who.classId ?? null])).rows;
       const assessments=records.length?(await tx.query("SELECT session_id,result->'words' AS words FROM speaking.learning_assessments WHERE tenant_id=$1 AND session_id=ANY($2::uuid[]) AND status='succeeded' ORDER BY created_at",[p.tenantId,records.map(r=>r.id)])).rows:[];
       for(const t of tasks){t.progress=taskProgress(await readTaskActivities(tx,p.tenantId,t.id),records.filter(r=>r.taskId===t.id),now());t.availability=await publicationAvailability(tx,t.publication_id,p.tenantId);t.notice=await taskNotice(tx,p.tenantId,t.id);delete t.publication_id;}
-      return {enabled,preview,tasks,records:records.map(r=>({id:r.id,activityId:r.activity_id,taskId:r.taskId,startedAt:r.startedAt,status:r.status==='completed'&&r.public_view?.taskComplete===false&&!r.public_view?.rehearsal?'ended':r.public_view && r.public_view.status==='active' && r.public_view.expiresAt<=now()?'stopped':r.status,outcome:r.public_view?.outcome,rehearsal:!!r.public_view?.rehearsal,review:savedReview({...r.public_view,feedback:assessments.filter(a=>a.session_id===r.id).map(a=>({status:'succeeded',words:a.words}))})}))};
+      return {enabled,preview,recordingAllowed:p.actorId?(await teaching(tx).myLearning(p.actorId,p.tenantId)).student.authorization.allowed:true,tasks,records:records.map(r=>({id:r.id,activityId:r.activity_id,taskId:r.taskId,startedAt:r.startedAt,status:learningSessionStatus(r.public_view,r.status,now()),outcome:r.public_view?.outcome,rehearsal:!!r.public_view?.rehearsal,review:savedReview({...r.public_view,feedback:assessments.filter(a=>a.session_id===r.id).map(a=>({status:'succeeded',words:a.words}))})}))};
     });},
     async get(p,id) {return transaction(async tx=>detail(tx,await session(tx,p,id)));},
     async authorizeArt(p,resource,id,assetId){return transaction(async tx=>{
@@ -210,7 +220,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
     async assess(p,id,input,signal) {return feedback.assess(p,id,input,signal);},
     async drainFeedback(){await feedback.drain();},
     async close(){for(const controller of running.values())controller.abort();await feedback.close();},
-    async access(p,id) {return transaction(async tx=>{const row=await session(tx,p,id,true);requireValue(row.status==='active'&&row.public_view?.expiresAt>now(),'SESSION_ENDED','本次练习已结束。',409);return {ok:true};});},
+    async access(p,id) {return transaction(async tx=>{const row=await session(tx,p,id,true);requireValue(row.status==='active'&&row.public_view?.expiresAt>now(),'SESSION_ENDED','本次练习已结束。',409);return {ok:true,...(pendingTranscript(row,now())?{pendingTranscript:pendingTranscript(row,now())}:{})};});},
     async start(p,input,signal) {
       requireValue(input&&Object.keys(input).every(key=>['taskId','activityId','requestId','retry','roleId'].includes(key)),'INVALID_INPUT','包含不允许的字段。');
       if(input.retry){requireValue(Object.keys(input.retry).length===2&&Object.keys(input.retry).every(key=>['sessionId','attemptId'].includes(key)),'INVALID_INPUT','请选择原练习中的一句话。');learningId(input.retry.sessionId);learningId(input.retry.attemptId);}
@@ -222,7 +232,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
         if(root.forRole)root.forRole(roleId);
         requireValue(!source||source.activity_id===assignment.activity_id&&source.task_id===input.taskId,'REHEARSAL_UNAVAILABLE','请选择当前活动中的一句话。',409);
         const prior=(await tx.query('SELECT * FROM speaking.learning_sessions WHERE tenant_id=$1 AND student_id=$2 AND start_request=$3',[p.tenantId,assignment.student_id,input.requestId])).rows[0];
-        if(prior) {requireValue(prior.task_id===input.taskId&&prior.activity_id===assignment.activity_id&&(!root.forRole||prior.state?.learnerRoleId===roleId)&&(prior.state?.rehearsal?.sourceSessionId??null)===(input.retry?.sessionId??null)&&(prior.state?.rehearsal?.sourceAttemptId??null)===(input.retry?.attemptId??null),'REQUEST_CONFLICT','操作编号已用于其他任务或角色。',409);if(assignment.publication_id)await assertPublicationUsable(tx,assignment.publication_id,p.tenantId,{continuation:true});return {result:visible(prior)};}
+        if(prior) {requireValue(prior.task_id===input.taskId&&prior.activity_id===assignment.activity_id&&(!root.forRole||prior.state?.learnerRoleId===roleId)&&(prior.state?.rehearsal?.sourceSessionId??null)===(input.retry?.sessionId??null)&&(prior.state?.rehearsal?.sourceAttemptId??null)===(input.retry?.attemptId??null),'REQUEST_CONFLICT','操作编号已用于其他任务或角色。',409);if(assignment.publication_id)await assertPublicationUsable(tx,assignment.publication_id,p.tenantId,{continuation:true});return {result:await detail(tx,{...assignment,...prior})};}
         let rehearsalSeed;
         if(input.retry){
           requireValue(source.task_id===input.taskId,'REHEARSAL_UNAVAILABLE','请选择当前任务中的一句话。',409);
@@ -234,7 +244,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
           requireValue(!root.forRole||active.state?.learnerRoleId===roleId,'PRACTICE_IN_PROGRESS','另一个角色的练习还未结束，请先继续或结束原练习。',409);
           requireValue(!input.retry||active.state?.rehearsal?.sourceSessionId===input.retry.sessionId&&active.state?.rehearsal?.sourceAttemptId===input.retry.attemptId,'PRACTICE_IN_PROGRESS','还有一段练习未结束，请先返回任务继续或结束它。',409);
           if(assignment.publication_id)await assertPublicationUsable(tx,assignment.publication_id,p.tenantId,{continuation:true});
-          return {result:visible(active)};
+          return {result:await detail(tx,{...assignment,...active})};
         }
         if(active) await tx.query("UPDATE speaking.learning_sessions SET status='stopped',lease_id=NULL,lease_until=NULL WHERE id=$1",[active.id]);
         if(assignment.publication_id){
@@ -258,7 +268,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
       const reserved=await transaction(async tx=>{
         const row=await session(tx,p,id,true);
         const prior=(await tx.query('SELECT * FROM speaking.learning_requests WHERE tenant_id=$1 AND session_id=$2 AND request_id=$3',[p.tenantId,id,input.requestId])).rows[0];
-        if(prior) {requireValue(prior.fingerprint===fingerprint,'REQUEST_CONFLICT','操作编号与原内容不一致。',409);requireValue(prior.status==='completed','REQUEST_UNCERTAIN','这次操作尚未确认完成，请刷新查看进度，不会自动重试。',409);return {result:visible(row)};}
+        if(prior) {requireValue(prior.fingerprint===fingerprint,'REQUEST_CONFLICT','操作编号与原内容不一致。',409);requireValue(prior.status==='completed','REQUEST_UNCERTAIN','这次操作尚未确认完成，请刷新查看进度，不会自动重试。',409);return {result:await detail(tx,row)};}
         requireValue(row.status==='active' && row.public_view.expiresAt>now(),'SESSION_ENDED','本次练习已结束，请查看记录。',409);
         requireValue(row.revision===input.revision,'STALE_TURN','另一页面已更新练习，请刷新查看。',409);
         requireValue(!row.lease_id || new Date(row.lease_until).getTime()<=now(),'SESSION_BUSY','正在处理上一句话，请稍候。',409);

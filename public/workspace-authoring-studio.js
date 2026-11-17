@@ -153,19 +153,21 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     }
     const controls=reviewControls??records.find(n=>n.id==='course-submit-review');
     let reviewLoaded=false,reviewLoading=false;
-    const reviewContent=el('div',{class:'studio-review-evidence'});if(controls)reviewHost.append(controls);reviewHost.append(reviewContent);
+    const reviewContent=el('div',{class:'studio-review-evidence',tabindex:'-1','aria-label':'审核与发布详情'});if(controls)reviewHost.append(controls);reviewHost.append(reviewContent);
     const reviewButton=button('审核与发布',async()=>{artHost.hidden=true;editor.hidden=true;source.hidden=true;reviewHost.hidden=false;if(review&&!reviewLoaded&&!reviewLoading){reviewLoading=true;reviewContent.replaceChildren(p('正在读取审核信息…','form-note'));try{reviewContent.replaceChildren();await review(reviewContent);reviewLoaded=true;}catch(error){reviewContent.replaceChildren(p(error.message,'error'),button('重新读取审核信息',()=>reviewButton.click(),'secondary'));}finally{reviewLoading=false;}}},'secondary');
     reviewButton.dataset.studioReview='true';
     if(!review&&!controls){reviewButton.disabled=true;reviewButton.title='课程工作稿生成后可审核与发布';}
     const toolbar=el('div',{class:'studio-toolbar'},status,el('div',{class:'actions'},...(art?[button('插画与头像',async()=>{editor.hidden=true;source.hidden=true;reviewHost.hidden=true;artHost.hidden=false;await art(artHost);},'secondary')]:[]),reviewButton,...(preview?[button('学生体验',()=>preview(activities[selections.get(key)??0]),'')]:[])));
     let flow;const flowButtons=[];
-    const nextStep=button('下一步：配图与声音',()=>{const target=workflowStage===0?1:3;if(target===3){setStage(3);return reviewButton.click();}setStage(target);},'primary');
+    const nextStep=button('下一步：配图与声音',()=>{const target=['pending','approved','published'].includes(workflow?.key)?3:workflowStage===0?1:3;if(target===3){setStage(3);return reviewButton.click();}setStage(target);},'primary');
     const actionBar=el('div',{class:'studio-actionbar','aria-label':'课时制作操作'},...(revisionForm?[button('修改课时',()=>{compose.open=true;revisionForm.scrollIntoView({block:'nearest'});revisionForm.querySelector('textarea')?.focus();},'secondary')]:[]),nextStep);
     function setStage(stage){
+      root.dataset.workflowStage=String(stage);
       workflowStage=stage;root.classList.toggle('is-art-step',stage===1);if(artStep)artStep.hidden=stage!==1;
       root.classList.toggle('studio-focus-stage',!!artStep&&stage!==0);left.hidden=!!artStep&&stage!==0;
-      nextStep.hidden=!artStep||!(stage===0||stage===2&&workflow?.verification?.ready);
-      nextStep.textContent=stage===0?'下一步：配图与声音':'核对并提交审核';
+      const reviewPhase=['pending','approved','published'].includes(workflow?.key);
+      nextStep.hidden=!artStep||(reviewPhase?stage===3:!(stage===0||stage===2&&workflow?.verification?.ready));
+      nextStep.textContent=reviewPhase?({pending:'查看审核进度',approved:'查看发布条件',published:'查看发布记录'}[workflow.key]):stage===0?'下一步：配图与声音':'核对并提交审核';
       actionBar.hidden=!revisionForm&&nextStep.hidden;
       if(previewStep)previewStep.hidden=stage!==2;
       if(artStep||previewStep){editor.hidden=stage!==0;source.hidden=true;artHost.hidden=true;reviewHost.hidden=stage!==3;}
@@ -205,7 +207,7 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     }
     restoring=false;setStage(workflowStage);updateLinks();navigation.restoreScroll();
     if(workflowStage===3&&(review||controls))void reviewButton.click();
-    return{setStage,showReview:()=>{setStage(3);return reviewButton.click();},updateWorkflow(value){workflow=value;const suffix=(subtitle??'').split(' · ').slice(2).join(' · ');header.querySelector('.studio-course-identity>.form-note').textContent=`工作稿 ${value.revision??''} · ${value.label}${suffix?' · '+suffix:''}`;setStage(workflowStage);},showTeachingActivity(activityId,stageId){const index=activities.findIndex(a=>a.id===activityId);if(index<0)return;choose(index);setStage(0);showActivity(index,stageId);const target=[...cards[index].querySelectorAll('.scene-stage')].find(n=>n.getAttribute('data-teaching-activity')===stageId);target?.scrollIntoView({block:'start'});target?.focus({preventScroll:true});},updateArtReady(ready){artReady=ready;if(workflow?.steps?.[1])workflow.steps[1].complete=ready;if(flowButtons[2]){flowButtons[2].disabled=!ready;flowButtons[2].title=ready?'进入正式预演':'请先确认配图，或明确选择本课暂不配图。';}setStage(workflowStage);},get activity(){return activities[selections.get(key)??0];}};
+    return{setStage,showReview:()=>{setStage(3);reviewButton.click();reviewContent.scrollIntoView({block:'start'});reviewContent.focus({preventScroll:true});},updateWorkflow(value){workflow=value;const suffix=(subtitle??'').split(' · ').slice(2).join(' · ');header.querySelector('.studio-course-identity>.form-note').textContent=`工作稿 ${value.revision??''} · ${value.label}${suffix?' · '+suffix:''}`;setStage(workflowStage);},showTeachingActivity(activityId,stageId){const index=activities.findIndex(a=>a.id===activityId);if(index<0)return;choose(index);setStage(0);showActivity(index,stageId);const target=[...cards[index].querySelectorAll('.scene-stage')].find(n=>n.getAttribute('data-teaching-activity')===stageId);target?.scrollIntoView({block:'start'});target?.focus({preventScroll:true});},updateArtReady(ready){artReady=ready;if(workflow?.steps?.[1])workflow.steps[1].complete=ready;if(flowButtons[2]){flowButtons[2].disabled=!ready;flowButtons[2].title=ready?'进入正式预演':'请先确认配图，或明确选择本课暂不配图。';}setStage(workflowStage);},get activity(){return activities[selections.get(key)??0];}};
   }
   return {mount,clear(){closeNavigation();closeNavigation=()=>{};}};
 }

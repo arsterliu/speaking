@@ -87,11 +87,11 @@ function progressFixture(t){
   return{state,host,timers,get reads(){return reads;},respond:fn=>{respond=fn;},mount:async()=>{cleanup=await views.mount(host,'/art');},tick:async()=>{assert.equal(timers.size,1);const[id,{run}]=timers.entries().next().value;timers.delete(id);await run();}};
 }
 
-test('自动配图尚未排队也会发现后续任务和候选，协作教师只看到可操作入口',async t=>{
-  const f=progressFixture(t);await f.mount();assert.equal(f.reads,1);assert.equal(f.timers.size,1);
+test('缺少图片不轮询等待自动任务，手动任务仍刷新至完成，协作教师只看到可操作入口',async t=>{
+  const f=progressFixture(t);await f.mount();assert.equal(f.reads,1);assert.equal(f.timers.size,0);
   assert.equal(f.host.querySelector('a'),null);assert.match(f.host.textContent,/课程创建者或机构管理员/);
   assert.ok(f.host.querySelectorAll('button').some(b=>b.textContent==='生成图片'));
-  f.state.slots[0].jobs=[{id:'job',status:'running'}];await f.tick();assert.match(f.host.textContent,/正在生成并压缩/);
+  f.state.slots[0].jobs=[{id:'job',status:'running'}];await f.mount();assert.equal(f.timers.size,1);assert.match(f.host.textContent,/正在生成并压缩/);
   f.state.slots[0].jobs=[{id:'job',status:'ready'}];f.state.slots[0].candidates=[{id:'candidate',bytes:1000,width:128,height:128}];await f.tick();
   assert.match(f.host.textContent,/采用这张/);assert.equal(f.timers.size,0);
 });
@@ -105,14 +105,14 @@ test('图片进度短暂失败后延迟恢复，隐藏面板暂停读取，离�
 });
 
 test('重新打开图片面板忽略旧请求的迟到响应，只保留一个刷新任务',async t=>{
-  const f=progressFixture(t);await f.mount();let release;f.respond(()=>new Promise(resolve=>{release=resolve;}));const pending=f.tick();
+  const f=progressFixture(t);f.state.slots[0].jobs=[{id:'job',status:'running'}];await f.mount();let release;f.respond(()=>new Promise(resolve=>{release=resolve;}));const pending=f.tick();
   f.respond(null);f.state.revision=2;f.state.slots[0].title='新课程人物';await f.mount();assert.equal(f.timers.size,1);
   release({...structuredClone(f.state),revision:1,slots:[{...f.state.slots[0],title:'旧课程人物'}]});await pending;
   assert.match(f.host.textContent,/新课程人物/);assert.doesNotMatch(f.host.textContent,/旧课程人物/);assert.equal(f.timers.size,1);
 });
 
 test('已失去课程访问权限时停止刷新并显示具体原因',async t=>{
-  const f=progressFixture(t);await f.mount();f.respond(()=>{throw Object.assign(Error('课程不存在或无权查看。'),{status:404});});await f.tick();
+  const f=progressFixture(t);f.state.slots[0].jobs=[{id:'job',status:'running'}];await f.mount();f.respond(()=>{throw Object.assign(Error('课程不存在或无权查看。'),{status:404});});await f.tick();
   assert.equal(f.timers.size,0);assert.match(f.host.textContent,/课程不存在或无权查看/);
 });
 

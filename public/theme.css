@@ -72,7 +72,7 @@ input,select,textarea { color: var(--text); background: var(--surface); border-c
 .course-english { color: var(--text); font-family: var(--font-ui); }
 .course-row { background: var(--surface); border-color: var(--line); border-radius: var(--radius-panel); }
 
-/* The studio keeps the approved three-column composition. */
+/* Studio surface styling; column geometry belongs to workspace.css. */
 .studio-shell { background: var(--page-bg); }
 .studio-header,.studio-toolbar { background: var(--surface); }
 .studio-header h1 { font-size: 1.25rem; font-weight: 500; }
@@ -143,8 +143,6 @@ body[data-surface="practice"] .task-context-card,body[data-surface="practice"] .
 body[data-surface="practice"] .conversation-user { background: var(--surface-tint); }
 body[data-surface="practice"] .record-button:not(.recording) { background: var(--green); box-shadow: var(--shadow-action); }
 
-@media(min-width:851px){.studio-layout{grid-template-columns:180px minmax(0,1fr) 310px}}
-@media(min-width:1600px){.studio-layout{grid-template-columns:220px minmax(0,1fr) 350px}}
 @media(max-width:1100px){.studio-canvas{margin:16px;padding:22px 18px}}
 @media(max-width:850px){.studio-assistant{border-left:0;border-top:1px solid var(--line)}}
 @media(max-width:700px){.practice-rail{background:var(--surface-soft)}.practice-steps .current-step>div{background:transparent}.partner-message,.default-scene .partner-message{border-radius:24px 24px 24px 6px}.auth-card{border-radius:14px}}

@@ -1,7 +1,17 @@
 import { fault } from './errors.mjs';
 
+// These labels describe the whole utterance, not per-goal completion. Help,
+// stop and safety remain separate control actions and cannot complete goals.
+export const oralContentIntents = Object.freeze(['answer', 'question', 'uncertain', 'out_of_scope']);
+
 const evidenceWords = text => String(text).replaceAll('’', "'").toLowerCase().match(/[a-z]+(?:'[a-z]+)?/g) ?? [];
 const normalizedEvidence = text => evidenceWords(text).join(' ');
+
+// Question and request overlap for partner-directed elicitation ("May I…?",
+// "Please tell me…"). In scenes, full meaning and role checks must also pass;
+// narrative descriptions and proposals are not interchangeable with them.
+const matchesSpeechAct = (expected, actual, context) => expected === actual
+  || context.sceneMode && ['request', 'question'].includes(expected) && ['request', 'question'].includes(actual);
 
 // A configured elliptical choice question is already valid curriculum content.
 // Match the entire utterance, not keywords, and only for the current scene goal.
@@ -38,7 +48,7 @@ export function verifyOralEvidence(result, { text, context }) {
     }
     if (!goal || offset < 0) return reject('ungrounded');
     if (!['request', 'proposal', 'question', 'description'].includes(evidence.speechAct)
-      || goal.expectedIntent === 'question' && evidence.speechAct !== 'question') return reject('speech_act');
+      || goal.expectedIntent === 'question' && !matchesSpeechAct('question', evidence.speechAct, context)) return reject('speech_act');
     const start = tokens[offset].index;
     const end = tokens[offset + quotedWords.length - 1].index + tokens[offset + quotedWords.length - 1][0].length;
     const prefix = latest.slice(0, start);
@@ -46,7 +56,7 @@ export function verifyOralEvidence(result, { text, context }) {
     const clause = prefix.split(/[.!?;\n]/u).at(-1) + latest.slice(start, end) + suffix.split(/[.!?;\n]/u)[0];
     const check = goal.completionCheck;
     if(context.sceneMode&&(evidence.meaningComplete!==true||evidence.rolesConsistent!==true))return reject('unconfirmed_meaning');
-    if (check && evidence.speechAct !== check.speechAct) return reject('speech_act');
+    if (check && !matchesSpeechAct(check.speechAct, evidence.speechAct, context)) return reject('speech_act');
     if (check && /\b(?:no|not|never|cannot|\w+n't)\b/iu.test(clause)) return reject('negated');
     const continuation = context.pendingGoalId === goal.id && (goal.clarification?.continuationRules ?? [])
       .some(rule => rule.exact && normalizedEvidence(latest) === normalizedEvidence(rule.exact));
@@ -66,14 +76,6 @@ export function verifyOralEvidence(result, { text, context }) {
   return { ...result, ...(noGoalMeaning && result.meaningUnderstood === undefined ? { meaningUnderstood: true } : {}),
     intent: noGoalMeaning ? 'uncertain' : result.intent,
     goalIds, goalEvidence, targetExpression: goalEvidence.length > 0 && goalEvidence.every(evidence => evidence.targetExpression), rejectedEvidence };
-}
-
-export function normalizeInvitationIntent(result, context) {
-  if (context.taskType !== 'invite' || result.intent !== 'question') return result;
-  const ids = Array.isArray(result.goalIds) ? result.goalIds : Array.isArray(result.goalEvidence) ? result.goalEvidence.map(item => item?.goalId) : [];
-  const targets = [...ids, ...(typeof result.clarifyGoalId === 'string' ? [result.clarifyGoalId] : [])];
-  return targets.length && targets.every(id => context.goals.some(goal => goal.id === id && goal.expectedIntent === 'answer'))
-    ? { ...result, intent: 'answer' } : result;
 }
 
 export function suppressResolvedDestinationClarification(result, { text, context }) {

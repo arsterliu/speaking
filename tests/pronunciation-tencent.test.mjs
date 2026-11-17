@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { loadTencentConfig, assertTencentConfig, tencentIdentity, tencentSignedUrl, projectTencentResult, createTencentAssessor } from '../server/pronunciation-tencent.mjs';
+import { loadTencentConfig, assertTencentConfig, tencentIdentity, tencentSignedUrl, projectTencentResult, tencentResultDetails, createTencentAssessor } from '../server/pronunciation-tencent.mjs';
 import { loadAssessmentConfig, assessmentReservation, createAssessor } from '../server/pronunciation-provider.mjs';
 import { validateAssessmentResult } from '../server/pronunciation-assessment.mjs';
 
@@ -9,6 +9,28 @@ const config = loadTencentConfig({ TENCENT_SOE_APP_ID: '1234567890', TENCENT_SOE
 const raw = { PronAccuracy: 80, PronFluency: 0.9, PronCompletion: -1, Words: [
   { Word: 'Hello', MatchTag: 0, PronAccuracy: 75, MemBeginTime: -1, MemEndTime: -1, PhoneInfos: [] },
 ] };
+
+test('无效评测保留具体字段原因，诊断不包含原话且不能由返回对象伪造',()=>{
+  const cases=[
+    [{...raw,PronAccuracy:101},'sentence-score','PronAccuracy',101],
+    [{...raw,PronFluency:90},'sentence-fluency','PronFluency',90],
+    [{...raw,SentenceId:3},'sentence-id','SentenceId',3],
+    [{...raw,Words:[{...raw.Words[0],PronAccuracy:101}]},'word-score','PronAccuracy',101],
+    [{...raw,Words:[{...raw.Words[0],MemBeginTime:0,MemEndTime:3001}]},'word-timing-range','MemEndTime',3001],
+    [{...raw,Words:[{...raw.Words[0],Word:'private-transcript',MatchTag:99}]},'word-match-tag','MatchTag',99],
+  ];
+  for(const [response,code,field,value] of cases){
+    const result=projectTencentResult(response,3,{mode:'sentence'}),diagnostic=tencentResultDetails(result);
+    assert.equal(result.status,'unassessable');assert.equal(diagnostic.validationCode,code);
+    assert.equal(diagnostic.field,field);assert.equal(diagnostic.observedValue,value);
+    assert.equal(diagnostic.audioDurationMs,3000);assert.equal(diagnostic.wordCount,1);
+    assert.equal(JSON.stringify(diagnostic).includes('private-transcript'),false);
+    assert.equal(JSON.stringify(result).includes('validationCode'),false);
+    diagnostic.field='private';assert.equal(tencentResultDetails(result).field,field);
+    assert.equal(tencentResultDetails({...result,diagnostic}),null);
+  }
+  assert.equal(tencentResultDetails(projectTencentResult(raw,3)),null);
+});
 
 function socketFixture({ response = raw, acknowledge = true, handshake = { code: 0, voice_id: 'test', result: null }, behavior, failConstruct = false } = {}) {
   const state = { frames: [], timestamps: [], closed: 0, connections: 0, end: 0 };
@@ -114,6 +136,16 @@ test('自由说缺失词级时间、音素和错误类型保持缺失；流利�
   const positioned = projectTencentResult({ ...raw, Words: [{ ...raw.Words[0], MemBeginTime: 100, MemEndTime: 500 }] }, 3);
   assert.equal(positioned.segments[0].words[0].offset, 1000000);
   assert.equal(positioned.segments[0].words[0].duration, 4000000);
+});
+
+test('句子评测的官方未识别新增语音占位符不丢弃其余有效评分，不伪造成已识别词',()=>{
+  const insertion={Word:'*',MatchTag:1,PronAccuracy:-1,MemBeginTime:0,MemEndTime:100};
+  const result=projectTencentResult({...raw,SentenceId:0,Words:[insertion,...raw.Words]},3,{mode:'sentence'});
+  assert.equal(result.status,'assessed');assert.equal(result.segments[0].accuracy,80);
+  assert.deepEqual(result.segments[0].words.map(w=>w.word),['Hello']);
+  assert.equal(projectTencentResult({...raw,Words:[insertion]},3,{mode:'sentence'}).status,'unassessable');
+  assert.equal(projectTencentResult({...raw,Words:[{...insertion,MatchTag:0},...raw.Words]},3,{mode:'sentence'}).status,'unassessable');
+  assert.equal(projectTencentResult({...raw,Words:[insertion,...raw.Words]},3).status,'unassessable');
 });
 
 test('静音、异常分数、部分时间和标点不生成虚假零分', () => {

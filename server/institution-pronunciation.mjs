@@ -2,7 +2,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { normalizeAudio, inputAudioHash } from './audio.mjs';
 import { pcmFromWave, validateAssessmentResult } from './pronunciation-assessment.mjs';
-import { loadTencentConfig, assertTencentConfig, normalizeTencentReference, createTencentAssessor, tencentFailureDetails } from './pronunciation-tencent.mjs';
+import { loadTencentConfig, assertTencentConfig, normalizeTencentReference, createTencentAssessor, tencentFailureDetails, tencentResultDetails } from './pronunciation-tencent.mjs';
 import { creditReservation } from './pronunciation-cost.mjs';
 import { requireValue, fault } from './errors.mjs';
 import { reserveService, beginUsage, finishUsage } from './service-usage.mjs';
@@ -78,7 +78,7 @@ export function createInstitutionPronunciation(database,{session,now=Date.now,co
           if(validated.status==='assessed'&&validated.segments.length===1) {
             const segment=validated.segments[0];result={accuracy:segment.accuracy,fluency:segment.fluency,words:segment.words.map(w=>({word:w.word,accuracy:w.accuracy,review:w.accuracy!==null&&w.accuracy<60}))};status='succeeded';
           } else status='unassessable';
-          diagnostic={version:1,outcome:status,stage:'validation',reason:status==='succeeded'?'assessed':validated.issues[0]??'unexpected-result'};
+          diagnostic=tencentResultDetails(raw)??{version:1,outcome:status,stage:'validation',reason:status==='succeeded'?'assessed':validated.issues[0]??'unexpected-result'};
           phase='authorization';
           await database.transaction(async tx=>{await allowed(tx,p,id);signal.throwIfAborted();phase='persistence';await tx.query('UPDATE speaking.learning_assessments SET status=$3,result=$4::jsonb WHERE tenant_id=$1 AND id=$2',[p.tenantId,row.id,status,JSON.stringify(result)]);});
         } catch (error) {

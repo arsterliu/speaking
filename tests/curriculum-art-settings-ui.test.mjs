@@ -16,12 +16,12 @@ function fixture(t,{writable=true,failOnce=false}={}){
   return{main,calls,notices,launch,panels,get saved(){return saved;}};
 }
 
-test('在原页面打开整课设置，取消不写入，保存明确启用并回到原入口',async t=>{
+test('在原页面打开整课设置，取消不写入，保存画风不触发生图并回到原入口',async t=>{
   const f=fixture(t);await f.launch.click();let dialog=f.main.querySelector('dialog');assert.equal(dialog.open,true);assert.match(dialog.textContent,/做客课程.*所有课时共用.*留在当前页面/);assert.equal(f.calls.length,1);
   await walkView(dialog).find(n=>n.tagName==='BUTTON'&&n.textContent==='取消').click();assert.equal(f.main.querySelector('dialog'),null);assert.equal(f.calls.length,1);
-  await f.launch.click();dialog=f.main.querySelector('dialog');const mode=dialog.querySelector('[name=artEnabled]');mode.value='on';mode.dispatchEvent({type:'change'});assert.match(dialog.textContent,/自动补齐缺少的图片候选/);
+  await f.launch.click();dialog=f.main.querySelector('dialog');assert.equal(dialog.querySelector('[name=artEnabled]'),null);assert.match(dialog.textContent,/修改课程不会发起生图/);
   await dialog.querySelector('form').work({artEnabled:'on',artStyleId:'warm-storybook-v1',artAvatarKB:'20',artBackgroundKB:'300'});
-  const write=f.calls.find(c=>c.method==='PUT');assert.equal(write.url,'/api/org/alpha/authoring-batches/plans/plan/art-settings');assert.equal(write.body.version,7);assert.equal(write.body.enabled,true);assert.equal(f.saved,1);assert.equal(f.main.querySelector('dialog'),null);assert.equal(document.activeElement,f.launch);assert.match(f.notices[0],/已开启自动配图.*仍需确认采用/);
+  const write=f.calls.find(c=>c.method==='PUT');assert.equal(write.url,'/api/org/alpha/authoring-batches/plans/plan/art-settings');assert.equal(write.body.version,7);assert.equal(write.body.enabled,false);assert.equal(f.saved,1);assert.equal(f.main.querySelector('dialog'),null);assert.equal(document.activeElement,f.launch);assert.match(f.notices[0],/图片设置已保存/);
 });
 
 test('保存结果未返回时可用同一请求继续尝试，读取与取消不发起生成操作',async t=>{
@@ -38,5 +38,5 @@ test('只读课程不提供保存操作，离开页面会关闭侧栏',async t=>
 test('图片进度刷新替换了原入口按钮时，已打开的设置仍能正常保存',async t=>{
   const f=fixture(t);await f.launch.click();f.launch.remove();
   await f.main.querySelector('form').work({artEnabled:'off',artStyleId:'warm-storybook-v1',artAvatarKB:'20',artBackgroundKB:'300'});
-  assert.equal(f.saved,1);assert.equal(f.main.querySelector('dialog'),null);assert.match(f.notices[0],/已关闭自动配图/);
+  assert.equal(f.saved,1);assert.equal(f.main.querySelector('dialog'),null);assert.match(f.notices[0],/图片设置已保存/);
 });

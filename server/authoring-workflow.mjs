@@ -3,9 +3,10 @@ import { stableJson, validateUnderstanding, validateProposal, validateReview, pr
 import { assessReview } from './authoring-review-evidence.mjs';
 import { sceneRolePolicy } from './scene-roles.mjs';
 import {courseDialogueTraces} from './course-dialogue-checks.mjs';
+import {minimalRevisionPolicy} from './authoring-revision-policy.mjs';
 
 // Shared by real course production and the end-to-end connection test.
-export const authoringRules = sceneRolePolicy + `三个环节使用相同的课程规则：simulation 是已声明的教学模拟，不要求它出现在教材插图中，但不可冒充教材事实。demoRules 是有限文字模拟的匹配规则，demoFullRules 是完整表达匹配规则，二者不是正式学习评分标准；不把模拟规则缺少冠词、助动词等直接判作课程语言错误。正式完成条件须按目标含义、角色、意图及表达核对。关键词、句子开头、完整示范分别是同一目标的三级帮助；示范不能代替学生完成目标。词表包含学生和伙伴语言。正常、偏题/否定、求助样例须最少充分，不要求穷举所有说法。平台通用恢复话术不属于课程专属内容。复核只列影响使用的具体错误、矛盾或缺失，不因可选教学增强而否决。机器复核不是人工批准。humanReview 是人工接手时看到的复核意见快照，只供生成时结合 requirements.feedback 核实处理，不是已证实缺陷或通过证明。未核实意见先对照当前 existing 与来源，成立才修改；可选建议不是阻塞项。以最新方案和本轮核实结果为准，已修正的问题不再重复处理。`;
+export const authoringRules = sceneRolePolicy + minimalRevisionPolicy + `三个环节使用相同的课程规则：simulation 是已声明的教学模拟，不要求它出现在教材插图中，但不可冒充教材事实。demoRules 是有限文字模拟的匹配规则，demoFullRules 是完整表达匹配规则，二者不是正式学习评分标准；不把模拟规则缺少冠词、助动词等直接判作课程语言错误。正式完成条件须按目标含义、角色、意图及表达核对。关键词、句子开头、完整示范分别是同一目标的三级帮助；示范不能代替学生完成目标。词表包含学生和伙伴语言。正常、偏题/否定、求助样例须最少充分，不要求穷举所有说法。平台通用恢复话术不属于课程专属内容。复核只列影响使用的具体错误、矛盾或缺失，不因可选教学增强而否决。机器复核不是人工批准。humanReview 是人工接手时看到的复核意见快照，只供生成时结合 requirements.feedback 核实处理，不是已证实缺陷或通过证明。未核实意见先对照当前 existing 与来源，成立才修改；可选建议不是阻塞项。以最新方案和本轮核实结果为准，已修正的问题不再重复处理。`;
 
 export function workflowInput(source, requirements, outputs, stage, targetActivity) {
   const verifying=stage==='review'&&outputs.reviewVerification;

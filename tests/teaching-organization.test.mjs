@@ -19,7 +19,7 @@ test('I2 数据库可以增量升级到 I3，迁移重复执行不改库',async 
   assert.equal((await migrateDatabase(db,{directory})).version,2);
   await copyFile(new URL('../db/migrations/003_teaching_organization.sql',import.meta.url),join(directory,'003_teaching_organization.sql'));
   assert.deepEqual((await migrateDatabase(db,{directory})).applied,['003_teaching_organization.sql']);
-  assert.deepEqual((await migrateDatabase(db)).applied,['004_institution_learning.sql','005_learning_feedback_usage.sql','006_learning_retention.sql','007_guardian_links.sql','008_content_materials.sql','009_course_authoring.sql','010_course_publication.sql','011_learning_activities.sql','012_course_issues.sql','013_authoring_batches.sql','014_single_live_course.sql','015_authoring_tokens.sql','016_material_parse_progress.sql','017_material_course_preparation.sql','018_material_scope_review.sql','019_authoring_model_edits.sql','020_authoring_workflow.sql','021_authoring_curricula.sql','022_student_runtime_preview.sql','023_course_art.sql','024_course_art_styles.sql','025_curriculum_art.sql','026_authoring_model_services.sql','027_authoring_recovery.sql','028_course_voice_settings.sql']);
+  assert.deepEqual((await migrateDatabase(db)).applied,['004_institution_learning.sql','005_learning_feedback_usage.sql','006_learning_retention.sql','007_guardian_links.sql','008_content_materials.sql','009_course_authoring.sql','010_course_publication.sql','011_learning_activities.sql','012_course_issues.sql','013_authoring_batches.sql','014_single_live_course.sql','015_authoring_tokens.sql','016_material_parse_progress.sql','017_material_course_preparation.sql','018_material_scope_review.sql','019_authoring_model_edits.sql','020_authoring_workflow.sql','021_authoring_curricula.sql','022_student_runtime_preview.sql','023_course_art.sql','024_course_art_styles.sql','025_curriculum_art.sql','026_authoring_model_services.sql','027_authoring_recovery.sql','028_course_voice_settings.sql','029_course_material_use.sql','030_account_profiles.sql']);
   assert.deepEqual((await migrateDatabase(db)).applied,[]);
 });
 
@@ -143,36 +143,21 @@ test('I3 教学组织、逐学生授权及共享设备边界', async t => {
     assert.equal((await request(`/api/org/${alpha.id}/students`,login)).status,403);
     assert.equal((await request(`${prefix}/classes`,{...login,tenant:beta.id})).status,409);
     const target=`${prefix}/classes/${group.id}/station`,input={studentId:studentMember.id,confirmed:true};
-    assert.equal((await request(target,{...login,csrf:'wrong',method:'POST',body:input})).status,403);
+    assert.equal((await request(target,{...login,csrf:'wrong',method:'POST',body:input})).status,404);
     assert.equal((await request(target,{...login,origin:'https://other.invalid',method:'POST',body:input})).status,403);
-    assert.equal((await request(target,{...login,method:'POST',body:{studentId:studentMember.id}})).status,400);
+    assert.equal((await request(target,{...login,method:'POST',body:{studentId:studentMember.id}})).status,404);
     const learner=await session(student);
     assert.equal((await request(`/api/learn/${alpha.id}/students/${peerMember.id}/authorization`,{...learner,method:'DELETE',body:{}})).status,404);
     assert.equal((await request(`/api/practice/start`,{...learner,method:'POST',body:{}})).status,404);
   });
-  await t.test('共享交接撤销真实教师会话；重放原 Cookie 无权；学生端无同伴及机构数据',async()=>{
+  await t.test('共享入口已移除，拒绝旧令牌且不会退出教师登录',async()=>{
     const login=await session(teacher);
-    const response=await request(`/api/teach/${alpha.id}/classes/${group.id}/station`,{...login,method:'POST',body:{studentId:studentMember.id,confirmed:true}});
-    assert.equal(response.status,200);assert.deepEqual(await response.json(),{ok:true});
-    const cookies=response.headers.getSetCookie();const stationCookie=cookies.find(x=>x.startsWith('speaking_station='));
-    assert.match(stationCookie,/HttpOnly/u);assert.match(stationCookie,/SameSite=Strict/u);assert.match(stationCookie,/Max-Age=\d+/u);
-    const limited={cookie:stationCookie.split(';')[0]};
-    assert.equal((await request('/api/workspace/context',login)).status,401);
-    const context=await (await request('/api/station/context',limited)).json();assert.equal(context.student.id,studentMember.id);
-    assert.ok(!JSON.stringify(context).includes(peerMember.id));assert.ok(!JSON.stringify(context).includes('evidenceReference'));
-    assert.equal((await request(`/api/teach/${alpha.id}/classes`,limited)).status,401);
-    assert.equal((await request('/station',limited)).status,200);
-    await service.revokeAuthorization(teacher.id,alpha.id,studentMember.id,'learner_request');
-    assert.equal((await request('/api/station/context',limited)).status,401);await grant();
-    assert.equal((await request('/api/station/context',limited)).status,401);
-  });
-  await t.test('结束、重新登录均撤销学生模式；不会恢复旧教师登录',async()=>{
-    for(const way of ['exit','login']) {
-      const login=await session(teacher),result=await request(`/api/teach/${alpha.id}/classes/${group.id}/station`,{...login,method:'POST',body:{studentId:studentMember.id,confirmed:true}});
-      const cookie=result.headers.getSetCookie().find(x=>x.startsWith('speaking_station=')).split(';')[0];
-      const response=await request(way==='exit'?'/api/station/exit':'/api/account/login',{cookie,method:'POST',body:way==='exit'?{}:{username:teacher.username,password:testPassword}});
-      assert.equal(response.status,200);assert.equal((await request('/api/station/context',{cookie})).status,401);
-      assert.equal((await request('/api/workspace/context',login)).status,401);
-    }
+    assert.equal((await request(`/api/teach/${alpha.id}/classes/${group.id}/station`,{...login,method:'POST',body:{studentId:studentMember.id,confirmed:true}})).status,404);
+    assert.equal((await request('/api/workspace/context',login)).status,200);
+    const old=await service.createStation(teacher.id,alpha.id,group.id,studentMember.id);
+    const cookie=`speaking_station=${old.token}`;
+    for(const path of ['/station','/api/station/context','/api/station/learning/tasks'])assert.equal((await request(path,{cookie})).status,404);
+    assert.equal((await request('/api/station/exit',{cookie,method:'POST',body:{}})).status,404);
+    assert.equal((await request('/api/workspace/context',login)).status,200);
   });
 });

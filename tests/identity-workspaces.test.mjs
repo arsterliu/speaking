@@ -123,7 +123,7 @@ test('I2 真实密码认证、邀请及工作台隔离', async t => {
     for (const login of [tLogin, sLogin]) {
       await select(login, alpha.id);
       for (const path of ['/admin', '/admin/lab', '/manage', '/app.js', '/api/config', '/api/platform/tenants']) assert.equal((await request(path, { login })).status, 403, path);
-      const c = await context(login); assert.ok(!/supplier|cost|models|token|password|auth_subject/iu.test(JSON.stringify(c)));
+      const c = await context(login); assert.ok(!/supplier|cost|models|token|password|auth_subject/iu.test(JSON.stringify(Object.fromEntries(Object.entries(c).filter(([key])=>key!=='mustChangePassword')))));
     }
     assert.equal((await request('/org', { login: tLogin })).status, 403);
     assert.equal((await request('/teach', { login: sLogin })).status, 403);

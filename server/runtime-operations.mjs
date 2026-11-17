@@ -37,6 +37,6 @@ export async function databaseReadiness(database) {
     const result = await database.query('SELECT max(version) AS version FROM speaking.schema_migrations');
     // Material workspaces require source and durable parsing tables. Migrations
     // remain explicit; never start workers against an older schema.
-    return result.rows[0]?.version===28;
+    return result.rows[0]?.version===30;
   } catch { return false; }
 }

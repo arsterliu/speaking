@@ -16,12 +16,12 @@ const context=(roles=[],extra={})=>({memberships:roles.length?[access(roles)]:[]
 test('账号支持覆盖平台、负责人、教务、教师、学生、家长和混合身份',()=>{
   for(const [ctx,expected,contact] of [
     [context([],{isPlatformAdmin:true}),'平台管理员','部署维护人员'],
-    [context(['org_owner']),'机构负责人','部署维护人员'],
+    [context(['org_owner']),'机构负责人','平台管理员'],
     [context(['org_admin']),'教务管理员','机构负责人'],
     [context(['teacher']),'教师','机构负责人'],
     [context(['student']),'学生','老师'],
     [context([],{guardianLinks:[{id:'child'}]}),'家长','孩子的老师'],
-    [context(['org_owner','teacher']),'机构负责人 · 教师','部署维护人员']
+    [context(['org_owner','teacher']),'机构负责人 · 教师','平台管理员']
   ]){
     const info=accountGuidance(ctx);assert.equal(info.roleText,expected);assert.ok(info.help.includes(contact));
     assert.equal(info.help.includes('学生请联系老师；教师'),false);
@@ -36,7 +36,7 @@ test('账号支持覆盖平台、负责人、教务、教师、学生、家长�
 test('错误恢复按照身份和访问范围指导，不让管理员联系自己',()=>{
   const recovery=(ctx,path='/account')=>pageRecovery({status:403},{context:ctx,path});
   assert.match(recovery(context([],{isPlatformAdmin:true}),'/admin').detail,/部署维护人员/);
-  assert.match(recovery(context(['org_owner'])).detail,/部署维护人员/);
+  assert.match(recovery(context(['org_owner'])).detail,/平台管理员/);
   assert.match(recovery(context(['org_admin'])).detail,/机构负责人/);
   assert.match(recovery(context(['student'])).detail,/老师/);
   assert.match(recovery(context([],{guardianLinks:[{id:'child'}]})).detail,/孩子的老师/);
@@ -47,7 +47,7 @@ test('错误恢复按照身份和访问范围指导，不让管理员联系自�
 
 test('制作与批次恢复区分平台、机构和教师，兼任负责人不被要求联系自己',()=>{
   assert.match(authoringGuidance('platform').retry,/核对制作调用记录/);
-  assert.match(authoringGuidance('platform').publication,/部署维护人员/);
+  assert.match(authoringGuidance('platform').publication,/发布权限/);
   assert.match(authoringGuidance('org').retry,/平台管理员/);
   assert.match(authoringGuidance('teach',access(['teacher'])).retry,/机构负责人/);
   assert.match(authoringGuidance('teach',access(['org_owner','teacher'])).retry,/平台管理员/);

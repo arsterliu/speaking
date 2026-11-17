@@ -90,7 +90,7 @@ export function createTeachingService(database, { now = Date.now } = {}) {
     const pupilRows = (await tx.query(`${membersSelect} JOIN speaking.class_enrollments e ON e.tenant_id=m.tenant_id AND e.membership_id=m.id
       WHERE e.tenant_id=$1 AND e.class_id=$2 AND e.status='active' ORDER BY m.display_name,m.id`, [ctx.tenant.id,classId])).rows;
     const students = []; for (const pupil of pupilRows) if (scope==='manage' || eligible(pupil,'student')) students.push(await studentDto(tx,pupil,scope==='manage'));
-    return { ...courseClass(row), teachers: teacherRows.filter(item => scope==='manage' || eligible(item,'teacher')).map(item => ({ id:item.id,displayName:item.display_name,eligible:eligible(item,'teacher') })), students };
+    return { ...courseClass(row), canAssign:ctx.membership.roles.includes('teacher')&&teacherRows.some(t=>t.id===ctx.membership.id&&eligible(t,'teacher')), teachers: teacherRows.filter(item => scope==='manage' || eligible(item,'teacher')).map(item => ({ id:item.id,displayName:item.display_name,eligible:eligible(item,'teacher') })), students };
   }
   async function recordingAllowed(tx, ctx, studentId) {
     available(ctx); const row = await student(tx,ctx.tenant.id,studentId);

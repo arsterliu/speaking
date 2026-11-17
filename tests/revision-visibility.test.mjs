@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {visitingScene} from '../fixtures/scene-authoring-example.mjs';
 import {syntheticProposal} from './helpers/authoring-fixture.mjs';
 import {proposalDiff} from '../server/authoring-contract.mjs';
-import {describeRevisionScope,revisionChangeGroups,changedText} from '../public/course-revision.js';
+import {describeRevisionScope,revisionChangeGroups,revisionChangeSections,changedText} from '../public/course-revision.js';
 import {createRevisionView} from '../public/workspace-revision.js';
 import {createAuthoringProgress} from '../public/workspace-authoring-progress.js';
 import {ViewNode} from './helpers/view-dom.mjs';
@@ -40,9 +40,34 @@ test('新增、移除与整课跨活动修改分别标记，样例和词表归�
 test('修改结果默认展示逐项前后对照，完整课时是关闭的可选查看；没有变化不伪造差异',()=>{
   const {before,after}=proposals(),stage=before.activities[0].package.stages[1];
   const view=createRevisionView(ui,{operation:'revise',status:'reviewable',targetActivity:'first',targetStage:stage.id,revisionScope:describeRevisionScope(before,'first',stage.id),candidate:after,diff:proposalDiff(before,after)},{activityCard:a=>el('article',{class:'full-lesson'},a.title)});
-  assert.match(view.root.textContent,/招待饮料/);assert.equal(view.root.querySelectorAll('.revision-change').length,2);assert.equal(view.root.querySelector('ins').textContent,'介绍饮料，客人礼貌选择茶');assert.equal(view.root.querySelector('.revision-change-copy.is-after').textContent.replace(/\s/gu,''),'主人介绍饮料，客人礼貌选择茶。');
+  assert.match(view.root.textContent,/招待饮料/);assert.equal(view.root.querySelectorAll('.revision-change').length,2);assert.equal(view.root.querySelector('.revision-change-copy.is-after').textContent.replace(/\s/gu,''),'Wouldyoulikesometea?');
+  assert.match(view.root.querySelector('.is-other').textContent,/主人\s*介绍饮料，客人礼貌选择茶\s*。/);
   const full=view.root.querySelector('.full-lesson').closest('details');assert.equal(full.open,false);assert.match(full.querySelector('summary').textContent,/查看完整课时/);
   const none=createRevisionView(ui,{candidate:before,diff:[],status:'reviewable'});assert.match(none.root.textContent,/没有内容变化/);assert.equal(none.root.querySelectorAll('.revision-change').length,0);
+});
+
+test('一句台词变化优先展示，同句目标与其他额外改动分开且无遗漏',()=>{
+  const {before,after}=proposals(),pkg=after.activities[0].package,stage=pkg.stages[1];
+  const changed=pkg.turns.find(t=>t.stageId===stage.id),untouched=pkg.turns.find(t=>t.stageId===stage.id&&t.id!==changed.id);
+  changed.goal.meaningZh='询问客人是否需要茶。';untouched.goal.help.keyword='tea';untouched.goal.expectedIntent=untouched.goal.expectedIntent==='answer'?'question':'answer';
+  const group=revisionChangeGroups(proposalDiff(before,after)).find(g=>g.stageId===stage.id),sections=revisionChangeSections(group);
+  assert.deepEqual(sections.map(s=>[s.key,s.items.length]),[['dialogue',1],['related',1],['other',3]]);
+  assert.deepEqual(sections.flatMap(s=>s.items).map(i=>i.path).sort(),group.items.map(i=>i.path).sort());
+  const view=createRevisionView(ui,{candidate:after,diff:proposalDiff(before,after),requirements:{feedback:'只修改最后一句。'},status:'reviewable'});
+  assert.match(view.root.textContent,/本次修改要求\s+只修改最后一句/);
+  assert.match(view.root.querySelector('.is-other').textContent,/可能影响学生回答的通过判定/);
+  assert.equal(view.root.querySelectorAll('.revision-change').length,5);
+  const noDialogue=revisionChangeSections({...group,items:group.items.filter(i=>!i.path.endsWith('.text'))});
+  assert.deepEqual(noDialogue.map(s=>s.key),['other'],'仅目标变化不能冒充台词关联调整');
+});
+
+test('新增或移除整句话及重排保持可见，不跨活动同名话轮关联',()=>{
+  const group={items:[
+    {path:'activity:a.turns.same',kind:'added'},
+    {path:'activity:b.turns.same.goal.meaningZh',kind:'changed'},
+    {path:'activity:a.turnOrder.arrival',kind:'changed'}
+  ]};
+  const sections=revisionChangeSections(group);assert.equal(sections[0].items.length,2);assert.equal(sections[1].key,'other');
 });
 
 test('单活动与整课修改的排队、检查、断线和完成进度始终显示保存的范围',()=>{

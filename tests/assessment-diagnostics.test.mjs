@@ -10,6 +10,7 @@ import { safeAssessmentDiagnostic,assessmentDiagnosticView } from '../server/ass
 import { summarizeLearningReport } from '../server/learning-feedback.mjs';
 import { createInstitutionLearning } from '../server/institution-learning.mjs';
 import { loadConfig } from '../server/providers.mjs';
+import { projectTencentResult } from '../server/pronunciation-tencent.mjs';
 
 test('诊断只保留白名单代码与有界数字；任意正文、伪造字段和类型不进入记录',()=>{
   const base={version:1,outcome:'unknown',reason:'timeout',stage:'handshake'};
@@ -18,6 +19,11 @@ test('诊断只保留白名单代码与有界数字；任意正文、伪造字�
   assert.equal(safeAssessmentDiagnostic({...base,reason:{toString:()=> 'timeout',secret:'private'}}),null);
   assert.equal(safeAssessmentDiagnostic({...base,stage:'__proto__'}),null);
   assert.equal(assessmentDiagnosticView(null,{status:'pending',expiresAt:new Date(1000)},2000).title,'未记录终态，结果未知');
+  const validation={version:1,outcome:'unassessable',reason:'invalid-assessment',stage:'validation'};
+  const details={validationCode:'word-score',field:'PronAccuracy',valueType:'number',observedValue:101,wordIndex:0,wordCount:1,audioDurationMs:3000};
+  assert.deepEqual(safeAssessmentDiagnostic({...validation,...details,raw:'private',Word:'private'}),{...validation,...details});
+  assert.deepEqual(safeAssessmentDiagnostic({...validation,validationCode:'private',field:'private',valueType:'private',observedValue:'private',wordIndex:-1,wordCount:501,audioDurationMs:30001}),validation);
+  assert.deepEqual(safeAssessmentDiagnostic({...base,...details}),base);
 });
 
 test('I6 平台评测诊断、账单未知与师生报告边界（合成供应商）',async t=>{
@@ -27,6 +33,7 @@ test('I6 平台评测诊断、账单未知与师生报告边界（合成供应�
     if(kind==='success')return syntheticResult();
     if(kind==='unassessable')return {status:'unassessable',segments:[],issues:['no-match'],endReason:'session-stopped'};
     if(kind==='invalid-result')return {status:'assessed',segments:[],message:'private-response-body'};
+    if(kind==='invalid-field')return projectTencentResult({PronAccuracy:101,PronFluency:0.9,Words:[{Word:'Hello',MatchTag:0,PronAccuracy:75,MemBeginTime:-1,MemEndTime:-1}]},3,{mode:'sentence'});
     if(kind==='spoofed')throw Object.assign(Error('private-exception signed-url'),{diagnostic:{reason:'unauthorized',providerCode:4002,stage:'handshake',audioBytesSent:0}});
     return (await syntheticDiagnosticAssessor(kind)).assess(pcm,options);
   }})}});
@@ -65,6 +72,12 @@ test('I6 平台评测诊断、账单未知与师生报告边界（合成供应�
     assert.equal(report.assessed,1);assert.equal(report.unavailable,7);
     for(const value of [rows,report,student,await f.tenants.listAudit(f.owner.id,f.alpha.id)])for(const key of ['assessmentDiagnostic','providerCode','audioBytesSent','tencent','reservedCny','private-'])assert.equal(JSON.stringify(value).includes(key),false);
     assert.equal((await usage.read(f.platform.id,f.beta.id)).rows.length,0);
+  });
+  await t.test('适配器字段校验诊断保存到平台，学习反馈不暴露内部字段',async()=>{
+    const {feedback,row}=await run('invalid-field');
+    assert.equal(feedback.status,'unassessable');assert.equal(row.assessmentDiagnostic.validationCode,'sentence-score');
+    assert.equal(row.assessmentDiagnostic.field,'PronAccuracy');assert.equal(row.assessmentDiagnostic.observedValue,101);
+    for(const value of [feedback,await l.learning.get(p,view.id)])for(const key of ['validationCode','observedValue','PronAccuracy'])assert.equal(JSON.stringify(value).includes(key),false);
   });
   await t.test('结果写入失败与取消均保留独立原因，失败不影响已保存对话',async()=>{
     let failWrite=true;

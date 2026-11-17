@@ -36,6 +36,16 @@ test('回复内容未对应目标时给出当前角色的参考回复，注明�
   assert.equal(f.root.querySelectorAll('.report-expression-card').length,0,'课程参考不能冒充模型生成的措辞建议');
 });
 
+test('未达成目标的录音与表达修正均保留语音来源，不误标文字调试',async t=>{
+  const dialogue={speakerRoleZh:'妈妈',addresseeRoleZh:'主人'};
+  const f=setup({...view,expressionAttempts:[{id:'earlier',target:'welcome',text:'I glad you like it.',inputMode:'audio',completed:false,dialogue}],
+    languageReview:{status:'ready',reviewedAttempts:1,items:[{id:'r',attemptId:'earlier',target:'welcome',inputMode:'audio',kind:'correction',original:'I glad you like it.',better:'I am glad you like it.',explanationZh:'glad 前需要 am。',dialogue}]}});t.after(f.close);
+  await f.button('表达建议').work();
+  for(const selector of ['.report-content-advice','.report-expression-card']){
+    const card=f.root.querySelector(selector);assert.match(card.textContent,/妈妈 → 主人 · 自动识别，可能有误/);assert.doesNotMatch(card.textContent,/文字调试/);
+  }
+});
+
 test('语音报告区分无法评测和未送评测，不将缺少评分解释为发音差或请求失败',async t=>{
   const f=setup({...view,outcome:{spoken:3},feedback:[view.feedback[0],{attemptId:'two',status:'unassessable',referenceText:'Hello.',message:'服务没有返回可用评分。'},{attemptId:'three',status:'not_requested',referenceText:'Hi!',message:'本轮未达成目标，未送评测。'}]});t.after(f.close);
   await f.button('语音反馈').work();assert.match(f.root.textContent,/3 次语音表达 · 1 段反馈已返回 · 1 段不可用 · 1 段未送评测/);assert.match(f.root.textContent,/无法评测/);assert.match(f.root.textContent,/未送评测/);assert.equal(f.root.querySelectorAll('.report-speech-card').length,3);

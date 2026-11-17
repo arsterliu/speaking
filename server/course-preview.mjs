@@ -8,7 +8,8 @@ import {shape,uuid,stableJson} from './authoring-contract.mjs';
 import {requireValue,fault} from './errors.mjs';
 import {practiceSessionView,practiceRoleCast} from './practice-session-view.mjs';
 import {automaticAssessmentReference} from './institution-pronunciation.mjs';
-import {loadTencentConfig,assertTencentConfig,createTencentAssessor} from './pronunciation-tencent.mjs';
+import {loadTencentConfig,assertTencentConfig,createTencentAssessor,tencentFailureDetails,tencentResultDetails} from './pronunciation-tencent.mjs';
+import {safeAssessmentDiagnostic} from './assessment-diagnostics.mjs';
 import {normalizeAudio} from './audio.mjs';
 import {pcmFromWave,validateAssessmentResult} from './pronunciation-assessment.mjs';
 import {courseDialogueIssues} from './course-dialogue-checks.mjs';
@@ -17,6 +18,8 @@ import {courseArtPreparation} from './course-art-preparation.mjs';
 import {recoveryFor} from './conversation-recovery.mjs';
 import {draftSpeech,speechForActivity,speechRuntime} from './speech-profile.mjs';
 import {teachingProgress} from '../public/course-structure.js';
+import {createFixedSpeechCache} from './fixed-speech-cache.mjs';
+import {createTranscriptProgress,pendingTranscript} from './transcript-progress.mjs';
 
 export const previewRuntimeVersion='student-runtime-v1';
 export function previewVerified(row,adapter,artSignature,speechSignature){
@@ -33,7 +36,8 @@ export function previewVerified(row,adapter,artSignature,speechSignature){
 const hash=value=>createHash('sha256').update(stableJson(value)).digest('hex');
 const previewMediaDurationMs=15*60*1000;
 export function createCoursePreview(database,{access,config=loadConfig(),providerFactory,assessmentConfig=loadTencentConfig,
-  assessorFactory=createTencentAssessor,normalize=normalizeAudio,now=Date.now}={}){
+  assessorFactory=createTencentAssessor,normalize=normalizeAudio,now=Date.now,speechCache}={}){
+  const fixedSpeechCache=speechCache??(!providerFactory?createFixedSpeechCache():null),publishTranscript=createTranscriptProgress(database,'preview');
   const running=new Map(),feedbackJobs=new Set(),operations=new Set(),shutdown=new AbortController();
   const provider=(usageHooks,runtimeConfig=config)=>{
     const previewConfig={...runtimeConfig,maxCalls:Infinity};
@@ -75,6 +79,7 @@ export function createCoursePreview(database,{access,config=loadConfig(),provide
     const activity=d.proposal.activities.find(a=>a.id===row.activity_id),adapter=activity&&createOralCourse(activity.package);
     if(!row.public_view)return {id:row.id,legacy:true,status:row.state.status??'stopped',conversation:row.state.conversation??[],notice:row.runtime_version===previewRuntimeVersion?'这次仿真未能开始，已有调用记录保留。请核对服务后开始新的验证。':'这是旧版有限文字模拟记录，未验证学生实际体验。请开始新的仿真验证。'};
     const value=structuredClone(row.public_view);
+    delete value.pendingTranscript;
     value.callBudget=await callBudget(database,row);
     // Sessions have no cumulative time cap. Cached speech still expires.
     const audioExpiresAt=value.response.audioExpiresAt??value.expiresAt;
@@ -113,7 +118,7 @@ export function createCoursePreview(database,{access,config=loadConfig(),provide
     const feedback=(await database.query('SELECT * FROM speaking.authoring_preview_feedback WHERE preview_id=$1 ORDER BY created_at',[row.id])).rows;
     value.feedback=feedback.map(f=>{const status=f.status==='pending'&&new Date(f.created_at).getTime()<now()-60000?'unknown':f.status;
       return {attemptId:f.attempt_id,referenceText:f.reference_text,status,...(f.result??{}),canRehearse:false,
-        message:status==='succeeded'?'发音参考仅供练习，不代表语言掌握程度。':status==='pending'?'发音反馈正在准备，你可以继续练习。':'这次发音反馈暂未准备好，已保存的对话和完成成果不受影响。'};});
+        message:status==='succeeded'?'发音参考仅供练习，不代表语言掌握程度。':status==='pending'?'发音反馈正在准备，你可以继续练习。':status==='unassessable'&&f.result?.reason==='invalid_assessment'?'本次评测已结束，但返回结果未通过校验，未生成评分。对话和完成成果已保留。':'本次评测未取得可用评分，对话和完成成果已保留。'};});
     for(const attempt of row.state.attempts??[])if(attempt.inputMode==='audio'&&!value.feedback.some(f=>f.attemptId===attempt.id))value.feedback.push({attemptId:attempt.id,referenceText:attempt.transcript??'',status:'not_requested',canRehearse:false,
       message:'这次暂时没有发音反馈，已有的练习记录不受影响。'});
     const order=new Map((row.state.attempts??[]).map((a,i)=>[a.id,i]));value.feedback.sort((a,b)=>(order.get(a.attemptId)??0)-(order.get(b.attemptId)??0));
@@ -139,7 +144,7 @@ export function createCoursePreview(database,{access,config=loadConfig(),provide
     if(!audio||!settings||!reference)return;
     const inserted=await database.query("INSERT INTO speaking.authoring_preview_feedback(preview_id,attempt_id,reference_text,status) VALUES($1,$2,$3,'pending') ON CONFLICT DO NOTHING RETURNING attempt_id",[id,attempt.id,reference]);if(!inserted.rows.length)return;
     const work=(async()=>{
-      let usageId,status='unknown',result=null;const control=new AbortController(),signal=AbortSignal.any([shutdown.signal,control.signal,AbortSignal.timeout(45000)]);
+      let usageId,status='unknown',result=null,diagnostic=null,phase='authorization';const control=new AbortController(),deadline=AbortSignal.timeout(45000),signal=AbortSignal.any([shutdown.signal,control.signal,deadline]);
       const allowed=async()=>{const {row}=await owned(actor,tenant,draftId,id,{write:true});requireValue(row.state.status!=='stopped','SESSION_ENDED','预演已结束。',409);};
       let checking=false;const timer=setInterval(async()=>{if(checking)return;checking=true;try{await allowed();}catch(e){control.abort(e);}finally{checking=false;}},1000);timer.unref();
       try{
@@ -148,18 +153,25 @@ export function createCoursePreview(database,{access,config=loadConfig(),provide
         requireValue(seconds>0&&seconds<=30,'INVALID_AUDIO','录音时长无效。');
         const current=await owned(actor,tenant,draftId,id,{write:true});
         usageId=await recordUsage(current.row,'pronunciation');
+        phase='provider';
         const assessor=await assessorFactory(settings),raw=await assessor.assess(pcm,{durationSeconds:seconds,referenceText:reference,signal,timeoutMs:38000});
-        const validated=validateAssessmentResult(raw);await allowed();signal.throwIfAborted();
-        if(validated.status==='assessed'&&validated.segments.length===1){const s=validated.segments[0];result={accuracy:s.accuracy,fluency:s.fluency,words:s.words.map(w=>({word:w.word,accuracy:w.accuracy,review:w.accuracy!==null&&w.accuracy<60}))};status='succeeded';}else{status='unassessable';result={reason:validated.issues?.includes('no-match')?'no_match':'invalid_assessment'};}
-      }catch(error){result={reason:error.code==='PREVIEW_LIMIT'?'preview_limit':signal.aborted?'interrupted':'service_error'};}finally{
+        phase='validation';
+        const validated=validateAssessmentResult(raw);phase='authorization';await allowed();signal.throwIfAborted();phase='validation';
+        if(validated.status==='assessed'&&validated.segments.length===1){const s=validated.segments[0];result={accuracy:s.accuracy,fluency:s.fluency,words:s.words.map(w=>({word:w.word,accuracy:w.accuracy,review:w.accuracy!==null&&w.accuracy<60}))};status='succeeded';}else{status='unassessable';result={reason:validated.issues?.includes('no-match')?'no_match':validated.issues?.includes('incomplete-stream')?'incomplete_stream':'invalid_assessment'};}
+        diagnostic=tencentResultDetails(raw)??{version:1,outcome:status,stage:'validation',reason:status==='succeeded'?'assessed':validated.issues[0]??'unexpected-result'};
+      }catch(error){
+        result={reason:error.code==='PREVIEW_LIMIT'?'preview_limit':signal.aborted?'interrupted':'service_error'};
+        const provider=tencentFailureDetails(error)?.diagnostic;
+        diagnostic={version:1,outcome:'unknown',...(provider??{}),stage:provider?.stage??phase,reason:deadline.aborted?'timeout':signal.aborted?'canceled':provider?.reason??(phase==='validation'?'invalid-assessment':phase==='authorization'?'authorization-unavailable':'request-failed')};
+      }finally{
         clearInterval(timer);control.abort();
         await database.transaction(async tx=>{
           const r=(await tx.query('SELECT state,revision FROM speaking.authoring_previews WHERE id=$1 FOR UPDATE',[id])).rows[0];
           const d=(await tx.query('SELECT revision FROM speaking.authoring_drafts WHERE id=$1',[draftId])).rows[0];
-          if(r?.state.status==='stopped'||r?.revision!==d?.revision){status='unknown';result=null;}
+          if(r?.state.status==='stopped'||r?.revision!==d?.revision){status='unknown';result=null;diagnostic={version:1,outcome:'unknown',stage:'authorization',reason:'authorization-unavailable'};}
           await tx.query('UPDATE speaking.authoring_preview_feedback SET status=$3,result=$4::jsonb WHERE preview_id=$1 AND attempt_id=$2',[id,attempt.id,status,JSON.stringify(result)]);
           if(status==='succeeded'&&r?.state.previewVerification){r.state.previewVerification.pronunciation=true;await tx.query('UPDATE speaking.authoring_previews SET state=$2::jsonb WHERE id=$1',[id,JSON.stringify(r.state)]);}
-          if(usageId)await tx.query('UPDATE speaking.authoring_preview_usage SET status=$2,metrics=$3::jsonb,finished_at=now() WHERE id=$1',[usageId,status==='unknown'?'unknown':'completed',JSON.stringify({assessmentStatus:status,...(result?.reason?{reason:result.reason}:{})})]);
+          if(usageId)await tx.query('UPDATE speaking.authoring_preview_usage SET status=$2,metrics=$3::jsonb,finished_at=now() WHERE id=$1',[usageId,status==='unknown'?'unknown':'completed',JSON.stringify({assessmentStatus:status,...(result?.reason?{reason:result.reason}:{}),assessmentDiagnostic:safeAssessmentDiagnostic(diagnostic)})]);
         });
       }
     })();feedbackJobs.add(work);void work.then(()=>feedbackJobs.delete(work),()=>feedbackJobs.delete(work));
@@ -173,7 +185,8 @@ export function createCoursePreview(database,{access,config=loadConfig(),provide
       const runtimeConfig=speechRuntime(config,runtimeSpeech);
       const p=provider(hooks(actor,tenant,draftId,row.id,lease),runtimeConfig);
       const guarded=new Proxy(p,{get(target,key){const fn=target[key];return typeof fn!=='function'?fn:async(...args)=>{signal.throwIfAborted();await authorize(actor,tenant,draftId,row.id,lease);args[1]=AbortSignal.any([signal,...(args[1] instanceof AbortSignal?[args[1]]:[])]);const result=await fn.apply(target,args);await authorize(actor,tenant,draftId,row.id,lease);return result;};}});
-      const engine=createEngine({store,config:runtimeConfig,now,enforceSessionLimits:false,newSessionId:()=>row.id,providerFactory:()=>guarded,courses:{get:id=>id===adapter.course.id?adapter:null,list:()=>[adapter.course]}});
+      const engine=createEngine({store,config:runtimeConfig,now,enforceSessionLimits:false,newSessionId:()=>row.id,providerFactory:()=>guarded,courses:{get:id=>id===adapter.course.id?adapter:null,list:()=>[adapter.course]},
+        fixedSpeechCache,speechCacheScope:`${tenant}:${draftId}:${row.revision}`,onTranscript:async value=>{await authorize(actor,tenant,draftId,row.id,lease);await publishTranscript(row.id,lease,value);}});
       if(action==='review'){
         await engine.languageReview(actor,row.id,{revision:row.state.revision});
         await authorize(actor,tenant,draftId,row.id,lease);signal.throwIfAborted();
@@ -221,7 +234,7 @@ export function createCoursePreview(database,{access,config=loadConfig(),provide
     }catch(error){
       await database.transaction(async tx=>{
         await tx.query("UPDATE speaking.authoring_preview_requests SET status='unknown' WHERE preview_id=$1 AND request_id=$2 AND status='pending'",[row.id,input.requestId]);
-        await tx.query('UPDATE speaking.authoring_previews SET lease_id=NULL,lease_until=NULL WHERE id=$1 AND lease_id=$2',[row.id,lease]);
+        await tx.query("UPDATE speaking.authoring_previews SET public_view=public_view-'pendingTranscript',lease_id=NULL,lease_until=NULL WHERE id=$1 AND lease_id=$2",[row.id,lease]);
       });
       if(error.code==='PREVIEW_LIMIT')throw error;
       throw fault('PREVIEW_INTERRUPTED','本次仿真操作未完成，已有记录保留；不会自动重发或改用文字模拟。请查看服务状态后再试。',409);
@@ -232,7 +245,7 @@ export function createCoursePreview(database,{access,config=loadConfig(),provide
     if(input.previewMode!==undefined)requireValue(['formal','trial'].includes(input.previewMode),'AUTHORING_INVALID','请选择正式预演或先试对话。');
     const action=input.previewId?(input.action??'get'):'start';requireValue(['start','get','submit','help','skip','stop','access','review'].includes(action),'AUTHORING_INVALID','预演操作无效。');
     if(action==='get')return get(actor,tenant,draftId,input.previewId);
-    if(action==='access'){const {row,d}=await owned(actor,tenant,draftId,input.previewId,{write:true});requireValue(!courseDialogueIssues(d.proposal).length,'COURSE_DIALOGUE_INVALID','课程台词归属存在冲突，请先修订课程后再预演。',409);requireValue(row.state.status==='active','SESSION_ENDED','预演已结束。',409);return{ok:true};}
+    if(action==='access'){const {row,d}=await owned(actor,tenant,draftId,input.previewId,{write:true});requireValue(!courseDialogueIssues(d.proposal).length,'COURSE_DIALOGUE_INVALID','课程台词归属存在冲突，请先修订课程后再预演。',409);requireValue(row.state.status==='active','SESSION_ENDED','预演已结束。',409);return{ok:true,...(pendingTranscript(row,now())?{pendingTranscript:pendingTranscript(row,now())}:{})};}
     if(action==='stop'){
       const {row}=await owned(actor,tenant,draftId,input.previewId,{write:true});running.get(row.id)?.abort();
       await database.transaction(async tx=>{const r=(await tx.query('SELECT * FROM speaking.authoring_previews WHERE id=$1 FOR UPDATE',[row.id])).rows[0];if(r.state.status!=='active'&&!r.lease_id)return;r.state.status='stopped';r.state.revision=(r.state.revision??0)+1;if(r.public_view){r.public_view.status='stopped';r.public_view.revision=r.state.revision;r.public_view.response.audioUrl=null;}

@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {accountFixture,testPassword} from './helpers/accounts.mjs';
+import {createWorkspaceApp} from '../server/workspace-http.mjs';
+test('真实 HTTP 账号创建、初始密码、CSRF、机构隔离和移除共享入口',async t=>{
+ const f=await accountFixture(t),app=createWorkspaceApp({database:f.database,auth:f.auth,baseURL:f.baseURL,secret:f.secret});app.listen(new URL(f.baseURL).port,'127.0.0.1');await once(app,'listening');t.after(()=>new Promise(r=>app.close(r)));
+ const client=async user=>{let {cookie}=await f.signIn(user),ctx;const request=async(path,method='GET',body,extra={})=>{const response=await fetch(f.baseURL+path,{method,headers:{cookie,origin:f.baseURL,'content-type':'application/json',...(ctx?{'x-csrf-token':ctx.csrf,'x-tenant-id':ctx.selectedTenantId}:{}),...extra},body:body===undefined?undefined:JSON.stringify(body),redirect:'manual'});const cookies=response.headers.getSetCookie();if(cookies.length)cookie=cookies.map(s=>s.split(';')[0]).join('; ');return {status:response.status,headers:response.headers,data:response.headers.get('content-type')?.includes('json')?await response.json():await response.text()};};ctx=(await request('/api/workspace/context')).data;return {request,switch:async tenant=>{ctx=(await request('/api/workspace/switch','POST',{tenantId:tenant})).data;},setContext:v=>ctx=v};};
+ const owner=await client(f.owner);await owner.switch(f.alpha.id);
+ const path=`/api/org/${f.alpha.id}/profiles`;
+ assert.equal((await owner.request(path,'POST',{kind:'student',name:'HTTP 学生'},{'x-csrf-token':''})).status,403);
+ const created=await owner.request(path,'POST',{kind:'student',name:'HTTP 学生'});assert.equal(created.status,201);const {credentials,profile}=created.data;
+ const login=await fetch(f.baseURL+'/api/account/login',{method:'POST',headers:{origin:f.baseURL,'content-type':'application/json'},body:JSON.stringify({username:credentials.login,password:credentials.temporaryPassword})});assert.equal(login.status,200);const cookie=login.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ');
+ const ctx=await (await fetch(f.baseURL+'/api/workspace/context',{headers:{cookie}})).json();assert.equal(ctx.mustChangePassword,true);
+ const change=await fetch(f.baseURL+'/api/account/password',{method:'POST',headers:{cookie,origin:f.baseURL,'x-csrf-token':ctx.csrf,'content-type':'application/json'},body:JSON.stringify({currentPassword:credentials.temporaryPassword,newPassword:testPassword})});assert.equal(change.status,200);
+ const nextCtx=await (await fetch(f.baseURL+'/api/workspace/context',{headers:{cookie:change.headers.getSetCookie().map(c=>c.split(';')[0]).join('; ')||cookie}})).json();assert.equal(nextCtx.mustChangePassword,false);
+ const teacher=await client(f.teacher);await teacher.switch(f.alpha.id);assert.equal((await teacher.request(path,'POST',{kind:'student',name:'越权'})).status,403);
+ assert.equal((await owner.request(`/api/org/${f.beta.id}/profiles/${profile.id}`)).status,409);
+ assert.equal((await owner.request(`/api/org/${f.alpha.id}/students/${profile.id}/authorization`,'POST',{})).status,410);
+ assert.equal((await teacher.request(`/api/teach/${f.alpha.id}/classes/${profile.id}/station`,'POST',{})).status,404);
+ assert.equal((await fetch(f.baseURL+'/station',{redirect:'manual'})).status,404);
+ assert.equal((await owner.request('/workspace-profiles.js')).status,200);
+});

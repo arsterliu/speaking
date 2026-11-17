@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
 import { configuredOralControl } from '../server/oral-course.mjs';
+import { verifyOralEvidence } from '../server/oral-model-contract.mjs';
 import { withInvitation } from '../fixtures/oral-invite-example.mjs';
 
 export async function fixture() {
@@ -109,7 +110,9 @@ test('合并提问一次完成多目标，重复提问回答信息但不增加�
 test('角色自述、跨任务目标、重复编号及否定未知不推进', async () => {
   const curriculum = await adapter();
   const state = curriculum.actionFor(understood('answer', ['draw']), curriculum.initialState()).next;
-  for (const input of [understood('answer', ['ask-location']), understood('question', ['draw']), understood('question', ['ask-location', 'ask-location']), understood('uncertain', [])]) {
+  const selfStatement=verifyOralEvidence({intent:'answer',clarifyGoalId:null,goalEvidence:[{goalId:'ask-location',evidenceText:'I am in the classroom.',speechAct:'description',targetExpression:true}]},
+    {text:'I am in the classroom.',context:curriculum.context(state)});
+  for (const input of [selfStatement, understood('question', ['draw']), understood('question', ['ask-location', 'ask-location']), understood('uncertain', [])]) {
     const result = curriculum.actionFor(input, state);
     assert.equal(result.informationComplete, false);
     assert.deepEqual(result.next.completedGoals, ['draw']);

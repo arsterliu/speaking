@@ -21,6 +21,8 @@ const reasons = {
   'request-failed': ['评测异常，未取得可分类原因', '结合服务运行状态排查；不要推断为某个具体供应商错误。'],
 };
 const stages = { provider:'调用评测', handshake:'连接握手', streaming:'发送音频／等待结果', validation:'结果校验', authorization:'会话与授权复核', persistence:'结果保存' };
+const validationCodes=['audio-duration','sentence-id','words-shape','word-text','word-placeholder','word-match-tag','word-timing','word-timing-order','word-timing-range','word-score','sentence-score','sentence-fluency','normalized-result'];
+const validationFields=['durationSeconds','SentenceId','Words','Word','MatchTag','MemBeginTime','MemEndTime','PronAccuracy','PronFluency'];
 
 export function safeAssessmentDiagnostic(value) {
   if (!value || value.version !== 1 || !['succeeded','unassessable','unknown'].includes(value.outcome)
@@ -29,6 +31,14 @@ export function safeAssessmentDiagnostic(value) {
   const result = {version:1,outcome:value.outcome,stage:value.stage,reason:value.reason};
   if (Number.isSafeInteger(value.providerCode) && value.providerCode > 0 && value.providerCode <= 9999) result.providerCode=value.providerCode;
   if (Number.isSafeInteger(value.audioBytesSent) && value.audioBytesSent >= 0 && value.audioBytesSent <= 960000) result.audioBytesSent=value.audioBytesSent;
+  if (value.stage==='validation' && value.reason==='invalid-assessment') {
+    if (validationCodes.includes(value.validationCode)) result.validationCode=value.validationCode;
+    if (validationFields.includes(value.field)) result.field=value.field;
+    if (['undefined','null','array','object','string','number','boolean'].includes(value.valueType)) result.valueType=value.valueType;
+    if (typeof value.observedValue==='number' && Number.isFinite(value.observedValue) && Math.abs(value.observedValue)<=10000000) result.observedValue=value.observedValue;
+    for (const [key,max] of [['wordIndex',499],['wordCount',500],['audioDurationMs',30000]])
+      if (Number.isSafeInteger(value[key]) && value[key]>=0 && value[key]<=max) result[key]=value[key];
+  }
   return result;
 }
 

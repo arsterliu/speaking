@@ -36,9 +36,9 @@ test('I8a3 independent review/publish permission, locked revisions, immutable re
     s=await p.submit(f.teacher.id,f.alpha.id,course.draft.id,h.submission(1));await fail(p.decide(f.teacher.id,f.alpha.id,course.draft.id,{requestId:randomUUID(),revision:1,reviewId:s.reviewId,decision:'approve',note:'核对通过',confirmed:true}),'CONTENT_FORBIDDEN');
     await p.decide(reviewer.id,f.alpha.id,course.draft.id,{requestId:randomUUID(),revision:1,reviewId:s.reviewId,decision:'approve',note:'材料、目标和帮助适用，有限模拟范围已核对。',confirmed:true});assert.equal((await a.getDraft(f.teacher.id,f.alpha.id,course.draft.id)).approval,'approved');assert.equal((await db.query('SELECT count(*)::integer n FROM speaking.course_publications')).rows[0].n,0);
   });
-  await t.test('publish permission/scope/feature gate are enforced; concurrent requests produce one immutable fixed release',async()=>{
+  await t.test('publish permission/scope are enforced without a deployment gate; concurrent requests produce one immutable fixed release',async()=>{
     await fail(p.publish(reviewer.id,f.alpha.id,course.draft.id,h.publishInput(1,s.reviewId,f.alpha.id)),'CONTENT_FORBIDDEN');await fail(p.publish(f.owner.id,f.alpha.id,course.draft.id,h.publishInput(1,s.reviewId,null)),'CONTENT_SCOPE_INVALID');
-    await fail(createCoursePublication(db).publish(f.owner.id,f.alpha.id,course.draft.id,h.publishInput(1,s.reviewId,f.alpha.id)),'CONTENT_PUBLICATION_DISABLED');assert.equal((await a.getDraft(f.teacher.id,f.alpha.id,course.draft.id)).approval,'approved');
+    assert.equal((await createCoursePublication(db).access(f.owner.id,f.alpha.id)).canPublish,true);assert.equal((await a.getDraft(f.teacher.id,f.alpha.id,course.draft.id)).approval,'approved');
     const results=await Promise.all(Array.from({length:10},()=>p.publish(f.owner.id,f.alpha.id,course.draft.id,h.publishInput(1,s.reviewId,f.alpha.id))));assert.equal(new Set(results.map(r=>r.publicationId)).size,1);release=results[0];
     const row=(await db.query('SELECT * FROM speaking.course_publications WHERE id=$1',[release.publicationId])).rows[0];assert.equal(row.owner_tenant_id,f.alpha.id);assert.equal(row.snapshot.runtime.integration,'activity-learning-v1');assert.equal(restorePublishedActivities(row.snapshot)[0].id,'first');
     await assert.rejects(db.query("UPDATE speaking.course_publications SET snapshot='{}' WHERE id=$1",[release.publicationId]),/immutable/iu);
@@ -78,9 +78,9 @@ test('I8a3 independent review/publish permission, locked revisions, immutable re
 
 test('I8a3 public source revisions stay pinned; revocation fans out, bad structure/unsupported mode cannot enter review',async t=>{
   const f=await accountFixture(t),h=await publicationFixture(f);t.after(()=>h.close());const p=h.publication;
-  const course=await h.make({actor:f.platform,tenant:null});await h.preview(course);let s=await h.approve(course);await fail(p.publish(f.platform.id,null,course.draft.id,h.publishInput(1,s.reviewId,null)),'CONTENT_SCOPE_INVALID');
-  assert.equal((await p.detail(f.platform.id,null,course.draft.id)).publicationReadiness.code,'revision_not_shared');
-  await h.materials.changeState(f.platform.id,null,course.source.id,{version:course.source.version,action:'share',confirmed:true});const release=await p.publish(f.platform.id,null,course.draft.id,h.publishInput(1,s.reviewId,null));
+  const course=await h.make({actor:f.platform,tenant:null});await h.preview(course);await fail(p.submit(f.platform.id,null,course.draft.id,h.submission(1)),'CONTENT_SCOPE_INVALID');
+  assert.equal((await p.detail(f.platform.id,null,course.draft.id)).publicationReadiness.code,'course_use_required');
+  await h.materials.changeState(f.platform.id,null,course.source.id,{version:course.source.version,action:'share',confirmed:true});const s=await h.approve(course);const release=await p.publish(f.platform.id,null,course.draft.id,h.publishInput(1,s.reviewId,null));
   assert.equal((await p.published(f.other.id,f.beta.id,release.publicationId)).visibility,'platform_shared');
   const source=await h.materials.get(f.platform.id,null,course.source.id);await h.materials.savePages(f.platform.id,null,source.id,{version:source.version,pages:[{number:1,text:'The robot is reading.',reviewed:true,excluded:false}]});
   const revised=await h.materials.get(f.platform.id,null,source.id);await h.materials.changeState(f.platform.id,null,source.id,{version:revised.version,action:'share',confirmed:true});assert.equal((await p.published(f.other.id,f.beta.id,release.publicationId)).source.revision,1);

@@ -100,7 +100,7 @@ export function createBatchViews(ui){
       const artSettings=setup.artFields.read(data);
       confirmedRequest=send({materialId,title:data.title.trim(),revision:s.revision,pages:range.ready,ageNotes:data.ageNotes,abilityNotes:data.abilityNotes,goal:data.goal,minutes:Number(data.minutes),artSettings,confirmedTokenBudget:config.analysisTokenBudget,...(preparation?{preparationId:preparation.id}:{})});
       const heading=el('h2',{tabindex:'-1'},'核对本次分析'),details=el('dl',{class:'analysis-summary'});
-      for(const [label,value]of [['课程名称',confirmedRequest.title],['引用材料',`${s.title} · 修订 ${s.revision}`],['实际分析',`${range.ready.length} 页 · 第 ${compactPageRange(range.ready)} 页`],['本次分析预算',`${config.analysisTokenBudget.toLocaleString('zh-CN')} token`],['教学要求',[data.ageNotes,data.abilityNotes,data.goal,`每课时约 ${data.minutes} 分钟`].filter(Boolean).join(' · ')],['课时配图',artSettings.enabled?'课时内容检查通过后自动生成候选，另使用图片服务额度':'暂不自动配图']])details.append(el('dt',{},label),el('dd',{},value));
+      for(const [label,value]of [['课程名称',confirmedRequest.title],['引用材料',`${s.title} · 修订 ${s.revision}`],['实际分析',`${range.ready.length} 页 · 第 ${compactPageRange(range.ready)} 页`],['本次分析预算',`${config.analysisTokenBudget.toLocaleString('zh-CN')} token`],['教学要求',[data.ageNotes,data.abilityNotes,data.goal,`每课时约 ${data.minutes} 分钟`].filter(Boolean).join(' · ')],['课时配图','手动点击生成时使用图片服务额度，生成后仍需确认采用']])details.append(el('dt',{},label),el('dd',{},value));
       const back=button('返回修改',()=>{confirmation.hidden=true;setup.hidden=false;setup.querySelector('[name=title]')?.focus();},'secondary');
       const confirmForm=form('确认并开始分析',[p('确认后仅分析材料并生成课时规划；课时内容将在后续选定批次后制作。','form-note')],async()=>{
         if(starting||generation!==mark)return;starting=true;back.disabled=true;
@@ -132,7 +132,7 @@ export function createBatchViews(ui){
     function paintArtSettings(){
       const settings=d.artSettings;if(!settings){settingsHost.replaceChildren();return;}
       const key=JSON.stringify([settings,d.writable]);if(key===lastArtSettings||dirty)return;lastArtSettings=key;
-      const fields=createCurriculumArtFields(ui,settings),summary=p(`${settings.enabled?'已启用自动配图':'未启用自动配图'} · ${settings.style}`,'form-note');
+      const fields=createCurriculumArtFields(ui,settings),summary=p(`手动生成图片 · ${settings.style}`,'form-note');
       const editor=watch(form('保存课程图片设置',[fields.root],async data=>{
         d.artSettings=await api(`${base()}/plans/${id}/art-settings`,{method:'PUT',body:{requestId:crypto.randomUUID(),version:settings.version,...fields.read(data)}});dirty=false;lastArtSettings='';paintArtSettings();notice(artSettingsSavedMessage(d.artSettings.enabled));await refreshProgress();
       }));

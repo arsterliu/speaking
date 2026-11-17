@@ -92,6 +92,7 @@ test('I8a4 public release can be assigned independently in two tenants; source w
   const task=await l.catalog.assign(f.teacher.id,f.alpha.id,l.input(['activity-2']));assert.equal((await l.complete(await l.start(task,'activity-2'))).taskProgress.completed,true);
   const betaStudent=await f.account('student_beta'),betaMember=await f.tenants.addMember(f.other.id,f.beta.id,{userId:betaStudent.id,displayName:'小贝',roles:['student']}),group=await l.teaching.createClass(f.other.id,f.beta.id,{name:'另一个机构的班级'});
   await l.teaching.setRelationship(f.other.id,f.beta.id,group.id,'students',{membershipId:betaMember.id,status:'active'});
+const betaOwner=(await f.tenants.getAccess(f.other.id,f.beta.id)).membership;await f.tenants.setMemberRoles(f.other.id,f.beta.id,betaOwner.id,['org_owner','teacher']);await l.teaching.setRelationship(f.other.id,f.beta.id,group.id,'teachers',{membershipId:betaOwner.id,status:'active'});
   const betaTask=await l.catalog.assign(f.other.id,f.beta.id,{...l.input(['first']),classId:group.id},'manage');assert.equal((await l.catalog.tasks(f.other.id,f.beta.id,group.id,'manage'))[0].id,betaTask.id);assert.equal((await l.catalog.available(f.other.id,f.beta.id)).some(c=>c.id===l.release.publicationId),true);
   await assert.rejects(l.catalog.results(f.teacher.id,f.alpha.id,betaTask.id));
   const before=(await f.database.query('SELECT snapshot FROM speaking.course_publications WHERE id=$1',[l.release.publicationId])).rows[0].snapshot;

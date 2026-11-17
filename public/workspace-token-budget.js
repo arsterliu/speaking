@@ -12,7 +12,7 @@ export function createTokenBudgetPanel(ui) {
     if(!budget)return null;
     const box=section(title,
       p(`已用 ${tokenText(budget.used)} / ${tokenText(budget.limit)}`,'step-note'),
-      el('progress',{max:String(budget.limit),value:String(Math.min(budget.used,budget.limit)),'aria-label':title,style:'width:100%'}),
+      el('progress',{class:'token-budget-progress',max:String(budget.limit),value:String(Math.min(budget.used,budget.limit)),'aria-label':title}),
       budget.reserved?p(`另有 ${tokenText(budget.reserved)} 暂占预算，用于尚未返回用量的请求；这不是实际用量，无需填写核实。`,'form-note'):null,
       p((budget.charged??budget.used)>=budget.limit?`预算已用完（含预留）。${budgetRecoveryMessage({canManage,running:budget.running})}`:`可用 ${tokenText(budget.remaining)}${budget.running?' · 正在处理当前请求':''}`,'form-note'),
       p('输入与输出合计，修改和重试持续累计。每次请求前检查预算，最后一次可能超出；调用次数不限。','form-note'));

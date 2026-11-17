@@ -19,11 +19,11 @@ export function createCourseArtViews(ui){
       message.textContent=body.action==='style'?'画风已保存。可生成需更新的配图，确认采用后替换当前图片。':['adopt','skip','settings'].includes(body.action)?'已保存。图片变更需要重新提交审核；已有对话与语音验证记录保留。':'已保存。生成和上传的图片需要确认采用。';
     }
     function paintStyle(){
-      if(styleLabel)styleLabel.textContent=`统一画风：${data.style?.name??'温暖儿童绘本'}。自动结合本课情境、人物、材料事实和示例对话准备配图。`;
+      if(styleLabel)styleLabel.textContent=`统一画风：${data.style?.name??'温暖儿童绘本'}。点击生成后，结合本课情境和人物准备配图。`;
       if(stylePicker)stylePicker.value=data.style.id;
       const c=data.curriculum;inheritance.replaceChildren();
       if(c){
-        inheritance.append(p(c.frozen?`本修订保留审核时的画风和图片大小：头像 ${data.limits.avatarKB} KB / 背景 ${data.limits.backgroundKB} KB。后续工作稿继承《${c.title}》的整课设置。`:`继承《${c.title}》的统一画风和大小：头像 ${data.limits.avatarKB} KB / 背景 ${data.limits.backgroundKB} KB。${c.enabled?'已启用自动配图。':'尚未启用自动配图。'}`,'step-note'));
+        inheritance.append(p(c.frozen?`本修订保留审核时的画风和图片大小：头像 ${data.limits.avatarKB} KB / 背景 ${data.limits.backgroundKB} KB。后续工作稿继承《${c.title}》的整课设置。`:`继承《${c.title}》的统一画风和大小：头像 ${data.limits.avatarKB} KB / 背景 ${data.limits.backgroundKB} KB。图片需手动点击生成。`,'step-note'));
         if(c.canConfigure&&c.planId)inheritance.append(el('a',{class:'button-link secondary',href:`${location.pathname}?view=authoring&batchPlan=${c.planId}&settings=images`},'前往整课图片设置'));
         else inheritance.append(p('整课图片设置由课程创建者或机构管理员统一调整。','form-note'));
       }
@@ -31,8 +31,7 @@ export function createCourseArtViews(ui){
     function schedule(){
       clearTimeout(timer);if(!connected())return dispose();
       const active=data.slots.some(s=>s.jobs.some(j=>['queued','running'].includes(j.status)));
-      const waiting=data.editable&&data.curriculum?.enabled&&!data.curriculum.frozen&&data.slots.some(s=>!s.skipped&&(!s.adoptedId||s.needsStyleUpdate)&&!s.candidates.length);
-      if(!active&&!waiting)return;
+      if(!active)return;
       timer=setTimeout(async()=>{
         if(!connected())return dispose();if(host.hidden)return schedule();
         if(loading)return schedule();loading=true;

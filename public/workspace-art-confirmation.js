@@ -79,12 +79,12 @@ export function createArtConfirmation(ui){
       const others=s.uses?.some(use=>{try{return JSON.parse(use.key)[0]===selectedActivity;}catch{return false;}});
       if(activities.length>1&&s.activityId!==selectedActivity&&!others)row.hidden=true;
       if(!data.editable)return row;
-      const details=el('details',{class:'art-confirm-replace'},el('summary',{},'更换'));
+      const details=el('details',{class:'art-confirm-replace'},el('summary',{},asset||s.candidates.length?'更换':'生成或上传'));
       const key=s.fingerprint??s.key;details.open=openReplacements.has(key);
       details.addEventListener('toggle',()=>{if(!details.isConnected)return;if(details.open)openReplacements.add(key);else openReplacements.delete(key);});
       const options=el('div',{class:'art-confirm-options'});
       for(const candidate of [s.adopted,...s.candidates].filter((a,i,all)=>a&&all.findIndex(b=>b?.id===a.id)===i))options.append(el('div',{class:'art-confirm-candidate'},images.picture(candidate,load,{name:slotName(s),background:s.kind==='background'}),button(candidate.id===selected?'已选择':'选择此图',()=>setChoice(s,candidate.id),'secondary')));
-      const generate=button(active?'正在生成…':'重新生成',()=>regenerate(s),'secondary');generate.disabled=busy||!!active;
+      const generate=button(active?'正在生成…':asset||s.candidates.length?'重新生成':'生成图片',()=>regenerate(s),'secondary');generate.disabled=busy||!!active;
       options.append(generate,button('此处暂不配图',()=>setChoice(s,null),'quiet-button'));
       if(active)options.append(button('停止生成',()=>mutate({action:'cancel',slotKey:s.key}),'secondary'));
       const upload=form('上传替换',[field('选择图片（PNG、JPEG、WebP，最大 20 MB）','image',{type:'file',accept:'image/png,image/jpeg,image/webp'})],async(_values,node)=>{
@@ -109,12 +109,12 @@ export function createArtConfirmation(ui){
         const unchanged=data.preparation?.ready&&groups().every(s=>choice(s)?.assetId===(s.adoptedId??(s.skipped?null:undefined)));
         const primary=button(busy?'正在保存…':unchanged?'进入正式预演':`确认 ${selected} 张并进入预演`,()=>unchanged?onContinue(data):confirm(),'primary');primary.disabled=busy||pending>0;
         const skip=button('本课暂不配图',()=>confirm(true),'secondary');skip.disabled=busy;
-        actions.append(p(pending?`还有 ${pending} 处未准备好，可等待、上传或选择暂不配图。`:'确认人物与场景无误后，再进行正式预演。','form-note'),primary,skip,p('暂不配图将保存为无图版本，不会关闭整课自动配图。','form-note'));
+        actions.append(p(pending?`还有 ${pending} 处未准备好，可点击生成、上传或选择暂不配图。`:'确认人物与场景无误后，再进行正式预演。','form-note'),primary,skip,p('暂不配图将保存为无图版本；之后仍可手动添加。','form-note'));
       }else actions.append(p('当前修订仅供查看。需要调整配图时，请回到可编辑工作稿。','form-note'));
       actions.append(button('先试对话',onTrial,'quiet-button'),p('先试对话不计入正式预演。','form-note'));
     }
     function paint(){
-      const c=data.curriculum;settings.replaceChildren(el('div',{class:'art-confirm-setting-title'},el('strong',{},'整课自动配图'),p(c?.enabled?'已开启':'未开启',`art-confirm-enabled${c?.enabled?' is-enabled':''}`)),p(data.style.name,'form-note'));
+      const c=data.curriculum;settings.replaceChildren(el('div',{class:'art-confirm-setting-title'},el('strong',{},'整课图片设置'),p('手动生成','art-confirm-enabled')),p(data.style.name,'form-note'));
       if(c?.canConfigure&&c.planId&&!c.frozen)settings.append(settingsPanels.launcher({endpoint:`${endpoint.split('/authoring/')[0]}/authoring-batches/plans/${c.planId}`,label:'更改整课设置',className:'quiet-button art-settings-link',focusTarget:()=>settings.querySelector('button'),onSave:async saved=>{status.textContent=artSettingsSavedMessage(saved.enabled);const stamp=++sequence,updated=await api(endpoint,{signal:controller.signal});if(connected()&&stamp===sequence)receive(updated);}}));
       else if(c)settings.append(p(c.frozen?'本修订保留审核时的图片设置。':'由课程创建者或机构管理员统一调整。','form-note'));
       else settings.append(p('本课可手动生成或上传配图。','form-note'));
@@ -125,8 +125,7 @@ export function createArtConfirmation(ui){
     function schedule(){
       clearTimeout(timer);if(!connected())return;
       const active=data.slots.some(s=>s.jobs.some(j=>['queued','running'].includes(j.status)));
-      const waiting=data.editable&&data.curriculum?.enabled&&data.slots.some(s=>!s.adoptedId&&!s.skipped&&!s.candidates.length&&!s.jobs.length);
-      if(!active&&!waiting&&!failures)return;
+      if(!active&&!failures)return;
       timer=setTimeout(async()=>{
         if(!connected())return;if(busy||refreshing)return schedule();
         const stamp=sequence;refreshing=true;
@@ -136,7 +135,7 @@ export function createArtConfirmation(ui){
       },failures?Math.min(30000,3000*2**Math.min(failures,4)):active?3000:10000);
     }
     function dispose(){closed=true;clearTimeout(timer);controller.abort();settingsPanels.clear();}
-    try{const updated=await api(endpoint,{signal:controller.signal});if(connected()){status.textContent='自动生成的是候选，确认采用后才会用于学生练习。';receive(updated);}}
+    try{const updated=await api(endpoint,{signal:controller.signal});if(connected()){status.textContent='点击“生成或上传”准备图片；生成的是候选，确认采用后才会用于学生练习。';receive(updated);}}
     catch(error){if(connected()){status.textContent=error.message;actions.replaceChildren(button('重新读取配图',async()=>{try{const updated=await api(endpoint,{signal:controller.signal});if(connected()){status.textContent='配图已读取，请确认当前选择。';receive(updated);}}catch(e){if(connected())status.textContent=e.message;}},'secondary'));}}
     return{dispose,refreshRoles(){if(data&&connected())paint();},selectActivity(id){selectedActivity=id;if(data)paint();},get data(){return data;}};
   }

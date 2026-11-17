@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {accountFixture} from './helpers/accounts.mjs';
 import {createWorkspaceApp} from '../server/workspace-http.mjs';
+import {replaceWorkspaceState} from '../public/workspace-routes.js';
 
 test('深层管理页面刷新、旧入口拒绝、权限和录音策略保留',async t=>{
   const f=await accountFixture(t),server=createWorkspaceApp(f);server.listen(Number(new URL(f.baseURL).port),'127.0.0.1');await once(server,'listening');
@@ -19,4 +20,18 @@ test('深层管理页面刷新、旧入口拒绝、权限和录音策略保留',
   r=await get('/admin/courses',platform.cookie);assert.equal(r.status,200);assert.match(r.headers.get('permissions-policy'),/microphone=\(self\)/);
   r=await get('/admin/authoring/unknown/x',platform.cookie);assert.equal(r.status,404);
   r=await get('/workspace-routes.js');assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/javascript/);
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'history');
+  t.after(()=>previous?Object.defineProperty(globalThis,'history',previous):delete globalThis.history);
+  let address;globalThis.history={replaceState:(_state,_title,href)=>{address=href;}};
+  const owner=await f.signIn(f.owner);
+  const ctx=await (await get('/api/workspace/context',owner.cookie)).json();
+  const switched=await fetch(f.baseURL+'/api/workspace/switch',{method:'POST',headers:{cookie:owner.cookie,origin:f.baseURL,'content-type':'application/json','x-csrf-token':ctx.csrf},body:JSON.stringify({tenantId:f.alpha.id})});
+  assert.equal(switched.status,200);
+  for(const [input,expected]of [
+    ['/org?view=review&status=approved&search=QA','/org/review?status=approved&search=QA'],
+    ['/org?view=materials&material=synthetic&page=2','/org/materials?material=synthetic&page=2']
+  ]){
+    replaceWorkspaceState(null,'',input);assert.equal(address,expected);
+    r=await get(address,owner.cookie);assert.equal(r.status,200,'用户操作写入地址后应可刷新打开');
+  }
 });

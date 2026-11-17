@@ -68,6 +68,23 @@ export function revisionChangeGroups(differences=[]) {
 }
 function turnText(t,pkg){return [pkg.roles.find(r=>r.id===t.speakerRoleId)?.nameZh+' → '+pkg.roles.find(r=>r.id===t.addresseeRoleId)?.nameZh,t.text,t.goal?value(t.goal):null].filter(Boolean).join('\n');}
 function sceneText(a){const pkg=a.package;return [a.title,pkg.description,...(pkg.turns??[]).map(t=>turnText(t,pkg)),...(pkg.tasks??[]).map(t=>value(t))].filter(Boolean).join('\n');}
+// Describe structural proximity, not whether a change was requested or necessary.
+export function revisionChangeSections(group){
+  const dialogue=[],related=[],other=[];
+  const turnPath=path=>path.match(/^(.*\.turns\.[^.]+)(?:\.(.*))?$/u);
+  const changedTurns=new Set(group.items.flatMap(item=>{const match=turnPath(item.path);return match&&(!match[2]||match[2]==='text')?[match[1]]:[];}));
+  for(const item of group.items){
+    const match=turnPath(item.path);
+    if(match&&(!match[2]||match[2]==='text')||item.path.includes('.turnOrder.'))dialogue.push(item);
+    else if(match&&changedTurns.has(match[1]))related.push(item);
+    else other.push(item);
+  }
+  return [
+    {key:'dialogue',title:'台词变化',items:dialogue},
+    {key:'related',title:'同句关联调整',note:'这些字段属于台词已变化的话轮；请核对是否确有必要。',items:related},
+    {key:'other',title:'其他变化',note:'这些改动不属于上述台词的同句话轮，采用候选时也会一并生效。',items:other}
+  ].filter(section=>section.items.length);
+}
 export function changedText(before,after){
   const a=Array.from(before??''),b=Array.from(after??'');let start=0,end=0;
   while(start<a.length&&start<b.length&&a[start]===b[start])start++;

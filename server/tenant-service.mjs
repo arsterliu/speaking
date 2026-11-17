@@ -151,7 +151,7 @@ export function createTenantService(database, { now = Date.now } = {}) {
 
     listTenants: actorId => transaction(async tx => {
       await platform(tx, actorId);
-      return (await tx.query('SELECT * FROM speaking.tenants ORDER BY created_at, id')).rows.map(tenantDto);
+      return (await tx.query('SELECT * FROM speaking.tenants ORDER BY created_at, id')).rows.map(row=>({...tenantDto(row),ownerPhone:row.owner_phone||''}));
     }),
 
     createTenant: (actorId, input) => transaction(async tx => {
@@ -257,6 +257,8 @@ export function createTenantService(database, { now = Date.now } = {}) {
       await tx.query("DELETE FROM speaking.membership_roles WHERE tenant_id = $1 AND membership_id = $2 AND role = 'org_owner'", [tenantId, access.membership.id]);
       await insertRoles(tx, tenantId, access.membership.id, ['org_admin']);
       await insertRoles(tx, tenantId, next.id, ['org_owner']);
+      await tx.query(`UPDATE speaking.tenants SET owner_phone=COALESCE(
+        (SELECT phone FROM speaking.account_contacts WHERE user_id=$2),'') WHERE id=$1`, [tenantId, next.user_id]);
       await audit(tx, actorId, tenantId, 'tenant.ownership_transferred', next.id, { previousOwnerMembershipId: access.membership.id });
       return memberDto(await member(tx, tenantId, next.id));
     }),

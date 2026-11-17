@@ -99,6 +99,7 @@ test('I4 发布、布置、持久化练习及机构边界',async t=>{
     await teaching.setRelationship(f.other.id,f.beta.id,betaClass.id,'students',{membershipId:member.id,status:'active'});
     await teaching.grantAuthorization(f.other.id,f.beta.id,member.id,{source:'guardian',evidenceReference:'SYNTHETIC-BETA',grantedAt:new Date(clock-1000).toISOString(),expiresAt:new Date(clock+86400000).toISOString(),noticeVersion:recordingNoticeVersion,confirmed:true});
     await catalog.grant(f.platform.id,f.beta.id,{versionId:version.id,status:'active'});
+const betaOwner=(await f.tenants.getAccess(f.other.id,f.beta.id)).membership;await f.tenants.setMemberRoles(f.other.id,f.beta.id,betaOwner.id,['org_owner','teacher']);await teaching.setRelationship(f.other.id,f.beta.id,betaClass.id,'teachers',{membershipId:betaOwner.id,status:'active'});
     const betaTask=await catalog.assign(f.other.id,f.beta.id,{classId:betaClass.id,versionId:version.id,title:'乙机构水果',studentIds:null,dueAt:null},'manage');
     const signed=await f.signIn(f.student),auth=await f.auth.session(signed.headers);await f.database.query('INSERT INTO speaking.workspace_sessions VALUES($1,$2)',[auth.session.id,f.beta.id]);
     const bp={actorId:f.student.id,sessionId:auth.session.id,tenantId:f.beta.id};assert.equal((await learning.list(bp)).records.length,0);
@@ -163,7 +164,7 @@ test('I4 HTTP 认证、当前机构、CSRF、共享设备及生产默认关闭',
   assert.equal(settingsPage.status,200);assert.equal(settingsPage.headers.get('permissions-policy'),'microphone=(), camera=(), geolocation=()');await settingsPage.arrayBuffer();
   const station=await l.teaching.createStation(f.teacher.id,f.alpha.id,l.group.id,f.studentMember.id),cookie=`speaking_station=${station.token}`;
   const stationCtx=await (await request('/api/station/context',{cookie})).json();
-  assert.equal((await request('/api/station/learning/tasks',{cookie})).status,200);
-  assert.equal((await request('/api/station/learning/sessions',{cookie,csrf:stationCtx.csrf,method:'POST',body:{taskId:l.task.id,requestId:randomUUID()}})).status,201);
+  assert.equal((await request('/api/station/learning/tasks',{cookie})).status,404);
+  assert.equal((await request('/api/station/learning/sessions',{cookie,csrf:stationCtx.csrf,method:'POST',body:{taskId:l.task.id,requestId:randomUUID()}})).status,404);
   await assert.rejects(createInstitutionLearning(f.database).start(l.principal,{taskId:l.task.id,requestId:randomUUID()}),e=>e.code==='LEARNING_NOT_OPEN');
 });

@@ -112,7 +112,7 @@ export function createAuthoringViews(ui) {
     if(course.plan?.id){
       const plan=await api(`${base().replace(/authoring$/u,'authoring-batches')}/plans/${course.plan.id}`);
       main.append(section('关联材料与课程设置',p(plan.source.bookTitle??course.title),p(`材料修订 ${plan.source.revision}`,'form-note'),el('a',{href:`${location.pathname}?view=materials&material=${plan.source.materialId}`},'查看关联材料'),
-        plan.artSettings?p(`${plan.artSettings.enabled?'已开启':'未开启'}自动配图 · ${plan.artSettings.style}`):null,
+        plan.artSettings?p(`手动生成图片 · ${plan.artSettings.style}`):null,
         el('a',{class:'button-link secondary',href:route(`&batchPlan=${plan.id}&settings=images`)},'查看课程设置')));
       const budget=budgetPanel(plan.budget,{url:`${base().replace(/authoring$/u,'authoring-batches')}/plans/${plan.id}/budget`,canManage:plan.canManageBudget&&plan.writable,title:'材料分析预算'});if(budget)main.append(section('课程规划与分析',p('这份预算用于材料分析与课时划分，不包含各课时内容生成和修改的额度。','form-note'),budget));
       if(plan.productionHistory?.length)main.append(section('制作批次',...plan.productionHistory.map(b=>el('article',{class:'course-row'},p(`制作批次 · ${dateText(b.createdAt)}${b.total!=null?` · ${b.total} 个课时`:''}`),el('a',{href:route(`&batch=${b.id}`)},'查看批次进度')))));
@@ -233,7 +233,7 @@ export function createAuthoringViews(ui) {
   function activityCard(a){return courseContent.activity(a);}
   async function draftView(main,id){
     const d=await api(`${base()}/drafts/${id}`);let revisionCandidate=null,revisionAvailable=true;
-    let previewOverview;
+    let previewOverview,publicationTask;
     const tasks=[],addTask=node=>{tasks.push(node);main.append(node);return node;};
     const context=d.context??currentCourse??{},batchId=new URLSearchParams(location.search).get('batch')??d.batchId;
     const directoryFilter=new URLSearchParams(location.search).get('lessonStatus');
@@ -252,11 +252,11 @@ export function createAuthoringViews(ui) {
           el('ol',{},...issues.map(issue=>el('li',{},issue))),issues.length?null:p('没有具体问题记录，请对照课程填写修改要求。'),
           candidate?el('a',{class:'button-link secondary',href:route(`&job=${candidate.id}`)},'查看最新修改方案'):null));
         }
-      else if(d.approval==='approved')addTask(section('待发布',p('当前修订已审核通过，尚未上线。请有发布权限的人员核对范围后发布。'),button('查看审核与发布',()=>d.openReview?.(),'secondary')));
+      else if(d.approval==='approved')publicationTask=addTask(section('待发布',p('当前修订已审核通过，尚未上线。'),button('查看发布条件',()=>d.openReview?.(),'secondary')));
       else if(d.approval!=='returned')addTask(previewOverview=previewNextStep(main,id,d));
     }
     if(d.approval==='pending')addTask(section('等待审核',p(`工作稿修订 ${d.revision} 已提交，当前只读。等待有审核权限的人员核对内容与预演记录。`),button('查看审核进度',()=>d.openReview?.(),'secondary')));
-    if(d.approval==='published')addTask(section('当前正式版已上线',p(`修订 ${d.revision} 已发布。需要更新时，可从标题区“编辑工作稿”开始；新版审核发布后才替换正式版。`),button('查看发布记录',()=>d.openReview?.(),'secondary')));
+    if(d.approval==='published')addTask(el('section',{class:'studio-publication-status','aria-label':'发布状态'},p(`修订 ${d.revision} 已发布`,'publication-label'),button('查看发布记录',()=>d.openReview?.(),'quiet-button'),p('需要更新时，可从标题区“编辑工作稿”开始；新版审核发布后才替换正式版。','form-note publication-explanation')));
     if(d.writable===false)addTask(section('当前仅可查看',p('机构服务或编辑权限暂不可用，已有内容和记录保留。请联系课程负责人处理。')));
     const workflow=d.workflow??courseWorkflow({...d,revisionStatus:revisionCandidate?.status,baseRevision:revisionCandidate?.baseRevision??(revisionCandidate?d.revision:undefined)});
     const overview=section('课程内容',p(d.proposal.description),p(`修订 ${d.revision} · ${workflow.label}`,'step-note'),el('ul',{},...d.proposal.objectives.map(x=>el('li',{},x))),p(d.proposal.learnerNotes),...d.proposal.assumptions.map(x=>p(`教学假设：${x}`)));main.append(overview);
@@ -267,6 +267,7 @@ export function createAuthoringViews(ui) {
     if(d.returnFeedback||d.approval==='returned')addTask(section('审核退回意见',p(d.returnFeedback?.note??'本修订已退回，请核对审核记录中的意见。'),p((d.editable??d.writable)?'修改表单已带入本次意见。可以补充要求，再生成修改候选；采用后须重新预演并提交审核。':'退回意见已保留；当前工作稿只读。','form-note'),
       (d.editable??d.writable)?button('去修改课程',()=>{main.querySelector('#authoring-revision-panel>button')?.click();}):null));
     const publicationPanels=publication?await publication.authoringControls(d,{workspace:true}):null;
+    if(publicationPanels?.publicationTask){if(publicationTask)publicationTask.replaceChildren(...publicationPanels.publicationTask.children);else addTask(publicationPanels.publicationTask);}
     const online=publicationPanels?.publications?.find(p=>p.state==='active');
     const reviewControls=publicationPanels?.controls??publicationPanels;
     if(reviewControls)main.append(reviewControls);
@@ -323,7 +324,7 @@ export function createAuthoringViews(ui) {
     const stage=workflow.stage;
     let confirmation;
     const updateLabel=d.lastModification?.groups.length?` · 已更新：${d.lastModification.groups.filter(g=>g.stageId).map(g=>g.title.replace(/^教学活动 · /u,'')).join('、')||'课时内容'}`:'';
-    const studioView=studio.mount(main,{key:id,title:d.proposal.title,subtitle:`工作稿 ${d.revision} · ${workflow.label}${online&&d.approval!=='published'?` · 线上修订 ${online.revision} 仍在使用`:''}${updateLabel}`,workflow,context,voiceSettings,headerActions:publicationPanels?.headerActions??[],reviewControls,information,checks,help:[platformHelp],activities:d.proposal.activities,cards:studioCards,assistant,records,summary:overview,revisionForm,stateVersion:`${d.revision}:${d.approval}`,backHref,artStep,previewStep:useArtFlow?previewOverview:null,onStage:loadSound,artReady:!!d.artPreparation?.ready,workflowStage:stage,onActivity:activityId=>confirmation?.selectActivity(activityId),art:host=>artViews.mount(host,`${base()}/drafts/${id}/art`,{onChange:manifest=>{d.art=manifest;}}),review:publication?.reviewInWorkspace?host=>publication.reviewInWorkspace(host,id,{workspace:true}):null,sourceURL:`${base().replace(/authoring$/u,'content')}/drafts/${id}`,preview:d.writable?a=>openPreview(main,id,d,a):null});
+    const studioView=studio.mount(main,{key:id,title:d.proposal.title,subtitle:`工作稿 ${d.revision} · ${workflow.label}${publicationPanels?.scopeLabel?` · ${publicationPanels.scopeLabel}`:''}${online&&d.approval!=='published'?` · 线上修订 ${online.revision} 仍在使用`:''}${updateLabel}`,workflow,context,voiceSettings,headerActions:publicationPanels?.headerActions??[],reviewControls,information,checks,help:[platformHelp],activities:d.proposal.activities,cards:studioCards,assistant,records,summary:overview,revisionForm,stateVersion:`${d.revision}:${d.approval}`,backHref,artStep,previewStep:useArtFlow?previewOverview:null,onStage:loadSound,artReady:!!d.artPreparation?.ready,workflowStage:stage,onActivity:activityId=>confirmation?.selectActivity(activityId),art:host=>artViews.mount(host,`${base()}/drafts/${id}/art`,{onChange:manifest=>{d.art=manifest;}}),review:publication?.reviewInWorkspace?host=>publication.reviewInWorkspace(host,id,{workspace:true}):null,sourceURL:`${base().replace(/authoring$/u,'content')}/drafts/${id}`,preview:d.writable?a=>openPreview(main,id,d,a):null});
     if(studioView.isDetailPage)return;
     void loadSound(stage);
     d.openReview=studioView.showReview;d.updateWorkflow=value=>{studioView.updateWorkflow({...value,revision:d.revision});reviewControls?.updateReadiness?.();};
@@ -398,8 +399,8 @@ export function createAuthoringViews(ui) {
     let coverageSignature;
     const contentTitle=el('h2',{tabindex:'-1'},'课程内容');
     const contentBody=el('div',{class:'simulation-content-body'});
-    const content=el('aside',{id:`simulation-content-${crypto.randomUUID()}`,class:'simulation-content','aria-label':'课程内容',hidden:''},
-      el('header',{class:'simulation-content-header'},contentTitle,button('收起课程内容',()=>setContentOpen(false),'quiet-button')),contentBody);
+    const content=el('dialog',{id:`simulation-content-${crypto.randomUUID()}`,class:'simulation-content simulation-content-drawer','aria-label':'课程内容',hidden:''},
+      el('header',{class:'simulation-content-header'},contentTitle,button('关闭课程内容',()=>setContentOpen(false),'quiet-button')),contentBody);
     const body=el('div',{class:'simulation-body'},host,content);let contentBuilt=false;
     const notesKey=`${ui.noteActor?.()??'current-view'}:${base()}:${id}:${d.revision}:${a.id}`;
     const storageKey=ui.noteActor?.()?`speaking-preview-notes:${notesKey}`:null;
@@ -429,6 +430,13 @@ export function createAuthoringViews(ui) {
     const notesToggle=button(notesState.records.length?`问题记录（${notesState.records.length}）`:'提出修改意见',()=>openNotes(),'secondary');
     const contentToggle=button('课程内容',()=>setContentOpen(content.hidden),'secondary');
     contentToggle.setAttribute('aria-controls',content.id);contentToggle.setAttribute('aria-expanded','false');
+    contentToggle.setAttribute('aria-haspopup','dialog');
+    content.addEventListener('cancel',event=>{event.preventDefault();event.stopPropagation();setContentOpen(false);});
+    content.addEventListener('click',event=>{
+      if(event.target!==content)return;
+      const rect=content.getBoundingClientRect();
+      if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)setContentOpen(false);
+    });
     function setContentOpen(open){
       if(open)learning.pause();
       if(open)notes.root.hidden=true;
@@ -439,7 +447,11 @@ export function createAuthoringViews(ui) {
           ...d.proposal.activities.filter(other=>other.id!==a.id).map(other=>disclosure(`其他情境 · ${other.title}`,courseContent.activity(other))),courseContent.platformNote());
         contentBuilt=true;
       }
-      content.hidden=!open;body.classList.toggle('has-content',open);contentToggle.setAttribute('aria-expanded',String(open));
+      // A modal drawer overlays the rehearsal; it must never shrink its grid.
+      body.classList.toggle('has-content',false);
+      if(open){content.hidden=false;if(!content.open)content.showModal();}
+      else{if(content.open)content.close();content.hidden=true;}
+      contentToggle.setAttribute('aria-expanded',String(open));
       (open?contentTitle:contentToggle).focus({preventScroll:true});
     }
     const finish=async()=>{closePreview();await d.refreshPreview?.();};
@@ -448,7 +460,7 @@ export function createAuthoringViews(ui) {
       const form=main.querySelector('#authoring-revision-form'),input=form?.querySelector('textarea');
       if(input&&note){input.value=[input.value.trim(),note].filter(Boolean).join('\n\n');input.dispatchEvent?.(new Event('input',{bubbles:true}));const scope=form.querySelector('[name=targetActivity]');if(scope){scope.value=stageId?revisionScopeValue(a.id,stageId):(a.package.schemaVersion==='oral-scene-package-v1'&&d.proposal.activities.length===1?'':a.id);scope.dispatchEvent?.(new Event('input',{bubbles:true}));}input.focus({preventScroll:true});}
     };
-    closePreview=()=>{if(closed)return;closed=true;learning.clear();dialog.close();dialog.remove();};
+    closePreview=()=>{if(closed)return;closed=true;learning.clear();if(content.open)content.close();dialog.close();dialog.remove();};
     const feedback=p('','simulation-feedback recording-error');feedback.hidden=true;feedback.setAttribute('role','alert');
     const more=disclosure('更多',...(d.editable?[notesToggle]:[]),button('重新开始本课情境',async()=>{learning.clear();await prepare();},'secondary'));
     more.classList.add('simulation-more');more.addEventListener('click',event=>{if(event.target.closest('button'))more.open=false;});

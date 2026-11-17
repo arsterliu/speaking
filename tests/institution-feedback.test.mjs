@@ -146,7 +146,7 @@ test('I5 HTTP 平台额度与账单、教师报告、个人和共享设备反馈
   assert.equal((await request(base,{method:'POST',body:input,csrf:ctx.csrf})).status,404);
   const station=await l.teaching.createStation(f.teacher.id,f.alpha.id,l.group.id,f.studentMember.id),cookie=`speaking_station=${station.token}`;
   const stationCtx=await(await request('/api/station/context',{cookie})).json();
-  assert.equal((await request(`/api/station/learning/sessions/${view.id}/assess`,{cookie,method:'POST',body:input})).status,403);
+  assert.equal((await request(`/api/station/learning/sessions/${view.id}/assess`,{cookie,method:'POST',body:input})).status,404);
   assert.equal((await request(`/api/station/learning/sessions/${view.id}/assess`,{cookie,method:'POST',body:input,csrf:stationCtx.csrf})).status,404);
   const teacher=await f.signIn(f.teacher),teacherCtx=await(await request('/api/workspace/context',{cookie:teacher.cookie})).json();
   await request('/api/workspace/switch',{cookie:teacher.cookie,csrf:teacherCtx.csrf,method:'POST',body:{tenantId:f.alpha.id}});

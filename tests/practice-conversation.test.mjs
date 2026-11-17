@@ -6,9 +6,17 @@ const el=(...a)=>new ViewNode(...a),ui={el,p:(s,c)=>el('p',{class:c},s),button:(
 const host={speakerRoleId:'host',speakerRoleZh:'主人',addresseeRoleId:'guest',addresseeRoleZh:'客人'},mum={...host,speakerRoleId:'mum',speakerRoleZh:'妈妈'};
 const partner=(text,dialogue=host)=>({role:'assistant',text,dialogue});
 
+test('临时识别先显示原话与等待状态，完成后移除且不改变保存的对话',()=>{
+  const render=createPracticeConversation(ui,{}),view={conversation:[partner('Hello!')],response:{text:'Hello!',dialogue:host}},before=structuredClone(view);
+  const node=render(view,()=>{},{pendingTranscript:{text:'I like apples.'}});
+  assert.equal(node.querySelectorAll('.practice-pending-transcript').length,1);assert.match(node.textContent,/I like apples.*已识别，正在准备回应/s);
+  assert.deepEqual(view,before);assert.equal(render(view,()=>{}).querySelectorAll('.practice-pending-transcript').length,0);
+});
+
 test('学生先开口时显示当前目标，不要求等待伙伴，也不重复英文平台提示',()=>{
   const render=createPracticeConversation(ui,{}),node=render({instruction:'欢迎客人进门',conversation:[],response:{text:'Your turn.',speaker:'system',dialogue:{speakerRoleId:'platform'}}},()=>{},{student:true});
-  assert.match(node.textContent,/这次由你先开口：欢迎客人进门/);
+  assert.match(node.textContent,/由你先开口/);
+  assert.equal(node.querySelector('.practice-opening-task').textContent,'欢迎客人进门');
   assert.doesNotMatch(node.textContent,/请先听|Your turn/);
 });
 
@@ -38,4 +46,14 @@ test('长对话可在主对话区回看全部原话，不再依赖第二个历�
   const node=render({conversation:turns,response:turns.at(-1)},()=>{});
   assert.equal(node.querySelectorAll('.practice-turn').length,14);
   assert.match(node.textContent,/Turn 1\./);assert.match(node.textContent,/Turn 14\./);
+});
+
+test('突出正在播放的可见话轮，不提前展示下一句，也不把旧回复当成学生回答后的新回复',()=>{
+  const render=createPracticeConversation(ui,{}),batch=[partner('First.'),partner('Second.',mum)];
+  const conversation=[partner('Earlier.'),...batch.map((m,i)=>({...m,id:`4-assistant-${i}`}))];
+  const node=render({revision:4,conversation,response:{dialogueTurns:batch}},()=>{},{visibleTurns:1,playingTurn:0});
+  assert.equal(node.querySelector('.is-current-response .partner-text').textContent,'First.');
+  assert.match(node.textContent,/Earlier\./);assert.doesNotMatch(node.textContent,/Second\./);
+  const pending=render({conversation:[partner('Question?'),{role:'user',text:'Answer.'}],response:{speaker:'system',text:'正在准备回复'}},()=>{});
+  assert.equal(pending.querySelector('.is-current-response'),null);
 });

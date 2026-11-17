@@ -29,17 +29,17 @@ export function curriculumLessonGroup(course){
 export function publicationMaterialMessage(info){
   if(!info)return '材料发布准备状态尚未读取。';
   if(info.code==='source_unavailable')return '引用材料暂不可用于发布，请先核对材料状态、改编权限和页面完整性。';
-  if(info.code==='revision_not_shared')return `引用的材料修订 ${info.revision} 尚未开放为公共修订。${info.latestRevision>info.revision?`最新材料已是修订 ${info.latestRevision}；开放新版不会自动开放当前引用的旧修订，请先核对引用版本。`:'请先核对材料来源及共享用途，再由材料负责人开放这个修订。'}`;
-  return info.scope==='platform_shared'?`引用的材料修订 ${info.revision} 已开放，满足公共发布的材料范围要求。`:'材料可用于本机构发布，无需开放到公共材料库。';
+  if(info.code==='course_use_required')return info.draftId?`待确认：材料修订 ${info.revision} 中本课选用的内容可用于公共课程。`:`课时提交审核前，需分别确认引用材料修订 ${info.revision} 的公共课程用途；整份材料无需开放到公共材料库。`;
+  return info.scope==='platform_shared'?(info.courseUseConfirmed?'已确认本课引用内容可用于公共课程。':`引用的材料修订 ${info.revision} 已获公共使用许可。`):'材料可用于本机构发布，无需开放到公共材料库。';
 }
 
 export function createPublicationPreparation(ui,info,{refresh}={}){
   if(!info)return null;
   const {el,p,section,button}=ui;
-  return section(info.scope==='platform_shared'?'公共发布准备 · 材料范围':'本机构发布准备 · 材料范围',
+  return section(info.scope==='platform_shared'?'发布范围：公共课程':'发布范围：本机构课程',
     p(publicationMaterialMessage(info),info.ready?'form-note':'step-note'),
-    p('这里只检查材料范围；各课时还需完成配图、预演和审核，再单独确认发布。','form-note'),
-    el('div',{class:'actions'},!info.ready&&info.canManageMaterial?el('a',{class:'button-link secondary',href:`${location.pathname}?view=materials&material=${info.materialId}`},'前往材料管理'):!info.ready?p('请联系材料负责人处理；此处不会自动公开材料。','form-note'):null,refresh?button('重新检查发布准备',refresh,'secondary'):null));
+    p('提交审核前统一核对引用用途、配图和预演；审核通过后单独确认发布。','form-note'),
+    el('div',{class:'actions'},!info.ready&&info.code==='source_unavailable'&&info.canManageMaterial?el('a',{class:'button-link secondary',href:`${location.pathname}?view=materials&material=${info.materialId}`},'处理材料状态'):null,refresh?button('重新检查发布准备',refresh,'secondary'):null));
 }
 
 export function createCurriculumLessons(ui,{plan,route,state,onBatch,onChange,details}){

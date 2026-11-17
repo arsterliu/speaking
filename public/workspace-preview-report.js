@@ -60,7 +60,7 @@ export function createPreviewReport(ui,{view,activity,revision,status,state={},o
     const review=view.languageReview,content=el('div',{},heading('角色回复的表达建议','结合当前角色、交流对象与本次原话，给出最多三条重点建议；推荐说法不代表唯一正确答案。'));
     const incomplete=[...new Map((view.expressionAttempts??[]).filter(a=>!a.completed).map(a=>[a.target,a])).values()].slice(-3);
     for(const attempt of incomplete){const goal=data.goals.find(g=>g.id===attempt.target);if(!goal?.example)continue;
-      content.append(el('article',{class:'report-card report-content-advice'},goal.teachingActivityTitle?p(`教学活动 · ${goal.teachingActivityTitle}`,'eyebrow'):null,el('h4',{},`如何回应「${goal.title}」`),attempt.dialogue?p(messageLabel({role:'user',dialogue:attempt.dialogue}),'eyebrow'):null,
+      content.append(el('article',{class:'report-card report-content-advice'},goal.teachingActivityTitle?p(`教学活动 · ${goal.teachingActivityTitle}`,'eyebrow'):null,el('h4',{},`如何回应「${goal.title}」`),attempt.dialogue?p(messageLabel({role:'user',dialogue:attempt.dialogue,inputMode:attempt.inputMode}),'eyebrow'):null,
         p(attempt.inputMode==='audio'?'当时的识别回复 · 可能有误':'当时的文字回复','eyebrow'),p(attempt.text,'report-quote'),
         p(goal.completed?'这次回复当时未达成目标；后续回复已经完成了该目标。':'这次回复尚未达成当时的目标，建议先回应任务要求，再补充其他内容。'),p('按这个角色完整回应，可参考','eyebrow'),p(goal.example,'report-recommended-expression'),
         p('来自课程中当前角色的示范句，可使用其他合适表达；参考句不是你当时的原话，也不会补写完成证据。','form-note'),goalLink(goal)));
@@ -74,7 +74,7 @@ export function createPreviewReport(ui,{view,activity,revision,status,state={},o
     if(!review.items?.length)content.append(el('section',{class:'report-card'},p(review.reviewedAttempts===0?'本次没有可用的英文原话，暂时不能给出表达建议。':'本次没有发现需要明确修改的措辞。可以保留符合角色和目标的原说法。')));
     for(const item of review.items??[]){const goal=data.goals.find(g=>g.id===item.target||g.evidence.some(e=>e.attemptId===item.attemptId));
       content.append(el('article',{class:'report-card report-expression-card'},el('header',{class:'report-speech-heading'},el('h4',{},goal?.title??'本次回复'),el('span',{class:'report-feedback-status'},item.kind==='correction'?'表达修正':'更自然的说法')),
-        goal?.teachingActivityTitle?p(`教学活动 · ${goal.teachingActivityTitle}`,'eyebrow'):null,item.dialogue?p(messageLabel({role:'user',dialogue:item.dialogue}),'eyebrow'):null,
+        goal?.teachingActivityTitle?p(`教学活动 · ${goal.teachingActivityTitle}`,'eyebrow'):null,item.dialogue?p(messageLabel({role:'user',dialogue:item.dialogue,inputMode:item.inputMode}),'eyebrow'):null,
         p(item.inputMode==='audio'?'本次识别原话片段 · 识别可能有误':'本次文字回复片段','eyebrow'),p(item.original,'report-quote'),p('推荐表达','eyebrow'),p(item.better,'report-recommended-expression'),
         p('为什么这样更合适','eyebrow'),p(item.explanationZh),item.messageId?action('在完整对话中查看这次回复',()=>navigate('dialogue',{messageId:item.messageId}),'report-text-action'):null));
     }

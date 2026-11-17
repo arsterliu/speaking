@@ -7,11 +7,12 @@ import {previewRuntimeOptions,syntheticAudio} from './helpers/preview-runtime.mj
 import {createCourseAuthoring} from '../server/course-authoring.mjs';
 import {loadConfig} from '../server/providers.mjs';
 import {skipMissingArt} from './helpers/art-preparation.mjs';
+import {projectTencentResult} from '../server/pronunciation-tencent.mjs';
 
 test('预演反馈覆盖所有录音：未送评测与服务无法评测独立展示，诊断保留且读取不重发',async t=>{
-  const f=await accountFixture(t);let text='Hello there.',assessments=0;
+  const f=await accountFixture(t);let text='Hello there.',assessments=0,assessmentResult={status:'unassessable',segments:[],issues:['no-match']};
   const options=previewRuntimeOptions({pronunciation:true,asrText:()=>text});
-  options.assessorFactory=async()=>({assess:async()=>{assessments++;return {status:'unassessable',segments:[],issues:['no-match']};}});
+  options.assessorFactory=async()=>({assess:async()=>{assessments++;return assessmentResult;}});
   const h=await publicationFixture(f,{previewOptions:options});t.after(()=>h.close());const c=await h.make(),actor=c.actor.id,tenant=c.tenant,id=c.draft.id;await skipMissingArt(h.db,id);
   let p=await h.authoring.preview(actor,tenant,id,{revision:1,activityId:'first',confirmed:true,requestId:randomUUID()});
   const turn=()=>h.authoring.preview(actor,tenant,id,{revision:1,activityId:'first',previewId:p.id,turnRevision:p.turnRevision,requestId:randomUUID(),action:'submit',audio:syntheticAudio});
@@ -20,6 +21,24 @@ test('预演反馈覆盖所有录音：未送评测与服务无法评测独立�
   p=await h.authoring.preview(actor,tenant,id,{previewId:p.id});assert.deepEqual(p.practiceView.feedback.map(f=>f.status),['not_requested','unassessable']);assert.equal(p.practiceView.feedback[1].reason,'no_match');
   const usage=(await h.db.query("SELECT metrics FROM speaking.authoring_preview_usage WHERE preview_id=$1 AND stage='pronunciation'",[p.id])).rows[0];assert.equal(usage.metrics.reason,'no_match');
   await h.authoring.preview(actor,tenant,id,{previewId:p.id});assert.equal(assessments,1);
+  for(const [response,reason] of [
+    [projectTencentResult({PronAccuracy:101,PronFluency:0.9,Words:[{Word:'Hello',MatchTag:0,PronAccuracy:75,MemBeginTime:-1,MemEndTime:-1}]},3,{mode:'sentence'}),'invalid_assessment'],
+    [{status:'unassessable',segments:[],issues:['incomplete-stream']},'incomplete_stream'],
+  ]){
+    assessmentResult=response;
+    p=await h.authoring.preview(actor,tenant,id,{revision:1,activityId:'first',confirmed:true,requestId:randomUUID()});
+    p=await turn();await h.authoring.previewDrain();p=await h.authoring.preview(actor,tenant,id,{previewId:p.id});
+    const feedback=p.practiceView.feedback[0],count=assessments;
+    assert.equal(feedback.status,'unassessable');assert.equal(feedback.reason,reason);
+    const metrics=(await h.db.query("SELECT metrics FROM speaking.authoring_preview_usage WHERE preview_id=$1 AND stage='pronunciation'",[p.id])).rows[0].metrics;
+    assert.equal(metrics.reason,reason);assert.equal(metrics.assessmentDiagnostic.reason,reason.replaceAll('_','-'));
+    if(reason==='invalid_assessment'){
+      assert.equal(metrics.assessmentDiagnostic.field,'PronAccuracy');assert.equal(metrics.assessmentDiagnostic.observedValue,101);
+      assert.match(feedback.message,/评测已结束/u);assert.doesNotMatch(feedback.message,/准备/u);
+    }
+    for(const key of ['assessmentDiagnostic','PronAccuracy','observedValue'])assert.equal(JSON.stringify(p).includes(key),false);
+    await h.authoring.preview(actor,tenant,id,{previewId:p.id});assert.equal(assessments,count);
+  }
 });
 
 test('学生体验仿真：真实运行协议、覆盖门槛、隔离、恢复与中断（合成供应商）',async t=>{

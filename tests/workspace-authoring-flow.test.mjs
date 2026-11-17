@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAuthoringViews} from '../public/workspace-authoring.js';
-import {createPublicationViews} from '../public/workspace-publication.js';
+import {createPublicationViews,publicationBlockers} from '../public/workspace-publication.js';
 import {createAuthoringStudio} from '../public/workspace-authoring-studio.js';
 import {courseWorkflow} from '../public/course-workflow.js';
 import {ViewNode,walkView} from './helpers/view-dom.mjs';
@@ -22,6 +22,57 @@ function fixture(t,search,respond){
   return{ui,main,calls,button:label=>walkView(main).find(n=>n.tagName==='BUTTON'&&text(n)===label)};
 }
 const draft=()=>({id:'draft',proposal:syntheticProposal(),review:{ready:true,issues:[],summary:'合成复核'},revision:1,approval:'unreviewed',editable:true,writable:true,previews:[],previewProgress:[{id:'first',title:'教室对话',completed:false}]});
+
+test('待发布入口保留审核结果并说明引用用途阻碍',async t=>{
+  const d=draft();d.approval='approved';d.editable=false;
+  const info={state:'approved',capabilities:{edit:true,publish:true},reviews:[],publications:[],history:[],publicationReadiness:{ready:false,code:'course_use_required',draftId:'draft',revision:4,scope:'platform_shared'}};
+  const f=fixture(t,'?view=authoring&draft=draft',url=>url.includes('/content/')?info:url.endsWith('/authoring')?{jobs:[]}:d);
+  f.ui.publication=createPublicationViews(f.ui);const views=createAuthoringViews(f.ui);t.after(()=>views.clear());await views.view(f.main);
+  const task=text(f.main.querySelector('.studio-assistant'));
+  assert.match(task,/审核已通过.*发布受阻 1 项/);assert.doesNotMatch(task,/发布功能尚未启用|部署维护/);assert.match(task,/材料修订 4 中本课选用/);
+  assert.ok(f.button('查看发布条件'));assert.equal(f.button('前往确认发布'),undefined);
+  await f.button('查看发布条件').click();assert.equal(document.activeElement,f.main.querySelector('.studio-review-evidence'));
+  assert.equal(f.calls.filter(c=>c.method==='POST'||c.method==='PUT').length,0);
+});
+
+test('发布条件区分账号权限、服务状态和材料范围',()=>{
+  const ready={capabilities:{publish:true},publicationReadiness:{ready:true}};
+  assert.deepEqual(publicationBlockers(ready,'platform'),[]);
+  assert.match(publicationBlockers({...ready,capabilities:{publish:false}},'org')[0],/没有发布权限/);
+  const blocked=publicationBlockers({...ready,writable:false,capabilities:{publish:false}},'org');
+  assert.equal(blocked.length,1);assert.match(blocked[0],/机构服务暂不可用/);
+});
+
+test('提交准备就地确认本课用途，未确认不能提交，不调用材料共享接口',async t=>{
+  const d=draft();d.previewProgress[0].completed=true;
+  const info={id:'draft',revision:1,state:'unreviewed',proposal:d.proposal,writable:true,capabilities:{edit:true,publish:true},reviews:[],publications:[],history:[],
+    source:{title:'内部材料',pages:[{number:8},{number:9}],usageNote:'本课使用'},publicationReadiness:{ready:false,code:'course_use_required',draftId:'draft',selectionId:'selection',revision:4,scope:'platform_shared',canConfirmCourseUse:true}};
+  const f=fixture(t,'?view=authoring&draft=draft',()=>info),views=createPublicationViews(f.ui);
+  const panels=await views.authoringControls(d,{workspace:true});f.main.append(panels.controls);
+  assert.match(text(panels.controls),/发布范围：公共课程/);assert.match(text(panels.controls),/第 8、9 页/);
+  const forms=f.main.querySelectorAll('form'),submit=forms.find(form=>text(form).includes('提交审核'));assert.equal(submit.querySelector('button[type="submit"]').disabled,true);
+  await f.button('确认本课引用用途').click();
+  const dialog=f.main.querySelector('dialog');assert.equal(dialog.open,true);
+  const confirm=dialog.querySelector('form');assert.ok(confirm);await confirm.work({confirmed:'on'});
+  const writes=f.calls.filter(call=>call.method==='POST');assert.equal(writes.length,1);assert.equal(writes[0].url,'/api/platform/content/drafts/draft/confirm-use');
+  assert.equal(writes[0].body.selectionId,'selection');assert.equal(writes[0].body.revision,1);assert.equal(writes[0].body.confirmed,true);
+  info.publicationReadiness.ready=true;info.publicationReadiness.code='ready';
+  const ready=await views.authoringControls(d,{workspace:true});assert.equal(ready.controls.querySelector('.course-submission-fields button[type="submit"]').disabled,false);
+});
+
+test('审核通过后回看内容的主操作指向发布，不重新引导配图',t=>{
+  const f=fixture(t,'?view=authoring',()=>({})),workflow=courseWorkflow({approval:'approved',artPreparation:{ready:true},previewProgress:[{completed:true}]});
+  createAuthoringStudio(f.ui).mount(f.main,{key:'lesson',title:'课程',cards:[el('article',{},'正文')],artStep:el('section',{},'配图'),workflow,workflowStage:0,artReady:true});
+  const action=f.main.querySelector('.studio-actionbar');assert.match(text(action),/查看发布条件/);assert.doesNotMatch(text(action),/下一步：配图/);
+});
+
+test('重复打开已加载审核详情仍移动到详情，且不提交或重复读取',async t=>{
+  const f=fixture(t,'?view=authoring',()=>({}));let reads=0;
+  const view=createAuthoringStudio(f.ui).mount(f.main,{key:'lesson',title:'课程',cards:[el('article',{},'正文')],review:async host=>{reads++;host.append(el('p',{},'发布条件'));}});
+  view.showReview();await new Promise(resolve=>setImmediate(resolve));document.activeElement=null;
+  view.showReview();assert.equal(document.activeElement,f.main.querySelector('.studio-review-evidence'));assert.equal(reads,1);
+  assert.equal(f.main.querySelector('.studio-review').hidden,false);
+});
 
 test('课程制作首页直接提供整门课程与配图设置，不藏在批量制作折叠区',async t=>{
   const f=fixture(t,'?view=authoring',url=>url.endsWith('/authoring-batches')?{groups:[{curriculumId:'curriculum',title:'家访课程',current:{id:'plan',status:'saved',lessonCount:1},history:[]}]}:{courses:[],writable:true}),views=createAuthoringViews(f.ui);t.after(()=>views.clear());
@@ -195,13 +246,17 @@ test('预演内查看整课与当前活动，开关侧栏保留录音和同一�
   assert.equal(host.querySelector('input'),null);
   await walkView(host).find(n=>n.dataset.focus==='record').work();assert.equal(recorder.state,'recording');
   const controls=host.querySelector('.practice-controls'),requests=f.calls.length;
-  await toggle.work();assert.equal(panel.hidden,false);assert.equal(toggle.getAttribute('aria-expanded'),'true');
+  await toggle.work();assert.equal(panel.hidden,false);assert.equal(panel.open,true);assert.equal(panel.tagName,'DIALOG');assert.equal(toggle.getAttribute('aria-expanded'),'true');
+  assert.equal(dialog.querySelector('.simulation-body').classList.contains('has-content'),false);
   assert.equal(host.querySelector('.practice-controls'),controls);assert.equal(recorder.state,'recording');assert.equal(stops,0);assert.equal(f.calls.length,requests);
   assert.match(text(panel),/当前预演情境/);assert.match(text(panel),/整课目标与说明/);assert.match(text(panel),/其他情境 · 另一个活动/);
   const task=d.proposal.activities[0].package.tasks[0];
   for(const value of [d.proposal.description,d.proposal.objectives[0],task.contextZh,task.learnerRoleZh,task.partnerRoleZh,task.entryText,task.goals[0].help.keyword,task.goals[0].help.starter,task.goals[0].help.example])assert.ok(text(panel).includes(value),value);
-  await walkView(panel).find(n=>n.tagName==='BUTTON'&&text(n)==='收起课程内容').work();assert.equal(panel.hidden,true);assert.equal(document.activeElement,toggle);
+  await walkView(panel).find(n=>n.tagName==='BUTTON'&&text(n)==='关闭课程内容').work();assert.equal(panel.hidden,true);assert.equal(panel.open,false);assert.equal(document.activeElement,toggle);
   assert.equal(recorder.state,'recording');assert.equal(f.calls.length,requests);assert.equal(host.querySelector('.practice-controls'),controls);
+  await toggle.work();let prevented=false,stoppedPropagation=false;
+  panel.listeners.cancel({preventDefault(){prevented=true;},stopPropagation(){stoppedPropagation=true;}});
+  assert.equal(prevented,true);assert.equal(stoppedPropagation,true);assert.equal(panel.hidden,true);assert.equal(dialog.open,true);assert.equal(document.activeElement,toggle);
   await walkView(host).find(n=>n.dataset.focus==='cancel-record').work();assert.equal(host.querySelector('input'),null);
   await toggle.work();const content=panel.firstChild??panel.children[0];await walkView(host).find(n=>n.dataset.focus==='record').work();await walkView(host).find(n=>n.dataset.focus==='record').work();await recorder.stopped;
   assert.match(text(host),/Next reply/);assert.equal(panel.hidden,false);assert.equal(panel.children[0],content);assert.equal(dialog.querySelector('.learning-main'),host);
@@ -374,7 +429,7 @@ test('退回优先于已完成预演，待审核有明确交接，已发布的�
     try{await views.view(f.main);await new Promise(resolve=>setImmediate(resolve));const task=text(f.main.querySelector('.studio-assistant'));
       if(state==='returned'){assert.match(task,/审核退回意见.*请缩短/);assert.doesNotMatch(task,/预演已完成，请提交审核/);}
       if(state==='pending')assert.match(task,/等待审核.*当前只读.*审核权限/);
-      if(state==='published'){assert.match(task,/当前正式版已上线/);assert.ok(walkView(f.main.querySelector('.studio-header')).some(n=>n.tagName==='BUTTON'&&text(n)==='编辑工作稿'));}
+      if(state==='published'){assert.match(task,/修订 1 已发布.*查看发布记录/);assert.ok(walkView(f.main.querySelector('.studio-header')).some(n=>n.tagName==='BUTTON'&&text(n)==='编辑工作稿'));}
       assert.equal(f.main.querySelector('.studio-records form'),null);assert.equal(f.calls.filter(c=>c.method==='POST'||c.method==='PUT').length,0);
     }finally{views.clear();}
   }

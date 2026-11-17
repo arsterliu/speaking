@@ -22,6 +22,7 @@ function live(results=[]){
   }});
   return {provider,calls};
 }
+
 test('当前角色的教材短选择问句忽略ASR标点稳定识别，不补全或交换目标',async()=>{
   const adapter=scene(),context=adapter.context({...adapter.initialState(),step:'drinks-1'});
   const {provider,calls}=live();

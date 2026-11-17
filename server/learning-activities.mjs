@@ -4,6 +4,7 @@ import {speechForActivity} from './speech-profile.mjs';
 import { courseRuntimeHash } from './learning-catalog.mjs';
 import { stableJson } from './authoring-contract.mjs';
 import { requireValue } from './errors.mjs';
+import {learningTaskComplete,learningSessionStatus} from './learning-completion.mjs';
 
 export const assignmentHash=input=>createHash('sha256').update(stableJson(input)).digest('hex');
 export function selectActivities(snapshot,ids) {
@@ -44,11 +45,11 @@ export async function taskNotice(tx,tenant,task) {
 export function taskProgress(activities,records,now=Date.now()) {
   const list=activities.map(a=>{
     const attempts=records.filter(r=>(r.activity_id??'legacy')===a.id),full=attempts.filter(r=>!(r.public_view??r.result)?.rehearsal);
-    const complete=full.filter(r=>{const view=r.public_view??r.result;return view?.taskComplete??(r.status==='completed');}).sort((a,b)=>new Date((a.public_view??a.result)?.completedAt??a.started_at??a.startedAt)-new Date((b.public_view??b.result)?.completedAt??b.started_at??b.startedAt));
+    const complete=full.filter(r=>learningTaskComplete(r.public_view??r.result,r.status)).sort((a,b)=>new Date((a.public_view??a.result)?.completedAt??a.started_at??a.startedAt)-new Date((b.public_view??b.result)?.completedAt??b.started_at??b.startedAt));
     const latest=full[0],view=latest?.public_view??latest?.result,active=attempts.find(r=>r.status==='active'&&(r.public_view??r.result)?.expiresAt>now);
     return {...a,completed:complete.length>0,firstCompletedAt:(complete[0]?.public_view??complete[0]?.result)?.completedAt??complete[0]?.started_at??complete[0]?.startedAt??null,
       attempts:full.length,rehearsals:attempts.length-full.length,activeSessionId:active?.id??null,
-      latest:latest?{id:latest.id,status:latest.status==='completed'&&view?.taskComplete===false?'ended':latest.status==='active'&&view?.expiresAt<=now?'stopped':latest.status,at:latest.started_at??latest.startedAt,
+      latest:latest?{id:latest.id,status:learningSessionStatus(view,latest.status,now),at:latest.started_at??latest.startedAt,
         mode:view?.outcome?.spoken?(view.outcome.written?'mixed':'audio'):view?.outcome?.written?'text':'none',outcome:view?.outcome??null}:null};
   });
   for(const a of list){a.blockedBy=a.prerequisites.filter(id=>!list.find(other=>other.id===id)?.completed);a.ready=a.blockedBy.length===0;}

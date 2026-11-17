@@ -1,3 +1,4 @@
+import {learningTaskComplete} from './learning-completion.mjs';
 export function feedbackDto(row,now=Date.now()) {
   const status=row.status==='pending'&&new Date(row.expires_at).getTime()<=now?'unknown':row.status;
   return {id:row.id,attemptId:row.attempt_id,referenceText:row.reference_text,originalText:row.original_text,
@@ -12,7 +13,7 @@ export function summarizeLearningReport(rows) {
   const students=new Map(),versions=new Map();let assessed=0,unavailable=0;
   for(const row of rows) {
     const student=students.get(row.studentId)??{id:row.studentId,name:row.studentName,started:false,completed:false,spoken:false,help:false,skipped:false,review:false};students.set(row.studentId,student);
-    student.started||=!!row.result;student.completed||=row.taskProgress?row.taskProgress.completed:row.status==='completed'&&!row.result?.rehearsal;student.spoken||=(row.result?.outcome?.spoken??0)>0;
+    student.started||=!!row.result;student.completed||=row.taskProgress?row.taskProgress.completed:learningTaskComplete(row.result,row.status);student.spoken||=(row.result?.outcome?.spoken??0)>0;
     if(row.taskProgress)student.activities=row.taskProgress.activities;
     student.help||=(row.result?.outcome?.help??0)>0;student.skipped||=(row.result?.outcome?.skipped??0)>0;
     for(const feedback of row.feedback??[]) {

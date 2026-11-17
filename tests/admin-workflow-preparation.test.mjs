@@ -26,7 +26,7 @@ test('公开最新材料不能补足旧课时引用，管理入口按实际材�
   const original=await h.materials.get(f.platform.id,null,course.source.id);
   await h.materials.savePages(f.platform.id,null,original.id,{version:original.version,pages:[{number:1,text:'The robot is reading.',reviewed:true,excluded:false}]});
   const latest=await h.materials.get(f.platform.id,null,original.id);await h.materials.changeState(f.platform.id,null,original.id,{version:latest.version,action:'share',confirmed:true});
-  const d=await h.publication.detail(f.platform.id,null,course.draft.id);assert.equal(d.publicationReadiness.ready,false);assert.equal(d.publicationReadiness.code,'revision_not_shared');assert.equal(d.publicationReadiness.revision,1);assert.equal(d.publicationReadiness.publicRevision,2);assert.equal(d.publicationReadiness.canManageMaterial,true);
+  const d=await h.publication.detail(f.platform.id,null,course.draft.id);assert.equal(d.publicationReadiness.ready,false);assert.equal(d.publicationReadiness.code,'course_use_required');assert.equal(d.publicationReadiness.revision,1);assert.equal(d.publicationReadiness.publicRevision,2);assert.equal(d.publicationReadiness.canManageMaterial,true);
   const privateCourse=await h.make();const privateDetail=await h.publication.detail(f.teacher.id,f.alpha.id,privateCourse.draft.id);assert.equal(privateDetail.publicationReadiness.ready,true);assert.equal(privateDetail.publicationReadiness.canManageMaterial,false);
   await assert.rejects(h.publication.detail(f.other.id,f.beta.id,course.draft.id));
 });

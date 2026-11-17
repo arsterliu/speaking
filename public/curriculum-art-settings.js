@@ -1,16 +1,14 @@
 import {createDesignHelpers} from './workspace-design.js';
 const presets=[['warm-storybook-v1','温暖儿童绘本'],['clean-cartoon-v1','清爽卡通'],['soft-watercolor-v1','柔和水彩']];
-export const artSettingsSavedMessage=enabled=>enabled?'已开启自动配图，符合条件的课时将自动补齐缺少的图片候选，仍需确认采用。':'已关闭自动配图，已有图片保留。';
+export const artSettingsSavedMessage=()=> '图片设置已保存；点击生成图片时才会使用，已有图片保留。';
 export function createCurriculumArtFields({el,p,field},value={}, {creating=false}={}){
-  const enabled=field('课程配图','artEnabled',{choices:[['off','暂不自动配图'],['on','自动生成背景和角色头像候选']]}),mode=enabled.querySelector('select');mode.value=value.enabled?'on':'off';
   const style=field('统一画风','artStyleId',{choices:value.styles?.map(s=>[s.id,s.name])??presets}),picker=style.querySelector('select');picker.value=value.styleId??presets[0][0];
   const avatar=field('头像上限（KB）','artAvatarKB',{type:'number',min:5,max:100,value:value.limits?.avatarKB??20});
   const background=field('背景上限（KB）','artBackgroundKB',{type:'number',min:50,max:2048,value:value.limits?.backgroundKB??300});
   const options=el('div',{class:'curriculum-art-options'},style,el('details',{},el('summary',{},'图片大小 · 默认头像 20 KB / 背景 300 KB'),avatar,background));
-  const effect=p('','form-note art-settings-effect');effect.setAttribute('aria-live','polite');
-  const sync=()=>{options.hidden=mode.value!=='on';effect.textContent=creating?(mode.value==='on'?'课时通过内容检查后，将自动生成背景和角色头像候选，使用所选图片服务的额度；仍需人工确认采用。':'新课时暂不自动生成图片，可在课程设置中随时开启。'):(mode.value==='on'?'保存后，已通过内容检查的可编辑课时会自动补齐缺少的图片候选，使用所选图片服务的额度，仍需确认采用。已有候选、已采用或明确跳过的配图不会重复生成。':'保存后不再新增自动配图，并撤下尚未发送的自动任务。已有图片保留；已发出的请求可能继续完成。');};mode.addEventListener('change',sync);sync();
-  const root=el('fieldset',{class:'curriculum-art-fields'},el('legend',{},'课程图片（选填）'),enabled,options,effect);
-  return{root,read:data=>({enabled:(data.artEnabled??mode.value)==='on',styleId:data.artStyleId??picker.value,limits:{avatarKB:Number(data.artAvatarKB??avatar.querySelector('input').value),backgroundKB:Number(data.artBackgroundKB??background.querySelector('input').value)}})};
+  const effect=p('图片由你手动生成。保存设置、制作或修改课程不会发起生图；生成候选后仍需确认采用。','form-note art-settings-effect');
+  const root=el('fieldset',{class:'curriculum-art-fields'},el('legend',{},'课程图片设置'),options,effect);
+  return{root,read:data=>({enabled:false,styleId:data.artStyleId??picker.value,limits:{avatarKB:Number(data.artAvatarKB??avatar.querySelector('input').value),backgroundKB:Number(data.artBackgroundKB??background.querySelector('input').value)}})};
 }
 
 // Open the same whole-course settings without leaving the current lesson/list.

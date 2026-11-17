@@ -1,4 +1,4 @@
-import {workspaceLocation as location} from './workspace-routes.js';
+import {workspaceLocation as location,replaceWorkspaceState} from './workspace-routes.js';
 import { createDesignHelpers } from './workspace-design.js';
 
 export function parseMaterialPageRange(value, count, maximum = 20) {
@@ -266,7 +266,7 @@ export function createMaterialViews(ui) {
         }); editor.addEventListener('input', () => { dirty = true; }); body.append(editor);
       }
       selector.addEventListener('change', async () => { if (dirty && !await confirmAction('离开未保存的这一页？', '当前输入尚未保存。取消后可先保存，再查看其他页。', '放弃本页输入')) { selector.value = previous; return; } dirty = false; previous = selector.value;
-        const query = new URLSearchParams(location.search); query.set('page', selector.value); history.replaceState(null, '', `${location.pathname}?${query}`); await show(Number(selector.value)); });
+        const query = new URLSearchParams(location.search); query.set('page', selector.value); replaceWorkspaceState(null, '', `${location.pathname}?${query}`); await show(Number(selector.value)); });
       await show(Number(previous));
     }
     if (source.files.some(f => f.uploaded) && (source.canEdit || source.allowDownload)) main.append(disclosure('原件下载', ...source.files.filter(f => f.uploaded).map(f => button(f.name, async () => {

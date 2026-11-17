@@ -89,7 +89,7 @@ test('真正判定故障使用独立系统提示，不合成、不推进且重�
   const understand = provider.understandOralTask;
   provider.understandOralTask = async () => { throw Object.assign(new Error('fixture invalid'), { code: 'PROVIDER_INVALID' }); };
   const failed = await say(engine, session, 'The robot is drawing.');
-  const expected = '刚才这句暂时没接上，请稍后再试一次。';
+  const expected = '系统暂时未能完成判断，请稍后重试。这不表示你说错了。';
   assert.equal(failed.response.text, expected);
   assert.equal(failed.step, session.step);
   assert.deepEqual(failed.completedGoals, []);

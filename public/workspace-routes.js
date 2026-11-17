@@ -1,7 +1,7 @@
 // Shared by the HTTP document handler and browser: paths identify pages;
 // query parameters carry filters, selections and workflow context.
 const areas=new Set(['/admin','/org','/teach']);
-const views=new Set(['authoring','review','published','issues','materials','usage','models','speech','members','classes','students','courses']);
+const views=new Set(['authoring','review','published','issues','materials','usage','models','speech','members','classes','students','teachers','profile','courses']);
 const resources={curricula:'curriculum',lessons:'course',drafts:'draft',jobs:'job',plans:'batchPlan',batches:'batch',new:'batchStart'};
 const selectors=Object.values(resources).concat('materialGroup');
 const idPattern=/^[a-zA-Z0-9_-]{1,150}$/u;

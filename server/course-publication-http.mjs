@@ -27,7 +27,7 @@ export async function publicationHttp({req,res,path,login,service,art,tenants,se
     requireValue(Object.values(d.art?.activities??{}).some(a=>artContains(a,picture[2])),'ART_NOT_FOUND','图片不存在或不可访问。',404);
     const image=await art.readStoredAsset(picture[2]);res.writeHead(200,{'Content-Type':image.mimeType,'Content-Length':image.bytes.length,'Cache-Control':'no-store'});res.end(image.bytes);return true;
   }
-  const item=/^(drafts|publications)\/([^/]+)(?:\/(submit|withdraw|decide|publish|revision|editors|state|preview)(?:\/([^/]+))?)?$/u.exec(suffix);
+  const item=/^(drafts|publications)\/([^/]+)(?:\/(submit|withdraw|decide|publish|confirm-use|revision|editors|state|preview)(?:\/([^/]+))?)?$/u.exec(suffix);
   if(item){
     const [,kind,id,operation,child]=item;
     if(!operation&&req.method==='GET')return respond(kind==='drafts'?service.detail(actor,tenant,id):service.published(actor,tenant,id));
@@ -36,6 +36,7 @@ export async function publicationHttp({req,res,path,login,service,art,tenants,se
     }
     if(!child&&req.method==='POST'){
       const body=await bodyOf(req);
+      if(kind==='drafts'&&operation==='confirm-use')return respond(service.confirmUse(actor,tenant,id,body));
       if(kind==='drafts'&&['submit','withdraw','decide','publish','editors'].includes(operation))return respond(service[operation](actor,tenant,id,body));
       if(kind==='drafts'&&operation==='revision')return respond(service.createRevision(actor,tenant,id,body));
       if(kind==='publications'&&operation==='state')return respond(service.changeState(actor,tenant,id,body));

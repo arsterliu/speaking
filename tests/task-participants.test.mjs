@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {accountFixture} from './helpers/accounts.mjs';
+import {seedLearning} from './helpers/learning.mjs';
+test('调整参加学生保留原记录并立即阻止继续，负责人不能代替任课教师布置',async t=>{
+ const f=await accountFixture(t),l=await seedLearning(f);t.after(()=>l.learning.close());
+ const peer=await f.account('task_peer'),member=await f.tenants.addMember(f.owner.id,f.alpha.id,{userId:peer.id,displayName:'同班同学',roles:['student']});
+ await l.teaching.setRelationship(f.owner.id,f.alpha.id,l.group.id,'students',{membershipId:member.id,status:'active'});
+ const input={classId:l.group.id,versionId:l.version.id,title:'带留言任务',studentIds:[f.studentMember.id,member.id],dueAt:null,note:'试着自己说'};
+ await assert.rejects(l.catalog.assign(f.owner.id,f.alpha.id,input,'manage'),e=>e.code==='TEACHING_FORBIDDEN');
+ const task=await l.catalog.assign(f.teacher.id,f.alpha.id,input),view=await l.learning.start(l.principal,{taskId:task.id,requestId:randomUUID()});
+ assert.equal((await l.catalog.tasks(f.teacher.id,f.alpha.id,l.group.id)).find(t=>t.id===task.id).note,'试着自己说');
+ await l.catalog.extend(f.teacher.id,f.alpha.id,task.id,{studentIds:[member.id]});
+ await assert.rejects(l.learning.access(l.principal,view.id),e=>e.code==='TASK_UNAVAILABLE');
+ assert.equal((await l.learning.get(l.principal,view.id)).id,view.id);
+ assert.equal((await l.learning.list(l.principal)).tasks.find(t=>t.id===task.id).recipientActive,false);
+ await l.catalog.extend(f.teacher.id,f.alpha.id,task.id,{studentIds:[member.id,f.studentMember.id]});assert.equal((await l.learning.get(l.principal,view.id)).id,view.id);
+ await assert.rejects(l.catalog.withdraw(f.owner.id,f.alpha.id,task.id,'manage'),e=>e.code==='TEACHING_FORBIDDEN');
+});
