@@ -5,7 +5,7 @@ export function createArtConfirmation(ui){
   const {el,p,button,field,form,api}=ui,images=createArtImages(ui);
   async function mount(host,endpoint,{activities=[],roleControl,onPreview=()=>{},onChange=()=>{},onContinue=()=>{},onTrial=()=>{}}={}){
     const settingsPanels=createCurriculumArtSettings(ui);
-    const controller=new AbortController(),choices=new Map(),choiceVersions=new Map(),regenerations=new Map(),openReplacements=new Set();let data,timer,busy=false,refreshing=false,sequence=0,failures=0,selectedActivity=activities[0]?.id,closed=false;
+    const controller=new AbortController(),choices=new Map(),choiceVersions=new Map(),regenerations=new Map(),openReplacements=new Set(),roleRows=new Map();let data,timer,busy=false,refreshing=false,sequence=0,failures=0,selectedActivity=activities[0]?.id,closed=false;
     const connected=()=>!closed&&host.isConnected;
     const status=p('正在读取配图准备情况…','form-note');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     const heading=el('h2',{},'配图确认'),settings=el('div',{class:'art-confirm-settings'}),list=el('div',{class:'art-confirm-list'}),actions=el('div',{class:'art-confirm-actions'}),progress=p('','form-note');
@@ -75,7 +75,7 @@ export function createArtConfirmation(ui){
       if(s.reuseCount>1)text.append(p(`本小节 ${s.reuseCount} 处共用`,'form-note'));
       const thumbnail=asset?images.picture(asset,load,{name:slotName(s),background:s.kind==='background'}):p(active?'生成中':'暂无图片','art-confirm-empty');
       const row=el('div',{class:'art-confirm-row'},el('div',{class:'art-confirm-row-main'},check,thumbnail,text));
-      if(s.kind==='avatar'&&roleControl){row.classList.add('has-role-sound');row.append(roleControl(s));}
+      if(s.kind==='avatar'&&roleControl){const role=roleControl(s);row.classList.add('has-role-sound');row.append(role);roleRows.set(s,role);}
       const others=s.uses?.some(use=>{try{return JSON.parse(use.key)[0]===selectedActivity;}catch{return false;}});
       if(activities.length>1&&s.activityId!==selectedActivity&&!others)row.hidden=true;
       if(!data.editable)return row;
@@ -120,7 +120,7 @@ export function createArtConfirmation(ui){
       else settings.append(p('本课可手动生成或上传配图。','form-note'));
       const slots=groups(),available=slots.filter(s=>s.adoptedId||s.candidates.length).length,active=slots.filter(s=>s.jobs.some(j=>['queued','running'].includes(j.status))).length;
       progress.textContent=`配图已准备 ${available} / ${slots.length}${active?` · ${active} 张排队或生成中`:''}${data.preparation?.ready&&!selectionChanged()?' · 已确认':' · 等待你确认'}`;
-      list.replaceChildren(...slots.map(row));paintActions();
+      roleRows.clear();list.replaceChildren(...slots.map(row));paintActions();
     }
     function schedule(){
       clearTimeout(timer);if(!connected())return;
@@ -137,7 +137,10 @@ export function createArtConfirmation(ui){
     function dispose(){closed=true;clearTimeout(timer);controller.abort();settingsPanels.clear();}
     try{const updated=await api(endpoint,{signal:controller.signal});if(connected()){status.textContent='点击“生成或上传”准备图片；生成的是候选，确认采用后才会用于学生练习。';receive(updated);}}
     catch(error){if(connected()){status.textContent=error.message;actions.replaceChildren(button('重新读取配图',async()=>{try{const updated=await api(endpoint,{signal:controller.signal});if(connected()){status.textContent='配图已读取，请确认当前选择。';receive(updated);}}catch(e){if(connected())status.textContent=e.message;}},'secondary'));}}
-    return{dispose,refreshRoles(){if(data&&connected())paint();},selectActivity(id){selectedActivity=id;if(data)paint();},get data(){return data;}};
+    return{dispose,refreshRoles(){
+      if(!connected())return;
+      for(const [slot,node]of roleRows){const next=roleControl(slot);node.replaceWith(next);roleRows.set(slot,next);}
+    },selectActivity(id){selectedActivity=id;if(data)paint();},get data(){return data;}};
   }
   return{mount};
 }

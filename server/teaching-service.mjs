@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createTenantService } from './tenant-service.mjs';
 import { requireValue, fault } from './errors.mjs';
 
-export const recordingNoticeVersion = 'speech-practice-v1';
+export const recordingNoticeVersion = 'speech-practice-v2';
+export const supportsRecordingNotice = version => ['speech-practice-v1',recordingNoticeVersion].includes(version);
 const hash = value => createHash('sha256').update(value).digest('hex');
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 function id(value) { requireValue(typeof value === 'string' && uuid.test(value), 'INVALID_ID', '标识无效。'); return value; }
@@ -64,9 +65,10 @@ export function createTeachingService(database, { now = Date.now } = {}) {
     const row = (await tx.query(`SELECT * FROM speaking.recording_authorizations WHERE tenant_id=$1 AND student_membership_id=$2
       ORDER BY (status='active') DESC,recorded_at DESC,id DESC LIMIT 1`, [tenantId,membershipId])).rows[0];
     if (!row) return { status: 'not_recorded', allowed: false };
-    const status = row.status !== 'active' ? row.status : row.notice_version !== recordingNoticeVersion ? 'outdated'
+    const status = row.status !== 'active' ? row.status : !supportsRecordingNotice(row.notice_version) ? 'outdated'
       : new Date(row.expires_at).getTime() <= now() ? 'expired' : 'active';
     return { id: row.id, status, allowed: status === 'active', expiresAt: new Date(row.expires_at).toISOString(),
+      ...(status==='active'&&row.notice_version!==recordingNoticeVersion?{previousNotice:true}:{}),
       ...(details ? { noticeVersion: row.notice_version, source: row.source, evidenceReference: row.evidence_reference,
         grantedAt: new Date(row.granted_at).toISOString(), recordedAt: new Date(row.recorded_at).toISOString(),
         revokedAt: row.revoked_at ? new Date(row.revoked_at).toISOString() : null, revokeReason: row.revoke_reason } : {}) };
@@ -156,13 +158,13 @@ export function createTeachingService(database, { now = Date.now } = {}) {
     grantAuthorization: (actor,tenantId,studentId,input) => transaction(async tx => {
       shape(input,['source','evidenceReference','grantedAt','expiresAt','noticeVersion','confirmed']);
       manager(await access(tx,actor,tenantId,true),true); await student(tx,tenantId,studentId); await ensureProfile(tx,tenantId,studentId);
-      requireValue(input.confirmed===true&&input.noticeVersion===recordingNoticeVersion&&['guardian','adult_self'].includes(input.source),'INVALID_AUTHORIZATION','请核对用途、告知版本和实际授权来源。');
+      requireValue(input.confirmed===true&&supportsRecordingNotice(input.noticeVersion)&&['guardian','adult_self'].includes(input.source),'INVALID_AUTHORIZATION','请核对用途、告知版本和实际授权来源。');
       const grantedAt=date(input.grantedAt),expiresAt=date(input.expiresAt);
       requireValue(grantedAt.getTime()<=now()&&expiresAt.getTime()>now()&&expiresAt>grantedAt,'INVALID_AUTHORIZATION_PERIOD','授权日期不能在未来，有效期须晚于当前时间。');
       await tx.query("UPDATE speaking.recording_authorizations SET status='superseded' WHERE tenant_id=$1 AND student_membership_id=$2 AND status='active'",[tenantId,studentId]);
       await tx.query(`INSERT INTO speaking.recording_authorizations (id,tenant_id,student_membership_id,purpose,notice_version,source,evidence_reference,granted_at,expires_at,recorded_by)
-        VALUES ($1,$2,$3,'speech_practice',$4,$5,$6,$7,$8,$9)`,[randomUUID(),tenantId,studentId,recordingNoticeVersion,input.source,text(input.evidenceReference,160),grantedAt,expiresAt,actor]);
-      await audit(tx,actor,tenantId,'student.authorization_recorded',studentId,{purpose:'speech_practice',noticeVersion:recordingNoticeVersion}); return authorization(tx,tenantId,studentId,true);
+        VALUES ($1,$2,$3,'speech_practice',$4,$5,$6,$7,$8,$9)`,[randomUUID(),tenantId,studentId,input.noticeVersion,input.source,text(input.evidenceReference,160),grantedAt,expiresAt,actor]);
+      await audit(tx,actor,tenantId,'student.authorization_recorded',studentId,{purpose:'speech_practice',noticeVersion:input.noticeVersion}); return authorization(tx,tenantId,studentId,true);
     }),
     revokeAuthorization: (actor,tenantId,studentId,reason) => transaction(async tx => {
       requireValue(['learner_request','guardian_request','record_correction'].includes(reason),'INVALID_REASON','请选择停止授权的原因。');

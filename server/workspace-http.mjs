@@ -8,10 +8,11 @@ import { createHmac } from 'node:crypto';
 import { createTenantService } from './tenant-service.mjs';
 import { createInvitationService } from './invitations.mjs';
 import { createTeachingService, recordingNoticeVersion } from './teaching-service.mjs';
-import { appOrigin, loginName, passwordIdentityIssuer } from './account-auth.mjs';
+import { appOrigin, passwordIdentityIssuer } from './account-auth.mjs';
 import { requireValue, fault } from './errors.mjs';
-import { createLearningCatalog } from './learning-catalog.mjs';
+import {createLearningCatalog} from './learning-catalog.mjs';
 import { createInstitutionLearning } from './institution-learning.mjs';
+import { createStudentRecordings } from './student-recordings.mjs';
 import { createServiceUsage } from './service-usage.mjs';
 import { summarizeLearningReport } from './learning-feedback.mjs';
 import { createLearningRetention } from './learning-retention.mjs';
@@ -40,6 +41,7 @@ const pageRoles = { '/org': ['org_owner', 'org_admin'], '/teach': ['teacher'], '
 const publicFiles = { '/workspace.js': ['workspace.js', 'text/javascript; charset=utf-8'], '/workspace.css': ['workspace.css', 'text/css; charset=utf-8'] };
 publicFiles['/workspace-teaching.js'] = ['workspace-teaching.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-family.js'] = ['workspace-family.js', 'text/javascript; charset=utf-8'];
+publicFiles['/student-recording.js'] = ['student-recording.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-learning.js'] = ['workspace-learning.js', 'text/javascript; charset=utf-8'];
 for(const name of ['lesson-review-view','learning-review','workspace-learning-history','workspace-help','practice-results','practice-errors','authoring-navigation','workspace-routes'])publicFiles[`/${name}.js`]=[`${name}.js`,'text/javascript; charset=utf-8'];
 publicFiles['/workspace-preview-report.js'] = ['workspace-preview-report.js', 'text/javascript; charset=utf-8'];
@@ -92,7 +94,7 @@ async function bodyOf(req, limit = 16384) {
   try { const data = JSON.parse(Buffer.concat(chunks).toString()); requireValue(data && typeof data === 'object' && !Array.isArray(data)); return data; }
   catch { throw fault('INVALID_JSON', '请求内容无效。'); }
 }
-export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, catalog, learning, retention, materials, authoring, authoringModels, publication, art, issues, batches, speechSettings, speechPreview:providedSpeechPreview, trustedProxyIps = [] } = {}) {
+export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, catalog, learning, retention, recordings, materials, authoring, authoringModels, publication, art, issues, batches, speechSettings, speechPreview:providedSpeechPreview, trustedProxyIps = [] } = {}) {
   appOrigin(baseURL);
   const tenants = database && createTenantService(database);
   const invites = database && createInvitationService(database);
@@ -100,7 +102,8 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
   const usage = database && createServiceUsage(database);
   const workspaceHome=database&&createWorkspaceHome(database);
   catalog ??= database && createLearningCatalog(database);
-  learning ??= database && createInstitutionLearning(database);
+  recordings ??= database && createStudentRecordings(database);
+  learning ??= database && createInstitutionLearning(database,{recordings});
   retention ??= database && createLearningRetention(database);
   materials ??= database && createContentMaterials(database);
   authoringModels ??= database && createAuthoringModels(database, { secret });
@@ -123,6 +126,21 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
   const configured = Boolean(database && auth);
   function json(res, value, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(value)); }
   function redirect(res, location) { res.writeHead(303, { Location: location }); res.end(); }
+  function sendRecording(req,res,{bytes,mimeType}) {
+    const headers={'Content-Type':mimeType,'Accept-Ranges':'bytes'};
+    const size=bytes.length, range=req.headers.range;
+    if (!range) {
+      res.writeHead(200,{...headers,'Content-Length':size});return res.end(bytes);
+    }
+    const match=/^bytes=(\d*)-(\d*)$/u.exec(range);
+    const start=match?.[1]?Number(match[1]):match?.[2]?Math.max(0,size-Number(match[2])):NaN;
+    const end=match?.[1]&&match?.[2]?Math.min(size-1,Number(match[2])):size-1;
+    if (!Number.isInteger(start)||start>=size||end<start) {
+      res.writeHead(416,{'Content-Range':`bytes */${size}`});return res.end();
+    }
+    res.writeHead(206,{...headers,'Content-Length':end-start+1,'Content-Range':`bytes ${start}-${end}/${size}`});
+    return res.end(bytes.subarray(start,end+1));
+  }
   function authHeaders(req) {
     const headers = new Headers();
     if (req.headers.cookie) headers.set('cookie', req.headers.cookie);
@@ -313,6 +331,17 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
         }
       }
       if(path==='/api/family/links'&&req.method==='GET')return json(res,await guardians.manageMine(login.actorId));
+      if(path==='/api/recordings/policy'&&req.method==='GET')return json(res,await recordings.policy());
+      const recordingRoute=/^\/api\/recordings\/([^/]+)\/(self|teach|family)(?:\/([^/]+))?(?:\/([^/]+))?$/u.exec(path);
+      if(recordingRoute&&req.method==='GET') {
+        const [,tenant,area,first,second]=recordingRoute;
+        validId(tenant);validId(first);
+        if(area==='family'&&!second)return json(res,await recordings.familyList(login.actorId,tenant,first));
+        requireValue(area==='family'||!second,'NOT_FOUND','页面不存在。',404);
+        const audio=await recordings.read(tenant,login.actorId,area==='family'?validId(second):first,
+          {teacher:area==='teach',guardianLink:area==='family'?first:undefined});
+        return sendRecording(req,res,audio);
+      }
       const familyRoute=/^\/api\/family\/([^/]+)\/links\/([^/]+)(?:\/(summary|authorization|handoff))?$/u.exec(path);
       if(familyRoute) {
         const [,tenant,link,operation]=familyRoute;validId(tenant);validId(link);
@@ -362,6 +391,8 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
       }
       if (path.startsWith('/api/platform/')) {
         await platform(login);
+        if(path==='/api/platform/recordings'&&req.method==='GET')return json(res,await recordings.policy());
+        if(path==='/api/platform/recordings'&&req.method==='PUT')return json(res,await recordings.setPolicy(await bodyOf(req,2048)));
         const usageRoute=/^\/api\/platform\/tenants\/([^/]+)\/(usage|periods)(?:\/([^/]+))?$/u.exec(path);
         if(usageRoute) {
           const [,tenant,kind,id]=usageRoute;validId(tenant);if(id)validId(id);
@@ -369,9 +400,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
           if(kind==='periods'&&!id&&req.method==='PUT')return json(res,await usage.savePeriod(login.actorId,tenant,await bodyOf(req)));
           if(kind==='usage'&&id&&req.method==='PATCH')return json(res,await usage.reconcile(login.actorId,tenant,id,await bodyOf(req)));
         }
-        if(path==='/api/platform/courses/candidates'&&req.method==='GET')return json(res,await catalog.candidates(login.actorId));
         if(path==='/api/platform/courses/versions'&&req.method==='GET')return json(res,await catalog.versions(login.actorId));
-        if(path==='/api/platform/courses/versions'&&req.method==='POST')return json(res,await catalog.publish(login.actorId,await bodyOf(req)),201);
         const courseGrant=/^\/api\/platform\/tenants\/([^/]+)\/courses$/u.exec(path);
         if(courseGrant&&req.method==='GET')return json(res,await catalog.grants(login.actorId,validId(courseGrant[1])));
         if(courseGrant&&req.method==='PUT')return json(res,await catalog.grant(login.actorId,validId(courseGrant[1]),await bodyOf(req)));
@@ -393,7 +422,11 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
         if(resource==='courses'&&!itemId&&req.method==='GET')return json(res,await catalog.available(login.actorId,tenantId));
         if(resource==='assignments') {
           if(!itemId&&req.method==='GET')return json(res,await catalog.tasks(login.actorId,tenantId,validId(new URL(req.url,baseURL).searchParams.get('classId')),scope));
-          if(!itemId&&req.method==='POST')return json(res,await catalog.assign(login.actorId,tenantId,await bodyOf(req),scope),201);
+          if(!itemId&&req.method==='POST') {
+            const input=await bodyOf(req);
+            requireValue(!input.retainRecordings||recordings.enabled,'RECORDING_STORAGE_UNAVAILABLE','作业录音留存尚未配置。',503);
+            return json(res,await catalog.assign(login.actorId,tenantId,input,scope),201);
+          }
           if(itemId&&operation==='results'&&req.method==='GET')return json(res,await catalog.results(login.actorId,tenantId,itemId,scope));
           if(itemId&&operation==='report'&&req.method==='GET')return json(res,summarizeLearningReport(await catalog.results(login.actorId,tenantId,itemId,scope)));
           if(itemId&&!operation&&req.method==='DELETE')return json(res,await catalog.withdraw(login.actorId,tenantId,itemId,scope));

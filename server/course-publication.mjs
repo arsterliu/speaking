@@ -1,10 +1,11 @@
+import {courseRuntimeHash,isCourseRuntimeCompatible} from './course-runtime.mjs';
 import { previewVerified } from './course-preview.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import {materialPublicationReadiness} from './material-publication-readiness.mjs';
 import { createTenantService } from './tenant-service.mjs';
 import { createOralCourse } from './oral-course.mjs';
 import { requireValue } from './errors.mjs';
-import { within, learningAudit, courseRuntimeHash, isCourseRuntimeCompatible } from './learning-catalog.mjs';
+import {within, learningAudit} from './learning-context.mjs';
 import { shape, text, uuid, stableJson, validateProposal } from './authoring-contract.mjs';
 import {courseDialogueIssues} from './course-dialogue-checks.mjs';
 import {courseArtManifest} from './course-art-manifest.mjs';
@@ -20,9 +21,7 @@ export function restorePublishedActivities(snapshot) {
   requireValue(snapshot?.schemaVersion === 'published-dialogue-course-v1' && Array.isArray(snapshot.runtime?.activities), 'CONTENT_RUNTIME_CHANGED', '运行能力已变化，请先验证兼容性。', 409);
   const packages = snapshot.runtime.activities.map(a => JSON.parse(a.packageSource));
   requireValue(!courseDialogueIssues({activities:packages.map(pkg=>({package:pkg}))}).length,'CONTENT_DIALOGUE_INVALID','这份课程存在台词归属冲突，请由教师修订后再练习；历史记录保留。',409);
-  const legacy = packages.every(pkg => pkg.schemaVersion === 'oral-task-package-v1' && !pkg.rolePlan);
-  const preRoles = packages.every(pkg => ['oral-task-package-v1','oral-task-package-v2'].includes(pkg.schemaVersion) && !pkg.rolePlan);
-  requireValue(isCourseRuntimeCompatible(snapshot.runtime.hash, legacy, preRoles), 'CONTENT_RUNTIME_CHANGED', '运行能力已变化，请先验证兼容性。', 409);
+  requireValue(isCourseRuntimeCompatible(snapshot.runtime.hash), 'CONTENT_RUNTIME_CHANGED', '运行能力已变化，请先验证兼容性。', 409);
   return snapshot.runtime.activities.map(a => { const adapter = createOralCourse(JSON.parse(a.packageSource)); requireValue(adapter.course.version === a.engineVersion && adapter.course.id === a.courseKey, 'CONTENT_RUNTIME_CHANGED', '发布活动运行快照不完整。', 409); return { id: a.id, adapter }; });
 }
 // I8a4 must invoke this guard after its learner/task authorization, for both new

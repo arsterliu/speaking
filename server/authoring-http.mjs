@@ -1,37 +1,7 @@
-import { assessReview } from './authoring-review-evidence.mjs';
-import { readFile } from 'node:fs/promises';
-import sharp from 'sharp';
-import { requireValue, fault } from './errors.mjs';
-import { validateProposal, validateUnderstanding, validateReview } from './authoring-contract.mjs';
-import { prepareGeneratedPackage } from './platform-practice-texts.mjs';
-
-const packageExample = JSON.parse(await readFile(new URL('../fixtures/oral-authoring-example.json', import.meta.url), 'utf8'));
-export async function authoringValidationSample(vision) {
-  const sources = [{ id: 'page-1', kind: 'self-authored', page: 1 }];
-  const pkg = prepareGeneratedPackage(JSON.parse(JSON.stringify(packageExample).replaceAll('self-1', 'page-1')));
-  const assumptions=['电话伙伴在教室里阅读是明确的教学模拟，不作为教材插图事实。'];
-  const understanding={summary:'自编材料给出机器人画画的事实，并用电话情境模拟询问伙伴的位置与动作。',facts:pkg.facts.map(f=>({text:f.textEn,sourceId:'page-1',certainty:f.certainty})),questions:[],assumptions};
-  const proposal = { schemaVersion: 'course-proposal-v1', title: '自编教室验证', description: '独立平台样本，不含机构内容', objectives: pkg.tasks.flatMap(t=>t.goals.map(g=>g.labelZh)), learnerNotes: '小学三至四年级，能理解简单现在进行时，练习描述动作和主动提问。', assumptions, activities: [{ id: 'classroom', title: '教室电话', type: 'dialogue', minutes: 10, prerequisites: [], package: pkg }], samples: [
-    { activityId: 'classroom', kind: 'normal', inputs: ['The robot is drawing.','Where are you?','What are you doing?'], expected: '描述机器人动作，并主动询问伙伴位置和动作；问句得到对应伙伴回答。' },
-    { activityId: 'classroom', kind: 'negative', inputs: ['I like bananas.'], expected: '偏离本课目标，保持当前目标并提供澄清或范围引导，不计为完成。' },
-    { activityId: 'classroom', kind: 'help', inputs: ['请给我完整示范。'], expected: '提供当前目标的学生表达范本，不代替学生完成目标。' },
-  ] };
-  const input = { sources, pages: [{ sourceId: 'page-1', text: 'Self-authored source fact: The robot is drawing. Explicit teaching simulation for the phone dialogue: The partner is in the classroom. The partner is reading. These partner details are simulated teaching information, not facts inferred from the attached independent vision-test colour card.', hasImage: vision }], requirements: { ageNotes:'小学三至四年级',abilityNotes:'能理解简单现在进行时，需要练习主动提问。',goal: '描述机器人动作，主动询问电话伙伴在哪里和在做什么。', minutes: 10 }, understanding, proposal };
-  const images = vision ? [{ sourceId: 'page-1', bytes: await sharp({ create: { width: 128, height: 128, channels: 3, background: '#ff0000' } }).png().toBuffer() }] : [];
-  const checkVision=(use,result)=>{ if (vision) requireValue(/\bred\b|红/iu.test(use==='generate'?result.assumptions.join(' '):result.summary), 'AUTHORING_VALIDATION_VISION', '图像验证未得到预期颜色。'); };
-  return { kind:'platform-self-authored-v2',input, images, visionProbe:vision, checkVision, validator: use => result => {
-    if (use === 'understand') validateUnderstanding(result, sources);
-    else if (use === 'generate') validateProposal(result, sources, { generated: true });
-    else { const review=assessReview(validateReview(result),proposal); if(!review.ready)throw Object.assign(fault('AUTHORING_VALIDATION_REVIEW','平台样本未通过复核。'),{validationReviewIssues:review.issues}); }
-    checkVision(use,result);
-    return{hasQuestions:use==='understand'&&result.questions.length>0};
-  } };
-}
-// The course workflow validates course content. The legacy visual probe is a
-// separate diagnostic and must not supply a colour card or canned stage outputs.
+import {requireValue,fault} from './errors.mjs';
 export async function authoringWorkflowSample() {
-  const { input } = await authoringValidationSample(false);
-  const { sources, requirements } = input;
+  const sources=[{id:'page-1',kind:'self-authored',page:1}];
+  const requirements={ageNotes:'小学三至四年级',abilityNotes:'能理解简单现在进行时，需要练习主动提问。',goal:'描述机器人动作，主动询问电话伙伴在哪里和在做什么。',minutes:10};
   return {
     kind:'platform-course-workflow-v3',
     input:{ sources, requirements, pages:[{
@@ -69,14 +39,11 @@ export async function authoringHttp({ req, res, path, login, service, art, model
     }
     const reconcile = /^usage\/([^/]+)\/reconcile$/u.exec(suffix);
     if(reconcile && req.method==='POST') return respond(models.reconcile(login.actorId,reconcile[1],await bodyOf(req)));
-    const item = /^([^/]+)\/(validate|activate|revoke)$/u.exec(suffix);
+    const item = /^([^/]+)\/(activate|revoke)$/u.exec(suffix);
     if (item && req.method === 'POST') {
       const input = await bodyOf(req);
       if (item[2] === 'revoke') return respond(models.revoke(login.actorId, item[1]));
-      if (item[2] === 'activate') return respond(models.activate(login.actorId, item[1], input.purpose));
-      // Check authorization before preparing a validation sample or resolving keys.
-      await models.list(login.actorId); const c = await models.connection(item[1]), sample = await authoringValidationSample(c.vision);
-      return respond(models.validate(login.actorId, item[1], input.purpose, input, sample, sample.validator(input.purpose)));
+      return respond(models.activate(login.actorId, item[1], input.purpose));
     }
     throw fault('NOT_FOUND', '没有这个模型配置入口。', 404);
   }

@@ -67,8 +67,6 @@ export function createCourseArt(database,{publication,models,store=createCourseA
           changes.push({slot,asset});
         }
         for(const {slot,asset}of changes)for(const use of slot.uses)await tx.query('INSERT INTO speaking.course_art_slots(draft_id,slot_key,fingerprint,asset_id,skipped) VALUES($1,$2,$3,$4,$5) ON CONFLICT(draft_id,slot_key) DO UPDATE SET fingerprint=$3,asset_id=$4,skipped=$5',[id,use.key,asset?.fingerprint??slot.fingerprint,asset?.id??null,!asset]);
-        const skipped=changes.filter(c=>!c.asset).map(c=>c.slot.fingerprint);
-        if(skipped.length)await tx.query("UPDATE speaking.course_art_jobs SET status='failed',automatic_disabled=true,message='已选择暂不配图，未发送生成请求。',updated_at=now() WHERE draft_id=$1 AND automatic AND status='queued' AND fingerprint=ANY($2::text[])",[id,skipped]);
         await dirty(tx,d);
       }else if(input.action==='style'){
         requireValue(typeof input.styleId==='string','ART_STYLE_INVALID','请选择有效的配图画风。');
@@ -118,8 +116,6 @@ export function createCourseArt(database,{publication,models,store=createCourseA
     if(autoRun)void tick();return result;
   }
   async function run(){
-    // Retire legacy unattended jobs; only an explicit generate action can dispatch.
-    await database.query("UPDATE speaking.course_art_jobs SET status='failed',automatic_disabled=true,message='已改为手动生成，请点击生成图片。',updated_at=now() WHERE automatic AND status='queued'");
     await database.query("UPDATE speaking.course_art_jobs SET status='unknown',message='上次生成已中断或超时，未自动重试。请检查后明确重试。',updated_at=now() WHERE status='running' AND lease_until<now()");
     const job=await database.transaction(async tx=>{
       const j=(await tx.query("SELECT * FROM speaking.course_art_jobs WHERE status='queued' AND NOT automatic ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1")).rows[0];
@@ -128,7 +124,7 @@ export function createCourseArt(database,{publication,models,store=createCourseA
     if(!job)return;
     const control=new AbortController();controls.set(job.id,control);
     try{
-      const slot=await database.transaction(async tx=>{const d=await access(tx,job.actor_id,job.tenant_id,job.draft_id,true);if(job.automatic)requireValue(d.artCurriculum?.enabled,'ART_DISABLED','整课自动配图已关闭，未发送生成请求。',409);const s=slotFor(d,job.slot_key);requireValue(s.fingerprint===job.fingerprint,'ART_CHANGED','课程已变化。',409);return s;});
+      const slot=await database.transaction(async tx=>{const d=await access(tx,job.actor_id,job.tenant_id,job.draft_id,true);const s=slotFor(d,job.slot_key);requireValue(s.fingerprint===job.fingerprint,'ART_CHANGED','课程已变化。',409);return s;});
       if(job.connection_id){requireValue(models,'AUTHORING_MODEL_UNAVAILABLE','图片服务未配置。');await models.connection(job.connection_id);}
       const sending=await database.query("UPDATE speaking.course_art_jobs SET provider_started_at=now() WHERE id=$1 AND status='running' RETURNING id",[job.id]);
       requireValue(sending.rows.length&&!control.signal.aborted,'ART_INTERRUPTED','图片生成已停止。',409);
@@ -145,8 +141,8 @@ export function createCourseArt(database,{publication,models,store=createCourseA
     }catch(e){
       const diagnostic=['CODEX_INTERRUPTED','CODEX_FAILED'].includes(e.message)?e.message:['ENOENT','EACCES','EPERM'].includes(e.code)?e.code:'ART_OPERATION_FAILED';
       console.error(JSON.stringify({event:'course-art-failed',jobId:job.id,code:diagnostic}));
-      const known=['ART_CHANGED','ART_DISABLED','ART_TOO_LARGE','ART_FILE_INVALID','COURSE_UNDER_REVIEW','COURSE_PUBLISHED'].includes(e.code);
-      await database.query("UPDATE speaking.course_art_jobs SET status=$2,message=$3,automatic_disabled=automatic_disabled OR $4,updated_at=now() WHERE id=$1 AND status='running'",[job.id,known?'failed':'unknown',known?e.message:'生图未确认完成，未自动重试。请检查 Codex 登录、额度和客户端配置后重试，也可以上传图片。',!!job.automatic&&e.code==='ART_DISABLED']);
+      const known=['ART_CHANGED','ART_TOO_LARGE','ART_FILE_INVALID','COURSE_UNDER_REVIEW','COURSE_PUBLISHED'].includes(e.code);
+      await database.query("UPDATE speaking.course_art_jobs SET status=$2,message=$3,updated_at=now() WHERE id=$1 AND status='running'",[job.id,known?'failed':'unknown',known?e.message:'生图未确认完成，未自动重试。请检查 Codex 登录、额度和客户端配置后重试，也可以上传图片。']);
     }finally{controls.delete(job.id);}
   }
   function tick(){if(closed)return Promise.resolve();if(!working)working=run().catch(()=>{}).finally(()=>{working=null;});return working;}

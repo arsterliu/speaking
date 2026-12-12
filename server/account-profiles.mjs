@@ -4,7 +4,7 @@ import {createTenantService} from './tenant-service.mjs';
 import {passwordIdentityIssuer,loginName} from './account-auth.mjs';
 import {requireValue,fault} from './errors.mjs';
 import {recordingNoticeVersion,createTeachingService} from './teaching-service.mjs';
-import {within,learningId,learningAudit} from './learning-catalog.mjs';
+import {within, learningId, learningAudit} from './learning-context.mjs';
 
 const text=(v,max=80,optional=false)=>{requireValue(typeof v==='string'&&v.length<=max&&!/[\u0000-\u001f\u007f]/u.test(v)&&(optional||v.trim()),'INVALID_INPUT','请填写有效且长度合适的资料。');return v.trim();};
 const phone=v=>{requireValue(/^1[3-9]\d{9}$/u.test(v),'INVALID_PHONE','请填写有效的 11 位手机号。');return v;};

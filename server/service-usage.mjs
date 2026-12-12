@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createTenantService } from './tenant-service.mjs';
-import { within, learningId, learningText, learningAudit } from './learning-catalog.mjs';
+import {within, learningId, learningText, learningAudit} from './learning-context.mjs';
 import { requireValue } from './errors.mjs';
 import { summarizeCosts } from './costs.mjs';
 import { safeAssessmentDiagnostic, assessmentDiagnosticView } from './assessment-diagnostics.mjs';

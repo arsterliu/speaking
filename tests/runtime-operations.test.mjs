@@ -42,7 +42,7 @@ test('I6 健康接口匿名但不泄露配置，数据库故障和旧迁移返�
   assert.equal(await databaseReadiness({query:async()=>({rows:[{version:23}]})}),false);
   assert.equal(await databaseReadiness({query:async()=>({rows:[{version:24}]})}),false);
   assert.equal(await databaseReadiness({query:async()=>({rows:[{version:28}]})}),false);
-  assert.equal(await databaseReadiness({query:async()=>({rows:[{version:30}]})}),true);
+  assert.equal(await databaseReadiness({query:async()=>({rows:[{version:32}]})}),true);
   assert.equal(await databaseReadiness({query:async()=>({rows:[{version:10}]})}),false);
   const reservation = createServer(); reservation.listen(0, '127.0.0.1'); await once(reservation, 'listening');
   const port = reservation.address().port, url = `http://127.0.0.1:${port}`;

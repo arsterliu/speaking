@@ -41,7 +41,7 @@ for(const simulation of [true,false])test(`${simulation?'演练':'学生'}求助
     {role:'assistant',kind:'submit',text:'Welcome!'},
     ...Array.from({length:12},(_,i)=>({role:i%2?'assistant':'system',kind:'help',text:i%2?`老师回答 ${i}`:`查看帮助：问题 ${i}`}))]});
   await f.start();await Promise.resolve();
-  assert.ok(f.main.querySelector('.practice-session-menu').contains(f.button('skip')),'跳过收进更多，不能持续挤占对话高度');
+  assert.ok(f.main.querySelector('.practice-session-menu').contains(f.button('skip')),'跳过收进练习选项，不能持续挤占对话高度');
   const practice=f.main.querySelector('.practice-conversation');practice.scrollTop=137;
   f.button('tutor-mode').work();await Promise.resolve();
   assert.equal(f.main.querySelector('.practice-tutor-header').querySelector('.practice-current-goal').textContent.includes('向 Aiwen 打招呼'),true);
@@ -61,10 +61,14 @@ for(const simulation of [true,false])test(`${simulation?'演练':'学生'}只有
   const f=fixture(t,{simulation});await f.start();
   assert.equal(f.main.querySelector('input[name=text]'),null);assert.equal(f.button('Apples'),undefined);
   assert.equal(f.main.querySelector('.practice-tutor'),null);
-  const before=f.calls.length;f.button('tutor-mode').work();assert.ok(f.main.querySelector('.practice-tutor'));assert.equal(f.calls.length,before);
-  const detail=key=>f.main.querySelector(`details[data-key=${key}]`);
-  detail('help').querySelector('summary').click();detail('audio').querySelector('summary').click();assert.equal(detail('help').open,false);
-  await f.button('help-keyword').work();assert.ok(f.main.querySelector('.practice-tutor'));assert.equal(detail('help').open,false);
+  const before=f.calls.length,panel=key=>f.main.querySelector(`.practice-option-panel[data-key=${key}]`);
+  const thread=f.main.querySelector('.practice-conversation');
+  f.button('audio').click();assert.equal(panel('audio').hidden,false);
+  f.button('session').click();assert.equal(panel('audio').hidden,true);assert.equal(panel('session').hidden,false);
+  assert.equal(f.main.querySelector('.practice-conversation'),thread,'展开选项保留主对话');
+  f.button('tutor-mode').work();assert.ok(f.main.querySelector('.practice-tutor'));assert.equal(f.calls.length,before);
+  f.button('audio').click();assert.equal(panel('audio').hidden,false);
+  await f.button('help-keyword').work();assert.ok(f.main.querySelector('.practice-tutor'));assert.equal(panel('audio').hidden,true);
   const after=f.calls.length;f.button('tutor-mode').work();assert.equal(f.main.querySelector('.practice-tutor'),null);assert.equal(f.calls.length,after);
   assert.doesNotMatch(f.main.querySelector('.practice-conversation').textContent,/keyword/);
 });

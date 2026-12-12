@@ -1,6 +1,6 @@
 import { accountFixture } from './accounts.mjs';
 import { createContentMaterials } from '../../server/content-materials.mjs';
-import { createAuthoringModels } from '../../server/authoring-models.mjs';
+import {createFixtureModels as createAuthoringModels} from './model-certification.mjs';
 import { createCourseAuthoring } from '../../server/course-authoring.mjs';
 import { createWorkspaceApp } from '../../server/workspace-http.mjs';
 import { syntheticProposal,syntheticUnderstanding,syntheticReview } from './authoring-fixture.mjs';
@@ -15,7 +15,7 @@ const models=createAuthoringModels(f.database,{secret:f.secret,env:{},invoke:asy
   return{data,tokens:{input:100,output:200}};
 }});
 const c=await models.save(f.platform.id,{name:'本地合成模型（无外部调用）',protocol:'openai-compatible',baseURL:'https://example.com',model:'synthetic-qa',vision:false,apiKey:'fixture-not-a-real-key'});
-for(const use of ['understand','generate','review']){await models.validate(f.platform.id,c.id,use,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await models.activate(f.platform.id,c.id,use);}
+for(const use of ['understand','generate','review']){await models.certifyFixture(f.platform.id,c.id,use,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await models.activate(f.platform.id,c.id,use);}
 const policy=(await models.list(f.platform.id)).policy;await models.updatePolicy(f.platform.id,{version:policy.version,enabled:true,defaultTokenBudget:500000});
 await materials.setAuthor(f.owner.id,f.alpha.id,{membershipId:f.teacherMember.id,enabled:true});
 const source=await materials.create(f.platform.id,null,{requestId:randomUUID(),title:'教室伙伴 · 自编公共材料',kind:'text',text:'The robot is drawing. The phone conversation is a teaching simulation.',files:[],usageNote:'平台自编，仅作合成验收。',allowAdapt:true,allowDownload:false});

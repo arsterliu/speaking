@@ -7,7 +7,7 @@ import {compactPageRange} from '../public/workspace-batches.js';
 
 async function replaceModel(f,h,{revoke=true}={}){
   const c=await h.models.save(f.platform.id,{name:'replacement',protocol:'openai-compatible',baseURL:'https://example.com',model:'fixture-new',vision:false,apiKey:'synthetic-replacement-key'});
-  for(const purpose of ['understand','generate','review']){await h.models.validate(f.platform.id,c.id,purpose,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await h.models.activate(f.platform.id,c.id,purpose);}
+  for(const purpose of ['understand','generate','review']){await h.models.certifyFixture(f.platform.id,c.id,purpose,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await h.models.activate(f.platform.id,c.id,purpose);}
   if(revoke)await h.models.revoke(f.platform.id,h.connection.id);return c;
 }
 

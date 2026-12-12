@@ -1,7 +1,7 @@
 // Shared by the HTTP document handler and browser: paths identify pages;
 // query parameters carry filters, selections and workflow context.
 const areas=new Set(['/admin','/org','/teach']);
-const views=new Set(['authoring','review','published','issues','materials','usage','models','speech','members','classes','students','teachers','profile','courses']);
+const views=new Set(['authoring','review','published','issues','materials','usage','models','speech','recordings','members','classes','students','teachers','profile','courses']);
 const resources={curricula:'curriculum',lessons:'course',drafts:'draft',jobs:'job',plans:'batchPlan',batches:'batch',new:'batchStart'};
 const selectors=Object.values(resources).concat('materialGroup');
 const idPattern=/^[a-zA-Z0-9_-]{1,150}$/u;
@@ -53,18 +53,14 @@ export function canonicalWorkspaceHref(input) {
   }
   return path+(query.size?'?'+query:'')+hash;
 }
-// Existing view modules keep their business/permission dispatch while the real
-// browser address uses canonical paths. This adapter is the only translation.
-export const workspaceLocation=new Proxy({}, {
-  get(_,key){
-    const actual=globalThis.location;if(!actual)return undefined;
-    const route=workspaceRoute(actual.pathname+(actual.search??'')+(actual.hash??''));
-    if(key==='pathname')return route?.area??actual.pathname;
-    if(key==='search')return route?.deep?(route.query.size?'?'+route.query:''):actual.search;
-    if(['assign','replace'].includes(key))return href=>actual[key](canonicalWorkspaceHref(href));
-    const value=actual[key];return typeof value==='function'?value.bind(actual):value;
-  }
-});
+export function workspacePage() {
+  const actual=globalThis.location;
+  if(!actual)return {area:undefined,query:new URLSearchParams()};
+  return workspaceRoute(actual.pathname+(actual.search??'')+(actual.hash??''))
+    ?? {area:actual.pathname,query:new URLSearchParams(actual.search??'')};
+}
+export const navigateWorkspace=href=>globalThis.location.assign(canonicalWorkspaceHref(href));
+export const replaceWorkspace=href=>globalThis.location.replace(canonicalWorkspaceHref(href));
 export function replaceWorkspaceState(state,title,href){
   const history=globalThis.history??globalThis.window?.history;
   history?.replaceState(state,title,canonicalWorkspaceHref(href));

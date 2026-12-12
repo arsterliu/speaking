@@ -14,7 +14,7 @@ test('修改模型生成新配置，原任务、调用、用量、绑定及测�
   assert.deepEqual(await h.models.connection(original.id),original);assert.deepEqual((await h.models.connection(edited.id)).credential,original.credential);
   const listed=await h.models.list(f.platform.id);assert.equal(listed.connections.find(c=>c.id===original.id).replacedBy,edited.id);assert.deepEqual(listed.connections.find(c=>c.id===edited.id).validations,[]);assert.equal(listed.connections.filter(c=>!c.replacedBy).length,1);
   assert.equal((await h.models.snapshot()).understand,original.id);await assert.rejects(h.models.activate(f.platform.id,edited.id,'understand'),e=>e.code==='AUTHORING_VALIDATION_REQUIRED');
-  await h.models.validate(f.platform.id,edited.id,'understand',{requestId:randomUUID(),confirmed:true},{input:{sources:[{id:'page-1'}]}},()=>{});await h.models.activate(f.platform.id,edited.id,'understand');
+  await h.models.certifyFixture(f.platform.id,edited.id,'understand',{requestId:randomUUID(),confirmed:true},{input:{sources:[{id:'page-1'}]}},()=>{});await h.models.activate(f.platform.id,edited.id,'understand');
   assert.equal((await h.models.snapshot()).understand,edited.id);await h.batches.runNext();assert.equal(h.calls.at(-1).connection.id,original.id);
   const after=await h.batches.getPlan(f.owner.id,f.alpha.id,p.id);assert.equal(after.budget.id,before.budget.id);assert.equal(after.budget.used,140);assert.equal(after.jobs[0].completedSegments,2);
   const audit=(await f.database.query("SELECT details FROM speaking.audit_events WHERE action='authoring.model_edited' AND target_id=$1",[edited.id])).rows;assert.deepEqual(audit.map(a=>a.details),[{previousId:original.id}]);assert.doesNotMatch(JSON.stringify({listed,audit}),/fixture-batch-not-a-real-key|"credential"|"tag"|"iv"/);

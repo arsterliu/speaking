@@ -1,7 +1,7 @@
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {createTenantService} from './tenant-service.mjs';
 import {passwordIdentityIssuer} from './account-auth.mjs';
-import {within,learningId,learningAudit} from './learning-catalog.mjs';
+import {within, learningId, learningAudit} from './learning-context.mjs';
 import {requireValue,fault} from './errors.mjs';
 
 const digest=v=>createHash('sha256').update(v).digest('hex');

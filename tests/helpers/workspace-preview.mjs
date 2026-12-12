@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { syntheticConfig,syntheticResult,insertSyntheticAttempt } from './feedback.mjs';
 import { mkdir,writeFile,readFile } from 'node:fs/promises';
 import { createOralCourse } from '../../server/oral-course.mjs';
-import { createLearningCatalog } from '../../server/learning-catalog.mjs';
+import {createLearningCatalog} from '../../server/learning-catalog.mjs';
 import { syntheticDiagnosticAssessor } from './diagnostics.mjs';
 import { createGuardianLinks } from '../../server/guardian-links.mjs';
 

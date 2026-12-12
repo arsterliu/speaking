@@ -1,4 +1,4 @@
-import {workspaceLocation as location} from './workspace-routes.js';
+import {workspacePage} from './workspace-routes.js';
 import {createArtImages} from './course-art-images.js';
 export function createCourseArtViews(ui){
   const {el,p,button,field,form,api}=ui,images=createArtImages(ui);
@@ -24,7 +24,7 @@ export function createCourseArtViews(ui){
       const c=data.curriculum;inheritance.replaceChildren();
       if(c){
         inheritance.append(p(c.frozen?`本修订保留审核时的画风和图片大小：头像 ${data.limits.avatarKB} KB / 背景 ${data.limits.backgroundKB} KB。后续工作稿继承《${c.title}》的整课设置。`:`继承《${c.title}》的统一画风和大小：头像 ${data.limits.avatarKB} KB / 背景 ${data.limits.backgroundKB} KB。图片需手动点击生成。`,'step-note'));
-        if(c.canConfigure&&c.planId)inheritance.append(el('a',{class:'button-link secondary',href:`${location.pathname}?view=authoring&batchPlan=${c.planId}&settings=images`},'前往整课图片设置'));
+        if(c.canConfigure&&c.planId)inheritance.append(el('a',{class:'button-link secondary',href:`${workspacePage().area}?view=authoring&batchPlan=${c.planId}&settings=images`},'前往整课图片设置'));
         else inheritance.append(p('整课图片设置由课程创建者或机构管理员统一调整。','form-note'));
       }
     }

@@ -1,4 +1,4 @@
-import {workspaceLocation as location,canonicalWorkspaceHref} from './workspace-routes.js';
+import {workspacePage,canonicalWorkspaceHref} from './workspace-routes.js';
 import {createAuthoringNavigation,authoringSteps,withAuthoringReturn} from './authoring-navigation.js';
 // Compose existing authoring controls without changing their API or permission checks.
 import {teachingActivities,revisionScopeValue} from './course-structure.js';
@@ -7,8 +7,8 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
   function mount(root,{key,title,subtitle,activities=[],cards=[],assistant=[],records=[],information=[],checks=[],help=[],voiceSettings,headerActions=[],reviewControls,workflow,context,summary,revisionForm,stateVersion,backHref,sourceURL,preview,review,art,artStep,previewStep,onStage,artReady=false,workflowStage=1,onActivity,revisionIndex}) {
     closeNavigation();
     const original=[...root.children];
-    const query=new URLSearchParams(location.search),detail=['checks','production'].includes(query.get('details'))?query.get('details'):null;
-    const href=changes=>{const q=new URLSearchParams(location.search);for(const [name,value]of Object.entries(changes))value==null?q.delete(name):q.set(name,value);return canonicalWorkspaceHref(`${location.pathname}?${q}`);};
+    const query=new URLSearchParams(workspacePage().query),detail=['checks','production'].includes(query.get('details'))?query.get('details'):null;
+    const href=changes=>{const q=new URLSearchParams(workspacePage().query);for(const [name,value]of Object.entries(changes))value==null?q.delete(name):q.set(name,value);return canonicalWorkspaceHref(`${workspacePage().area}?${q}`);};
     let restoring=true;
     const navigation=createAuthoringNavigation({key,actor:detail?undefined:noteActor?.(),revision:stateVersion,onLocation:()=>updateLinks()});closeNavigation=navigation.close;
     const savedLocation=navigation.read();
@@ -16,7 +16,7 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     const savedScene=activities.findIndex(a=>a.id===savedLocation.scene);if(savedScene>=0)selections.set(key,savedScene);
     if(savedScene>=0&&savedLocation.activity)activitySelections.set(`${key}:${savedScene}`,savedLocation.activity==='all'?null:savedLocation.activity);
     const returnHref=href({details:null}),checksHref=href({details:'checks'}),lessonInfoHref=href({details:'production'}),helpHref=href({help:'1'});
-    const courseInfoHref=withAuthoringReturn(context?.curriculumId?`${location.pathname}?view=authoring&curriculum=${encodeURIComponent(context.curriculumId)}&section=production`:lessonInfoHref,href({details:null,returnTo:null}),location.pathname);
+    const courseInfoHref=withAuthoringReturn(context?.curriculumId?`${workspacePage().area}?view=authoring&curriculum=${encodeURIComponent(context.curriculumId)}&section=production`:lessonInfoHref,href({details:null,returnTo:null}),workspacePage().area);
     cards.forEach((card,index)=>{const tasks=activities[index]?.package?.tasks??[];if(tasks.length)card.querySelector('.member-head')?.after(p(`学生：${[...new Set(tasks.map(t=>t.learnerRoleZh))].join('、')} · AI：${[...new Set(tasks.map(t=>t.partnerRoleZh))].join('、')}`,'studio-role'));});
     for(const card of cards)for(const task of card.querySelectorAll('.course-review-task')){
       const title=task.querySelector('h4'),example=task.querySelector('.course-review-goal .course-english');
@@ -31,8 +31,9 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     }
     root.classList.add('authoring-studio');
     root.classList.toggle('is-revision-view',!!revisionIndex);
-    const header=el('header',{class:'studio-header'},el('a',{href:backHref,class:'studio-back'},context?.curriculumId?'返回课时目录':'返回课程'),el('div',{class:'studio-course-identity'},context?.curriculumTitle?p(context.curriculumTitle,'studio-parent-course'):null,el('h1',{},title),p(subtitle??'课程制作工作台','form-note')));
-    const breadcrumb=el('nav',{class:'studio-breadcrumb','aria-label':'当前位置'},el('a',{href:`${location.pathname}?view=authoring`},'课程制作'),el('span',{'aria-hidden':'true'},'/'),el('a',{href:backHref},context?.curriculumTitle??'课时目录'),el('span',{'aria-hidden':'true'},'/'),el('span',{'aria-current':'page',title},`课时：${title}`));
+    const header=el('header',{class:'studio-header'},el('div',{class:'studio-course-identity'},el('h1',{},title),p(subtitle??'课程制作工作台','form-note')));
+    const parentTitle=context?.curriculumTitle??(context?.curriculumId?'返回课时目录':'返回课程');
+    const breadcrumb=el('nav',{class:'studio-breadcrumb','aria-label':'上级页面'},el('a',{href:`${workspacePage().area}?view=authoring`},'课程制作'),el('span',{'aria-hidden':'true'},'/'),el('a',{class:'studio-back',href:backHref,title:parentTitle},parentTitle));
     const headerTools=el('div',{class:'studio-header-actions'},...(voiceSettings?[voiceSettings]:[]),...headerActions);
     if(checks.length)headerTools.append(el('a',{class:'button-link secondary studio-checks-link',href:checksHref},'检查详情'));
     const informationHost=el('section',{class:'studio-detail-content'},...information);
@@ -42,7 +43,7 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     function updateLinks(){
       const source=href({details:null,returnTo:null});
       headerTools.querySelector('.studio-checks-link')?.setAttribute('href',href({details:'checks'}));
-      headerTools.querySelector('.studio-information-link')?.setAttribute('href',withAuthoringReturn(courseInfoHref,source,location.pathname));
+      headerTools.querySelector('.studio-information-link')?.setAttribute('href',withAuthoringReturn(courseInfoHref,source,workspacePage().area));
       headerTools.querySelector('.studio-help-link')?.setAttribute('href',href({help:'1'}));
       extras?.querySelector('.studio-lesson-information-link')?.setAttribute('href',href({details:'production'}));
     }
@@ -52,6 +53,13 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     const activityButtons=[],status=p('','form-note');status.setAttribute('role','status');
     let compose;
     const activityNodes=i=>[...cards[i].querySelectorAll('.scene-stage,.course-review-task')];
+    function focusActivity(target){
+      if(!target)return;
+      const heading=target.querySelector('h4')??target;
+      heading.setAttribute('tabindex','-1');
+      target.scrollIntoView({block:'start'});
+      heading.focus({preventScroll:true});
+    }
     function showActivity(i,id){
       if(revisionIndex)return;
       const nodes=activityNodes(i),saved=activitySelections.has(`${key}:${i}`)?activitySelections.get(`${key}:${i}`):nodes[0]?.getAttribute('data-teaching-activity')??0,candidate=id===null?null:id??saved,selected=candidate===null||nodes.some((node,n)=>String(node.getAttribute('data-teaching-activity')??n)===String(candidate))?candidate:nodes[0]?.getAttribute('data-teaching-activity')??0;
@@ -75,7 +83,7 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
       const contents=teachingActivities(a.package);if(!contents.length)contents.push(...(a.package?.tasks??[]).map((t,n)=>({id:n,title:t.titleZh,legacy:true})));
       for(const [n,s]of contents.entries()){
         const target=()=>s.legacy?activityNodes(i)[n]:[...cards[i].querySelectorAll('.scene-stage')].find(node=>node.getAttribute('data-teaching-activity')===s.id);
-        const item=button(`活动 ${n+1} · ${s.title}`,()=>{choose(i);setStage(0);showActivity(i,s.id);status.textContent=`教学活动 ${n+1} · ${s.title}`;target()?.scrollIntoView({block:'start'});target()?.focus({preventScroll:true});},'quiet-button studio-teaching-activity');
+        const item=button(`活动 ${n+1} · ${s.title}`,()=>{choose(i);setStage(0);showActivity(i,s.id);status.textContent=`教学活动 ${n+1} · ${s.title}`;focusActivity(target());},'quiet-button studio-teaching-activity');
         item.dataset.scene=String(i);item.dataset.activity=String(s.id);
         stageButtons.push(item);list.append(item);
         if(revisionForm){
@@ -115,7 +123,7 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     const right=el('section',{class:'studio-assistant','aria-label':'需要处理的事项'},...assistant);
     right.hidden=!assistant.length;canvas.prepend(right);
     if(revisionForm){
-      const storageKey=noteActor?.()?`speaking-authoring-input:${noteActor()}:${location.pathname}:${current?.()?.tenant?.id??'platform'}:${key}:${stateVersion??'job'}`:null;
+      const storageKey=noteActor?.()?`speaking-authoring-input:${noteActor()}:${workspacePage().area}:${current?.()?.tenant?.id??'platform'}:${key}:${stateVersion??'job'}`:null;
       let saved={};try{if(storageKey)saved=JSON.parse(sessionStorage.getItem(storageKey)??'{}')??{};}catch{}
       const persist=()=>{if(storageKey)try{const values={};for(const input of revisionForm.querySelectorAll('textarea,input,select'))if(input.name&&(input.type!=='radio'||input.checked))values[input.name]=input.value;sessionStorage.setItem(storageKey,JSON.stringify(values));}catch{}};
       // actionPanel normally moves the real submit into its dialog footer.
@@ -149,7 +157,7 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
       const dialog=launcher.querySelector('dialog');if(!dialog)continue;
       const body=dialog.querySelector('.panel-body'),forms=[...body.querySelectorAll('form')];
       const submit=dialog.querySelector('.panel-footer button[type="submit"]');if(submit&&forms.length===1){submit.removeAttribute('form');forms[0].append(submit);}
-      launcher.replaceWith(el('details',{class:'disclosure studio-handoff',...(new URLSearchParams(location.search).get('handoff')==='review'?{open:''}:{})},el('summary',{},launcher.querySelector('button')?.textContent??'核对课程'),...body.children));
+      launcher.replaceWith(el('details',{class:'disclosure studio-handoff',...(new URLSearchParams(workspacePage().query).get('handoff')==='review'?{open:''}:{})},el('summary',{},launcher.querySelector('button')?.textContent??'核对课程'),...body.children));
     }
     const controls=reviewControls??records.find(n=>n.id==='course-submit-review');
     let reviewLoaded=false,reviewLoading=false;
@@ -207,7 +215,7 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     }
     restoring=false;setStage(workflowStage);updateLinks();navigation.restoreScroll();
     if(workflowStage===3&&(review||controls))void reviewButton.click();
-    return{setStage,showReview:()=>{setStage(3);reviewButton.click();reviewContent.scrollIntoView({block:'start'});reviewContent.focus({preventScroll:true});},updateWorkflow(value){workflow=value;const suffix=(subtitle??'').split(' · ').slice(2).join(' · ');header.querySelector('.studio-course-identity>.form-note').textContent=`工作稿 ${value.revision??''} · ${value.label}${suffix?' · '+suffix:''}`;setStage(workflowStage);},showTeachingActivity(activityId,stageId){const index=activities.findIndex(a=>a.id===activityId);if(index<0)return;choose(index);setStage(0);showActivity(index,stageId);const target=[...cards[index].querySelectorAll('.scene-stage')].find(n=>n.getAttribute('data-teaching-activity')===stageId);target?.scrollIntoView({block:'start'});target?.focus({preventScroll:true});},updateArtReady(ready){artReady=ready;if(workflow?.steps?.[1])workflow.steps[1].complete=ready;if(flowButtons[2]){flowButtons[2].disabled=!ready;flowButtons[2].title=ready?'进入正式预演':'请先确认配图，或明确选择本课暂不配图。';}setStage(workflowStage);},get activity(){return activities[selections.get(key)??0];}};
+    return{setStage,showReview:()=>{setStage(3);reviewButton.click();reviewContent.scrollIntoView({block:'start'});reviewContent.focus({preventScroll:true});},updateWorkflow(value){workflow=value;const suffix=(subtitle??'').split(' · ').slice(2).join(' · ');header.querySelector('.studio-course-identity>.form-note').textContent=`工作稿 ${value.revision??''} · ${value.label}${suffix?' · '+suffix:''}`;setStage(workflowStage);},showTeachingActivity(activityId,stageId){const index=activities.findIndex(a=>a.id===activityId);if(index<0)return;choose(index);setStage(0);showActivity(index,stageId);focusActivity(activityNodes(index).find(n=>n.getAttribute('data-teaching-activity')===stageId));},updateArtReady(ready){artReady=ready;if(workflow?.steps?.[1])workflow.steps[1].complete=ready;if(flowButtons[2]){flowButtons[2].disabled=!ready;flowButtons[2].title=ready?'进入正式预演':'请先确认配图，或明确选择本课暂不配图。';}setStage(workflowStage);},get activity(){return activities[selections.get(key)??0];}};
   }
   return {mount,clear(){closeNavigation();closeNavigation=()=>{};}};
 }

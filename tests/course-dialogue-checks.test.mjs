@@ -10,7 +10,8 @@ import {publicationFixture} from './helpers/publication-fixture.mjs';
 import {previewRuntimeOptions} from './helpers/preview-runtime.mjs';
 import {visitingFamilyProposal} from './helpers/scene-roles.mjs';
 import {restorePublishedActivities} from '../server/course-publication.mjs';
-import {courseRuntimeHash,restoreCurriculum} from '../server/learning-catalog.mjs';
+import {restoreCurriculum} from '../server/learning-catalog.mjs';
+import {courseRuntimeHash} from '../server/course-runtime.mjs';
 import {createOralCourse} from '../server/oral-course.mjs';
 
 export function welcomeProposal(){

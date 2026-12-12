@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {callAuthoringModel} from '../server/authoring-provider.mjs';
-import {authoringValidationSample} from '../server/authoring-http.mjs';
+import {syntheticProposal} from './helpers/authoring-fixture.mjs';
+import sharp from 'sharp';
+const sampleInput=async()=>({input:{proposal:syntheticProposal()},images:[{sourceId:'page-1',bytes:await sharp({create:{width:8,height:8,channels:3,background:'#cccccc'}}).png().toBuffer()}]});
 import {callDiagnostic} from '../server/authoring-call-diagnostics.mjs';
 
 const connection={protocol:'openai-compatible',base_url:'https://api.deepseek.com',model:'deepseek-flash',vision:true};
 
 test('DeepSeek 的课程生成与样本测试给完整 JSON 留出输出空间，不受默认思考模式挤占',async()=>{
-  const sample=await authoringValidationSample(true),proposal=structuredClone(sample.input.proposal);
+  const sample=await sampleInput(),proposal=structuredClone(sample.input.proposal);
   proposal.assumptions.push('图中独立色卡的主色为红色。');
   for(const validation of [false,true]){
     let calls=0,request;
@@ -20,12 +22,12 @@ test('DeepSeek 的课程生成与样本测试给完整 JSON 留出输出空间�
       }});
     assert.equal(calls,1);assert.equal(request.max_tokens,32768);assert.match(request.messages[0].content,/JSON/u);
     assert.ok(request.messages[1].content.some(p=>p.type==='image_url'));
-    assert.doesNotThrow(()=>sample.validator('generate')(result.data));assert.deepEqual(result.tokens,{input:2754,output:9000});
+    assert.deepEqual(result.data,proposal);assert.deepEqual(result.tokens,{input:2754,output:9000});
   }
 });
 
 test('DeepSeek 材料理解与复核使用相同 JSON 策略，正式制作与测试都不会沿用 4000 的截断请求',async()=>{
-  const sample=await authoringValidationSample(true);
+  const sample=await sampleInput();
   for(const purpose of ['understand','review'])for(const validation of [false,true]){
     const data=purpose==='review'?{ready:true,issues:[],summary:'色卡是红色；已核对给定方案。'}:{summary:'色卡是红色，机器人绘画为给定事实。',facts:[{text:'The robot is drawing.',sourceId:'page-1',certainty:'explicit'}],questions:[],assumptions:[]};
     let calls=0;
@@ -33,8 +35,7 @@ test('DeepSeek 材料理解与复核使用相同 JSON 策略，正式制作与�
       calls++;const request=JSON.parse(options.body),complete=request.max_tokens>=8192&&request.thinking?.type==='disabled'&&request.response_format?.type==='json_object';
       return Response.json({choices:[{message:{content:complete?JSON.stringify(data):'{"summary":'},finish_reason:complete?'stop':'length'}],usage:{prompt_tokens:1462,completion_tokens:complete?350:4000}});
     }});
-    assert.equal(calls,1);assert.doesNotThrow(()=>sample.validator(purpose)(result.data));assert.deepEqual(result.tokens,{input:1462,output:350});
-    if(purpose==='review')assert.throws(()=>sample.validator('review')({...data,ready:false,issues:['方案存在需要修订的问题。']}),e=>e.code==='AUTHORING_VALIDATION_REVIEW');
+    assert.equal(calls,1);assert.deepEqual(result.data,data);assert.deepEqual(result.tokens,{input:1462,output:350});
   }
 });
 

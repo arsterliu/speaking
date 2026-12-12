@@ -1,7 +1,7 @@
 import { createHash,randomUUID } from 'node:crypto';
 import { assertPublicationUsable,restorePublishedActivities } from './course-publication.mjs';
 import {speechForActivity} from './speech-profile.mjs';
-import { courseRuntimeHash } from './learning-catalog.mjs';
+import { courseRuntimeHash } from './course-runtime.mjs';
 import { stableJson } from './authoring-contract.mjs';
 import { requireValue } from './errors.mjs';
 import {learningTaskComplete,learningSessionStatus} from './learning-completion.mjs';

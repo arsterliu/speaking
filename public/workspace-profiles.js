@@ -1,9 +1,9 @@
-import {workspaceLocation as location} from './workspace-routes.js';
+import {workspacePage,navigateWorkspace} from './workspace-routes.js';
 import {createDesignHelpers} from './workspace-design.js';
 export function createProfileViews(ui){
  const {el,p,button,field,form,section,heading,api,current,render,notice}=ui;
  const {disclosure,confirmAction}=createDesignHelpers({el,p});
- const query=()=>new URLSearchParams(location.search),base=area=>`/api/${area}/${current().tenant.id}`;
+ const query=()=>new URLSearchParams(workspacePage().query),base=area=>`/api/${area}/${current().tenant.id}`;
  const manager=()=>current().membership.roles.some(r=>['org_owner','org_admin'].includes(r));
  const optional={required:undefined};
  const check=label=>el('label',{class:'check-field'},el('input',{name:'confirmed',type:'checkbox',required:'',value:'yes'}),label);
@@ -51,8 +51,9 @@ export function createProfileViews(ui){
    const data=await api(`${base('learn')}/voice-notice`);
    main.append(heading('语音与设备','开始前，了解语音如何使用','语音用途确认记录在账号中，麦克风许可由当前浏览器管理。'));
    const panel=section('语音用途说明',p(data.purpose),p(data.processing),p(data.storage),p(data.withdrawal));
+   panel.append(el('a',{href:'/account?view=help#help-recordings'},'查看帮助手册中的录音说明'));
    if(pupil.authorization.allowed)panel.append(p('已完成确认。'),button('停止后续语音使用',async()=>{if(!await confirmAction('停止后续语音使用？','停止后不能开始新的录音，历史学习记录仍保留。'))return;await api(`${base('learn')}/students/${pupil.id}/authorization`,{method:'DELETE',body:{}});await render();}));
-   else panel.append(form('确认并继续',[field('确认人身份','source',{choices:[['guardian','学生的监护人'],['adult_self','已成年的学生本人']]}),p('未成年学生请由监护人在此设备上阅读并确认。此操作记录当前账号的声明，不等同于手机号或证件核验。','form-note'),check('我已阅读以上用途与处理方式，同意开展语音练习')],async d=>{await api(`${base('learn')}/voice-confirmation`,{method:'POST',body:{source:d.source,confirmed:d.confirmed==='yes',noticeVersion:data.version}});location.assign('/learn');}));
+   if(!pupil.authorization.allowed||pupil.authorization.previousNotice)panel.append(form(pupil.authorization.previousNotice?'确认更新语音授权':'确认并继续',[field('确认人身份','source',{choices:[['guardian','学生的监护人'],['adult_self','已成年的学生本人']]}),p('未成年学生请由监护人在此设备上阅读并确认。此操作记录当前账号的声明，不等同于手机号或证件核验。','form-note'),check('我已阅读语音用途和帮助手册的录音说明，同意开展语音练习')],async d=>{await api(`${base('learn')}/voice-confirmation`,{method:'POST',body:{source:d.source,confirmed:d.confirmed==='yes',noticeVersion:data.version}});navigateWorkspace('/learn');}));
    panel.append(el('a',{href:'/learn'},'返回任务列表'));main.append(panel);
    const device=section('当前浏览器的麦克风',p('首次点击录音时，浏览器会询问。若选择持续允许，后续练习直接使用；无需每次登录重新授权。'),p('更换设备或浏览器、选择仅本次允许、撤销或清理网站权限后，可能需要再次允许。每次结束录音都会停止采集。'),el('a',{href:'/device-check',target:'_blank',rel:'noopener'},'检查当前设备 →'));
    try{const permission=await navigator.permissions.query({name:'microphone'});device.append(p(({granted:'当前状态：已允许',denied:'当前状态：已拒绝，请在地址栏的网站设置中开启',prompt:'当前状态：首次录音时询问'})[permission.state]));}catch{device.append(p('此浏览器不支持预先查询权限，开始录音时以浏览器提示为准。'));}main.append(device);

@@ -8,7 +8,7 @@ export function createCurriculumArtFields({el,p,field},value={}, {creating=false
   const options=el('div',{class:'curriculum-art-options'},style,el('details',{},el('summary',{},'图片大小 · 默认头像 20 KB / 背景 300 KB'),avatar,background));
   const effect=p('图片由你手动生成。保存设置、制作或修改课程不会发起生图；生成候选后仍需确认采用。','form-note art-settings-effect');
   const root=el('fieldset',{class:'curriculum-art-fields'},el('legend',{},'课程图片设置'),options,effect);
-  return{root,read:data=>({enabled:false,styleId:data.artStyleId??picker.value,limits:{avatarKB:Number(data.artAvatarKB??avatar.querySelector('input').value),backgroundKB:Number(data.artBackgroundKB??background.querySelector('input').value)}})};
+  return{root,read:data=>({styleId:data.artStyleId??picker.value,limits:{avatarKB:Number(data.artAvatarKB??avatar.querySelector('input').value),backgroundKB:Number(data.artBackgroundKB??background.querySelector('input').value)}})};
 }
 
 // Open the same whole-course settings without leaving the current lesson/list.
@@ -30,7 +30,7 @@ export function createCurriculumArtSettings(ui){
           if(key!==requestBody){requestBody=key;requestId=crypto.randomUUID();}
           const saved=await api(`${endpoint}/art-settings`,{method:'PUT',signal:controller.signal,body:{requestId,...input}});
           if(mark!==generation)return;
-          dialog.close();notice(artSettingsSavedMessage(saved.enabled));
+          dialog.close();notice(artSettingsSavedMessage());
           try{await onSave(saved);}catch{notice('配图设置已保存，当前进度暂未刷新，请稍后重新读取。');}
           const target=focusTarget?.()??launch;if(target.isConnected)target.focus({preventScroll:true});
         }):el('div',{},p('当前仅可查看整课配图设置，请联系课程创建者或管理员调整。','form-note'),fields.root);

@@ -1,15 +1,15 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
-import { createTenantService } from './tenant-service.mjs';
-import { requireValue, fault } from './errors.mjs';
-import { authoringPurposes, shape, text, uuid,validateReview } from './authoring-contract.mjs';
-import { callAuthoringModel } from './authoring-provider.mjs';
-import { loadConfig } from './providers.mjs';
-import { createTokenBudget, tokenBudget, tokenTotal, validTokenLimit } from './authoring-token-budget.mjs';
-import {recordCallDiagnostic,readCallDiagnostic} from './authoring-call-diagnostics.mjs';
+import {createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID} from 'node:crypto';
+import {createTenantService} from './tenant-service.mjs';
+import {requireValue, fault} from './errors.mjs';
+import {authoringPurposes, shape, text, uuid} from './authoring-contract.mjs';
+import {callAuthoringModel} from './authoring-provider.mjs';
+import {loadConfig} from './providers.mjs';
+import {createTokenBudget, tokenBudget, tokenTotal, validTokenLimit} from './authoring-token-budget.mjs';
+import {recordCallDiagnostic} from './authoring-call-diagnostics.mjs';
 import {createWorkflowValidation} from './authoring-workflow-validation.mjs';
 import {generateCodexArt} from './course-art-codex.mjs';
 import {compressCourseArt} from './course-art-files.mjs';
-import {authoringTimeoutMs,authoringTimeoutSeconds,unknownUsageReservation} from './authoring-request-policy.mjs';
+import {authoringTimeoutMs, authoringTimeoutSeconds, unknownUsageReservation} from './authoring-request-policy.mjs';
 
 const safe = r => ({ id: r.id, name: r.name, protocol: r.protocol, capability:r.capability??'text', baseURL: r.base_url, model: r.model, vision: r.vision,timeoutSeconds:r.timeout_seconds, revoked: r.revoked, previousId:r.previous_id??null, credentialSource: r.credential.kind, credentialConfigured: true, createdAt: r.created_at });
 const safePolicy = r => ({image_model_required:r.image_model_required,enabled:r.enabled,version:r.version,default_token_budget:r.default_token_budget,batch_max_courses:r.batch_max_courses,batch_concurrency:r.batch_concurrency});
@@ -116,7 +116,7 @@ export function createAuthoringModels(database, { secret, env = process.env, inv
     if(planJobId)await tx.query('UPDATE speaking.authoring_plan_jobs SET lease_until=(SELECT deadline_at FROM speaking.authoring_calls WHERE id=$2) WHERE id=$1',[planJobId,id]);
     return c;
   }
-  async function execute(c, use, input, images, signal,{validation=false,visionProbe=false}={}) { requireValue(c.capability==='text','AUTHORING_CAPABILITY','请选择文字制作服务。');const deadline=AbortSignal.timeout(authoringTimeoutMs(c));return invoke({ connection: c, key: resolveKey(c.credential), purpose: use, input, images, signal:signal?AbortSignal.any([signal,deadline]):deadline,validation,visionProbe,executable:env.SPEAKING_CODEX_EXECUTABLE }); }
+  async function execute(c, use, input, images, signal,{validation=false}={}) { requireValue(c.capability==='text','AUTHORING_CAPABILITY','请选择文字制作服务。');const deadline=AbortSignal.timeout(authoringTimeoutMs(c));return invoke({ connection: c, key: resolveKey(c.credential), purpose: use, input, images, signal:signal?AbortSignal.any([signal,deadline]):deadline,validation,executable:env.SPEAKING_CODEX_EXECUTABLE }); }
   async function setTimeoutSeconds(actor,id,input){
     await access(actor);shape(input,['timeoutSeconds']);requireValue(Number.isInteger(input.timeoutSeconds),'AUTHORING_INVALID','请填写等待上限秒数。');const value=authoringTimeoutSeconds(input.timeoutSeconds);
     return database.transaction(async tx=>{const c=await connection(id,tx);requireValue(c.capability==='text','AUTHORING_INVALID','图片生成使用独立的等待设置。');
@@ -137,39 +137,6 @@ export function createAuthoringModels(database, { secret, env = process.env, inv
       await tx.query('INSERT INTO speaking.audit_events(id,actor_id,tenant_id,action,target_id,details) VALUES($1,$2,$3,$4,$5,$6::jsonb)',[randomUUID(),actor,c.tenant_id,'authoring.tokens_reconciled',id,JSON.stringify({...input,total})]);
       return {reconciled:true};
     });
-  }
-  async function validate(actor, id, use, { confirmed, requestId }, sample, validator) {
-    await access(actor); purpose(use); requireValue(confirmed === true, 'AUTHORING_CONFIRM_REQUIRED', '验证可能产生供应商费用，请确认本次调用。');
-    const callId = uuid(requestId), reserved = await database.transaction(async tx => {
-      await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`authoring-validation:${callId}`]);
-      const old = (await tx.query('SELECT * FROM speaking.authoring_calls WHERE id=$1', [callId])).rows[0];
-      if (old) {
-        requireValue(old.job_id === null && old.connection_id === id && old.purpose === use && old.actor_id === actor, 'REQUEST_CONFLICT', '验证请求内容已改变。', 409);
-        const warning=(await tx.query("SELECT details FROM speaking.audit_events WHERE action='authoring.call_warning' AND target_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1",[callId])).rows[0]?.details;
-        return { repeated: { passed: old.status === 'running' ? null : old.status === 'succeeded', status: old.status, callId, actualCny: null,diagnostic:await readCallDiagnostic(tx,callId),warnings:warning?.warnings??[] } };
-      }
-      return { connection: await beginCall(tx, { id: callId, connectionId: id, purpose: use, actor, validation: true }) };
-    });
-    if (reserved.repeated) return reserved.repeated;
-    const c = reserved.connection;
-    let passed = false, tokens, status = 'unknown',failure,diagnostic=null,warnings=[],reviewIssues=null;
-    try { const r = await execute(c, use, sample.input, sample.images ?? [], undefined,{validation:true,visionProbe:sample.visionProbe===true}); tokens = r.tokens; const checked=validator(r.data);if(checked?.hasQuestions===true)warnings=['模型对样本提出了澄清问题。接入测试已通过；实际课程制作仍会等待补充，不自动忽略问题。'];passed = true; status = 'succeeded'; }
-    catch (e) { tokens ??= e.tokens; status = e.code === 'AUTHORING_OUTCOME_UNKNOWN' ? 'unknown' : 'invalid';failure=e;
-      // Only bounded, schema-checked feedback about our own fixed sample is
-      // retained. Never store provider bodies, summaries or institution content.
-      if(use==='review'&&sample.kind==='platform-self-authored-v2'&&e.code==='AUTHORING_VALIDATION_REVIEW'){
-        try{const issues=validateReview({ready:false,issues:e.validationReviewIssues,summary:'平台自编样本复核意见'}).issues,key=resolveKey(c.credential);
-          reviewIssues=issues.map(issue=>(key?issue.replaceAll(key,'[已隐藏]'):issue).replace(/\bBearer\s+\S+/giu,'Bearer [已隐藏]').replace(/\bsk-[A-Za-z0-9_-]{8,}/gu,'[已隐藏]').slice(0,500));
-        }catch{/* Invalid feedback or a changed credential is not persisted. */}
-      }
-    }
-    await database.transaction(async tx => {
-      await tx.query('UPDATE speaking.authoring_calls SET status=$2,tokens=$3::jsonb,token_total=$4,token_source=CASE WHEN $4::bigint IS NULL THEN NULL ELSE \'provider\' END,finished_at=now() WHERE id=$1', [callId,status,JSON.stringify(tokens??null),tokenTotal(tokens)]);
-      await tx.query('INSERT INTO speaking.authoring_validations(connection_id,purpose,call_id,passed) VALUES($1,$2,$3,$4) ON CONFLICT(connection_id,purpose) DO UPDATE SET call_id=$3,passed=$4,created_at=now()', [id, use, callId, passed]);
-      if(failure)diagnostic=await recordCallDiagnostic(tx,callId,failure);
-      if(reviewIssues!==null)await tx.query('INSERT INTO speaking.audit_events(id,actor_id,action,target_id,details) VALUES($1,$2,$3,$4,$5::jsonb)',[randomUUID(),actor,'authoring.sample_review_failed',callId,JSON.stringify({sampleVersion:sample.kind,issues:reviewIssues})]);
-      if(warnings.length)await tx.query('INSERT INTO speaking.audit_events(id,actor_id,action,target_id,details) VALUES($1,$2,$3,$4,$5::jsonb)',[randomUUID(),actor,'authoring.call_warning',callId,JSON.stringify({warnings})]);
-    }); return { passed, status, callId, actualCny: null,diagnostic,warnings };
   }
   async function activate(actor, id, use) {
     await access(actor); if(use!=='image')purpose(use);
@@ -224,7 +191,7 @@ export function createAuthoringModels(database, { secret, env = process.env, inv
     LEFT JOIN LATERAL (SELECT details FROM speaking.audit_events WHERE action='authoring.call_failed' AND target_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
     LEFT JOIN LATERAL (SELECT details FROM speaking.audit_events WHERE action='authoring.call_warning' AND target_id=c.id ORDER BY created_at DESC,id DESC LIMIT 1) w ON true
     ORDER BY (c.token_total IS NULL AND c.status<>'running') DESC,c.created_at DESC LIMIT 200`)).rows; }
-  return { list, save, edit,setTimeoutSeconds, updatePolicy, snapshot, connection, beginCall, execute, finishCall, validate, activate, revoke, usage, reconcile, now,
+  return { list, save, edit,setTimeoutSeconds, updatePolicy, snapshot, connection, beginCall, execute, finishCall, activate, revoke, usage, reconcile, now,
     imageConnection,imageBytes,validateImage,imageTestStatus,
     validateWorkflow:workflow.start,workflowStatus:workflow.get,async close(){for(const control of imageControls.values())control.abort();await workflow.close();await Promise.allSettled([...imageRuns.values()]);} };
 }

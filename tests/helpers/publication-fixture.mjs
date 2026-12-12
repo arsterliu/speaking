@@ -1,7 +1,7 @@
 import {previewRuntimeOptions,syntheticAudio} from './preview-runtime.mjs';
 import { randomUUID } from 'node:crypto';
 import { createContentMaterials } from '../../server/content-materials.mjs';
-import { createAuthoringModels } from '../../server/authoring-models.mjs';
+import {createFixtureModels as createAuthoringModels} from './model-certification.mjs';
 import { createCourseAuthoring } from '../../server/course-authoring.mjs';
 import { createCoursePublication } from '../../server/course-publication.mjs';
 import { syntheticProposal,syntheticUnderstanding,syntheticReview } from './authoring-fixture.mjs';
@@ -19,7 +19,7 @@ export async function publicationFixture(f,{enabled=true,vision=false,activities
     return{data,tokens:{input:100,output:200}};
   }}),authoring=createCourseAuthoring(db,{courseFormat:scene?'complete-scene-v1':'task-package-v2',materials,models,publication,previewOptions,autoRun:false,now});
   const c=await models.save(f.platform.id,{name:'Synthetic publication fixture',protocol:'openai-compatible',baseURL:'https://example.com',model:'fixture',vision,apiKey:'fixture-not-a-real-key'});
-  for(const use of ['understand','generate','review']){await models.validate(f.platform.id,c.id,use,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await models.activate(f.platform.id,c.id,use);}
+  for(const use of ['understand','generate','review']){await models.certifyFixture(f.platform.id,c.id,use,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await models.activate(f.platform.id,c.id,use);}
   const p=(await models.list(f.platform.id)).policy;await models.updatePolicy(f.platform.id,{version:p.version,enabled:true,defaultTokenBudget:500000});
   await materials.setAuthor(f.owner.id,f.alpha.id,{membershipId:f.teacherMember.id,enabled:true});
   async function make({actor=f.teacher,tenant=f.alpha.id,shared=false,source:existing}={}){

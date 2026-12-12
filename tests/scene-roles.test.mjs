@@ -10,7 +10,8 @@ import { createProvider } from '../server/providers.mjs';
 import { authoringPrompt } from '../server/authoring-provider.mjs';
 import { sceneRolePolicy } from '../server/scene-roles.mjs';
 import { messageLabel } from '../public/practice-view.js';
-import { restoreCurriculum, preRoleCourseRuntimeHash, legacyCourseRuntimeHash } from '../server/learning-catalog.mjs';
+import {restoreCurriculum} from '../server/learning-catalog.mjs';
+import {courseRuntimeHash} from '../server/course-runtime.mjs';
 import { restorePublishedActivities } from '../server/course-publication.mjs';
 import { prepareGeneratedPackage } from '../server/platform-practice-texts.mjs';
 import {practiceRoleCast,practiceSessionView} from '../server/practice-session-view.mjs';
@@ -122,14 +123,14 @@ test('各制作入口共用人物原则，允许回答目标的必要回应，�
   }
   assert.match(authoringPrompt('generate'),/rolePlan/);
 });
-test('已核对旧运行快照保持定义和版本，新人物方案不能冒用旧引擎',()=>{
+test('当前运行契约恢复原定义，退役哈希拒绝运行',()=>{
   const raw=JSON.parse(readFileSync(new URL('../fixtures/oral-config-example.json',import.meta.url),'utf8'));
   for(const pkg of [raw,prepareGeneratedPackage(raw)]){
-    const adapter=createOralCourse(pkg),definition={kind:'oral',packageSource:JSON.stringify(pkg),runtimeHash:preRoleCourseRuntimeHash};
+    const adapter=createOralCourse(pkg),definition={kind:'oral',packageSource:JSON.stringify(pkg),runtimeHash:courseRuntimeHash};
     assert.deepEqual(restoreCurriculum({definition,course_key:adapter.course.id,engine_version:adapter.course.version}).definition,pkg);
-    const snapshot={schemaVersion:'published-dialogue-course-v1',runtime:{hash:preRoleCourseRuntimeHash,activities:[{id:'first',packageSource:definition.packageSource,courseKey:adapter.course.id,engineVersion:adapter.course.version}]}};
+    const snapshot={schemaVersion:'published-dialogue-course-v1',runtime:{hash:courseRuntimeHash,activities:[{id:'first',packageSource:definition.packageSource,courseKey:adapter.course.id,engineVersion:adapter.course.version}]}};
     assert.equal(restorePublishedActivities(snapshot)[0].adapter.course.version,adapter.course.version);
   }
   const pkg=validate(visitingFamilyProposal()).activities[0].package,adapter=createOralCourse(pkg);
-  for(const runtimeHash of [preRoleCourseRuntimeHash,legacyCourseRuntimeHash,'unknown'])assert.throws(()=>restoreCurriculum({definition:{kind:'oral',packageSource:JSON.stringify(pkg),runtimeHash},course_key:adapter.course.id,engine_version:adapter.course.version}),{code:'COURSE_VERSION_UNAVAILABLE'});
+  for(const runtimeHash of ['0460d04f719dc8caa00009d8a3f756de3f3384c2fd838ae7610e51f7cf137226','unknown'])assert.throws(()=>restoreCurriculum({definition:{kind:'oral',packageSource:JSON.stringify(pkg),runtimeHash},course_key:adapter.course.id,engine_version:adapter.course.version}),{code:'COURSE_VERSION_UNAVAILABLE'});
 });

@@ -10,6 +10,13 @@ test('深层管理页面刷新、旧入口拒绝、权限和录音策略保留',
   t.after(()=>new Promise(resolve=>{server.closeAllConnections();server.close(resolve);}));
   const platform=await f.signIn(f.platform),student=await f.signIn(f.student);
   const get=(path,cookie)=>fetch(f.baseURL+path,{headers:cookie?{cookie}:{},redirect:'manual'});
+  const adminContext=await (await get('/api/workspace/context',platform.cookie)).json();
+  for(const path of ['/api/platform/courses/versions','/api/platform/authoring-models/00000000-0000-0000-0000-000000000000/validate']){
+    const response=await fetch(f.baseURL+path,{method:'POST',headers:{cookie:platform.cookie,origin:f.baseURL,'content-type':'application/json','x-csrf-token':adminContext.csrf},body:'{}'});
+    assert.equal(response.status,404,path);
+  }
+  assert.equal((await get('/api/platform/courses/candidates',platform.cookie)).status,404);
+
   let r=await get('/admin/authoring/lessons/lesson?step=content',platform.cookie);assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/html/);assert.match(r.headers.get('permissions-policy'),/microphone=\(self\)/);assert.match(await r.text(),/src="\/workspace.js"/);
   for(const path of ['/admin?view=authoring','/admin?view=authoring&course=lesson&step=content','/admin?view=materials','/admin?view=review']){
     r=await get(path,platform.cookie);assert.equal(r.status,404);assert.equal(r.headers.get('location'),null);

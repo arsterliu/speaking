@@ -16,7 +16,7 @@ import { createFamilyLearning } from '../../server/family-learning.mjs';
 import { createContentMaterials } from '../../server/content-materials.mjs';
 import { parseMaterialFile } from '../../server/material-parser.mjs';
 import { tinyPdf } from '../helpers/material-files.mjs';
-import { createAuthoringModels } from '../../server/authoring-models.mjs';
+import {createFixtureModels as createAuthoringModels} from '../helpers/model-certification.mjs';
 import { createCourseAuthoring } from '../../server/course-authoring.mjs';
 import { syntheticProposal,syntheticUnderstanding,syntheticReview } from '../helpers/authoring-fixture.mjs';
 import { publicationFixture } from '../helpers/publication-fixture.mjs';
@@ -164,7 +164,7 @@ test('I6 真实 PostgreSQL：双机构隔离、十连接竞争、幂等与清除
     const one=createCourseAuthoring(database,{courseFormat:'task-package-v2',materials,models,previewOptions:previewRuntimeOptions(),autoRun:false}),two=createCourseAuthoring(database,{courseFormat:'task-package-v2',materials,models,previewOptions:previewRuntimeOptions(),autoRun:false});
     try{
       const c=await models.save(f.platform.id,{name:'Isolated fixture connection',protocol:'openai-compatible',baseURL:'https://example.com',model:'synthetic',vision:false,apiKey:'fixture-not-a-real-key'});
-      for(const use of ['understand','generate','review']){await models.validate(f.platform.id,c.id,use,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await models.activate(f.platform.id,c.id,use);}
+      for(const use of ['understand','generate','review']){await models.certifyFixture(f.platform.id,c.id,use,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await models.activate(f.platform.id,c.id,use);}
       const policy=(await models.list(f.platform.id)).policy;await models.updatePolicy(f.platform.id,{version:policy.version,enabled:true,defaultTokenBudget:500000});
       const source=await materials.create(f.owner.id,f.alpha.id,{requestId:randomUUID(),title:'Authoring restoration fixture',kind:'text',text:'The robot is drawing.',files:[],usageNote:'Self-authored synthetic acceptance',allowAdapt:true,allowDownload:false});
       const selection=await materials.select(f.owner.id,f.alpha.id,source.id,{requestId:randomUUID(),revision:1,pages:[1]}),input={requestId:randomUUID(),selectionId:selection.id};
@@ -261,7 +261,7 @@ test('I6 真实 PostgreSQL：双机构隔离、十连接竞争、幂等与清除
       assert.deepEqual(scoped.source.requestedPages,[2,3]);assert.equal(scoped.budget.used,140);assert.equal((await database.query('SELECT count(*)::int n FROM speaking.authoring_plans WHERE material_id=$1',[held.id])).rows[0].n,1);
       const unfinished=await h.batches.createPlan(actor,tenant,h.planInput());await h.batches.runNext();let progress=await h.batches.getPlan(actor,tenant,unfinished.id);const originalBudget=progress.budget.id;
       const replacement=await h.models.save(f.platform.id,{name:'Synthetic replacement',protocol:'openai-compatible',baseURL:'https://example.com',model:'replacement',vision:false,apiKey:'synthetic-replacement-only'});
-      for(const purpose of ['understand','generate','review']){await h.models.validate(f.platform.id,replacement.id,purpose,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await h.models.activate(f.platform.id,replacement.id,purpose);}await h.models.revoke(f.platform.id,h.connection.id);
+      for(const purpose of ['understand','generate','review']){await h.models.certifyFixture(f.platform.id,replacement.id,purpose,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await h.models.activate(f.platform.id,replacement.id,purpose);}await h.models.revoke(f.platform.id,h.connection.id);
       await h.batches.runNext();progress=await h.batches.getPlan(actor,tenant,unfinished.id);assert.equal(progress.jobs[0].status,'waiting_service');assert.equal(progress.models.currentAvailable,true);
       const resume={requestId:randomUUID(),useCurrentModels:true};await Promise.all([h.batches.jobAction(actor,tenant,unfinished.id,progress.jobs[0].id,resume,'resume'),other.jobAction(actor,tenant,unfinished.id,progress.jobs[0].id,resume,'resume')]);await h.drain();progress=await h.batches.getPlan(actor,tenant,unfinished.id);
       assert.equal(progress.revision,1);assert.equal(progress.budget.id,originalBudget);assert.equal(progress.budget.used,140);assert.equal((await database.query('SELECT count(*)::int n FROM speaking.authoring_calls WHERE plan_job_id=$1',[progress.jobs[0].id])).rows[0].n,2);

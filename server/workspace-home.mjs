@@ -2,7 +2,7 @@ import { readCourseSummaries } from './authoring-course-summary.mjs';
 import { courseCounts } from '../public/workspace-course-state.js';
 import { createTenantService } from './tenant-service.mjs';
 import { createCoursePublication } from './course-publication.mjs';
-import { within, learningId } from './learning-catalog.mjs';
+import {within, learningId} from './learning-context.mjs';
 import { requireValue } from './errors.mjs';
 
 // Read-only summaries. No prompts, source bodies, student records or provider credentials.

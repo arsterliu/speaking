@@ -1,4 +1,4 @@
-import {workspaceLocation as location} from './workspace-routes.js';
+import {workspacePage,navigateWorkspace} from './workspace-routes.js';
 import {goalResultLabel,goalResultCounts,goalResultSummary} from './practice-results.js';
 import {practiceError} from './practice-errors.js';
 import { createAudioCapture } from './audio-capture.js';
@@ -7,6 +7,7 @@ import {createArtImages} from './course-art-images.js';
 import { teachingBlock } from './workspace-guidance.js';
 import { messageLabel } from './dialogue-label.js';
 import { createPreviewReport } from './workspace-preview-report.js';
+import {studentRecordingPlayer} from './student-recording.js';
 import {createPracticeConversation} from './practice-conversation.js';
 import {createTranscriptPreview} from './transcript-preview.js';
 import {teachingGoalLabel} from './course-structure.js';
@@ -72,7 +73,7 @@ export function createLearningViews(ui) {
   const {el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText}=ui;
   const {disclosure,icon,searchableList,confirmAction,actionPanel}=createDesignHelpers({el,p});
   const artImages=createArtImages(ui);
-  const query=new URLSearchParams(location.search);
+  const query=new URLSearchParams(workspacePage().query);
   const states={active:'练习中',starting:'准备中',completed:'已完成',ended:'本次已结束',stopped:'已结束',failed:'未开始',withdrawn:'已收回'};
   const playbackRates=[0.5,0.75,1];
   let dispose=()=>{},pausePlayback=()=>{},generation=0,playbackRate=0.75;
@@ -81,7 +82,7 @@ export function createLearningViews(ui) {
   function assignmentRequest(){let fingerprint,id;return body=>{const next=JSON.stringify(body);if(next!==fingerprint){fingerprint=next;id=crypto.randomUUID();}return{...body,requestId:id};};}
   const outcome=o=>o?p(`开口 ${o.spoken??0} 次${o.written?' · 历史文字 '+o.written+' 次':''} · 求助 ${o.help??0} 次 · 跳过 ${o.skipped??0} 步`):p('还没有开始练习。');
   function transcript(result,load) {
-    return el('details',{class:'conversation'},el('summary',{},'查看对话记录'),...(result?.conversation??[]).map(m=>el('div',{class:`message ${m.role}`},...(load&&result.art&&m.dialogue?.speakerRoleId&&m.dialogue.speakerRoleId!=='platform'?[artImages.picture(result.art.avatars?.[m.dialogue.speakerRoleId],load,{name:m.dialogue.speakerRoleZh??''})]:[]),p(m.dialogue?messageLabel(m,{student:['/learn','/station'].includes(location.pathname)}):m.role==='user'?'学生':m.role==='assistant'?'小伙伴':'练习提示','eyebrow'),p(m.text,'message-text'))));
+    return el('details',{class:'conversation'},el('summary',{},'查看对话记录'),...(result?.conversation??[]).map(m=>el('div',{class:`message ${m.role}`},...(load&&result.art&&m.dialogue?.speakerRoleId&&m.dialogue.speakerRoleId!=='platform'?[artImages.picture(result.art.avatars?.[m.dialogue.speakerRoleId],load,{name:m.dialogue.speakerRoleZh??''})]:[]),p(m.dialogue?messageLabel(m,{student:['/learn','/station'].includes(workspacePage().area)}):m.role==='user'?'学生':m.role==='assistant'?'小伙伴':'练习提示','eyebrow'),p(m.text,'message-text'))));
   }
   function feedbackCard(feedback,{canReplay=false,rehearse=null}={}) {
     const card=el('article',{class:'feedback-card'},p('发音反馈','eyebrow'),p(feedback.referenceText,'feedback-reference'));
@@ -103,7 +104,7 @@ export function createLearningViews(ui) {
     const follow=report.students.filter(s=>!s.completed||!s.spoken||s.help||s.skipped||s.review);
     if(follow.length)card.append(el('h4',{},'下次练习建议'),...follow.map(s=>p(`${s.name}：${[!s.started?'还未开始':!s.completed?'继续完成任务':null,!s.spoken&&s.started?'试着开口说':null,s.help?'再练练用过提示的句子':null,s.skipped?'补练跳过的步骤':null,s.review?'一起再练练重点词语':null].filter(Boolean).join('；')}`)));
     for(const [index,group] of report.groups.entries())if(group.words.length)card.append(p(`建议再练的词${report.groups.length>1?`（反馈版本 ${index+1}）`:''}：${group.words.map(w=>`${w.word}（${w.students} 位）`).join('、')}`));
-    card.append(disclosure('统计与反馈说明',p('根据任务名单和当前保留的练习记录统计。同一学生多次练习只计一人，打字不计入开口次数。'),p('词语分数帮助选择练习重点，不能判断具体哪个音读错了。不同反馈版本分别展示。历史录音不保留，可以请学生再读一次。','form-note')));return card;
+    card.append(disclosure('统计与反馈说明',p('根据任务名单和当前保留的练习记录统计。同一学生多次练习只计一人，打字不计入开口次数。'),p('词语分数帮助选择练习重点，不能判断具体哪个音读错了。不同反馈版本分别展示。','form-note')));return card;
   }
   function followUpEditor(task,report,group,courses,base) {
     const request=assignmentRequest();
@@ -140,7 +141,7 @@ export function createLearningViews(ui) {
       if(!tenants.length){main.append(empty('先开通一家机构','负责人接受邀请后，即可在这里开放课程。'),el('a',{href:'/admin'},'前往机构管理'));return;}
       const tenant=tenants.find(t=>t.id===query.get('tenant'))??tenants[0];
       const selector=field('选择机构','tenant',{choices:tenants.map(t=>[t.id,t.name])});selector.querySelector('select').value=tenant.id;
-      selector.querySelector('select').addEventListener('change',event=>location.assign(`/admin?view=legacy&courseView=availability&tenant=${event.target.value}`));
+      selector.querySelector('select').addEventListener('change',event=>navigateWorkspace(`/admin?view=legacy&courseView=availability&tenant=${event.target.value}`));
       main.append(selector);
       const grants=await api(`/api/platform/tenants/${tenant.id}/courses`),card=section(`${tenant.name} · 课程开放`,p('开放后，机构和任教教师可以布置该版本。收回会停止新的练习，历史记录保留。'));
       const allowed=versions.filter(v=>!v.ownerTenantId||v.ownerTenantId===tenant.id);
@@ -160,6 +161,7 @@ export function createLearningViews(ui) {
   }
   async function assignments(main,group,area='teach') {
     const base=`/api/${area}/${current().tenant.id}`;
+    const recordingPolicy=await api('/api/recordings/policy').catch(()=>null);
     const [courses,tasks]=await Promise.all([api(`${base}/courses`),api(`${base}/assignments?classId=${group.id}`)]);
     const blocked=group.canAssign===false?{text:'由本班任课教师布置和调整练习。'}:teachingBlock({access:current(),group,hasCourse:courses.length>0,hasStudents:group.students.some(student=>student.eligible)});
     const editor=section('布置口语练习',p('选择全班时，任务会布置给当前班级的所有学生。新加入的学生需要另行布置。'));
@@ -170,7 +172,7 @@ export function createLearningViews(ui) {
       const activityPicker=el('div'),selectionSummary=el('div',{class:'step-note'});
       const chosen=()=>courses.find(c=>c.id===select.value)?.activities?.map(a=>a.id)??[];
       const showPreview=()=>{const course=courses.find(c=>c.id===select.value);
-        preview.replaceChildren(el('summary',{},'预览课时目标'),p(course.description),...(course.preview??[]).map(step=>el('div',{class:'course-step'},p(step.instruction),step.opening?p(step.opening):null)),...(course.publicationId?[el('a',{href:`${location.pathname}?view=published&publication=${course.id}`},'查看发布版本并反馈课程问题')]:[]));
+        preview.replaceChildren(el('summary',{},'预览课时目标'),p(course.description),...(course.preview??[]).map(step=>el('div',{class:'course-step'},p(step.instruction),step.opening?p(step.opening):null)),...(course.publicationId?[el('a',{href:`${workspacePage().area}?view=published&publication=${course.id}`},'查看发布版本并反馈课程问题')]:[]));
         selectionSummary.replaceChildren(p(course.activities?`整课布置 · 预计 ${course.activities.reduce((n,a)=>n+a.minutes,0)} 分钟。课内教学活动按顺序练习。`:`完整课时 · ${course.steps} 步练习`));
       };
       select.addEventListener('change',showPreview);showPreview();
@@ -183,10 +185,11 @@ export function createLearningViews(ui) {
         audience,picker,
         field('截止时间（可选）','dueAt',{type:'datetime-local',required:undefined}),
         field('给学生的话（可选）','note',{required:undefined,maxlength:'300'}),p('学生在自己的设备上完成首次语音确认。未标注等级的课程，请按实际学习情况判断。','form-note'),
+        recordingPolicy?.available?el('label',{class:'check-field'},el('input',{type:'checkbox',name:'retainRecordings',value:'yes'}),'留存作业录音供课后回听'):null,
         el('label',{class:'check-field'},el('input',{type:'checkbox',name:'suitableConfirmed',required:'',value:'yes'}),'已核对以上课时、学生和截止时间，适合本班练习。')
       ],async(data,node)=>{
         const course=courses.find(c=>c.id===data.versionId);
-        await api(`${base}/assignments`,{method:'POST',body:request({classId:group.id,...(course.publicationId?{publicationId:course.id,activityIds:chosen(),suitableConfirmed:data.suitableConfirmed==='yes'}:{versionId:course.id}),title:data.title,note:data.note||'',dueAt:data.dueAt?new Date(data.dueAt).toISOString():null,studentIds:data.audience==='class'?null:[...node.querySelectorAll('input[name=student]:checked')].map(n=>n.value)})});await render();notice('练习已布置。');
+        await api(`${base}/assignments`,{method:'POST',body:request({classId:group.id,...(course.publicationId?{publicationId:course.id,activityIds:chosen(),suitableConfirmed:data.suitableConfirmed==='yes'}:{versionId:course.id}),title:data.title,note:data.note||'',...(data.retainRecordings==='yes'?{retainRecordings:true}:{}),dueAt:data.dueAt?new Date(data.dueAt).toISOString():null,studentIds:data.audience==='class'?null:[...node.querySelectorAll('input[name=student]:checked')].map(n=>n.value)})});await render();notice('练习已布置。');
       }));
     } else editor.append(...[p(blocked.text),blocked.href?el('a',{href:blocked.href},blocked.label):null].filter(Boolean));
     const create=disclosure('布置新练习',editor);create.classList.add('assignment-create');
@@ -197,7 +200,7 @@ export function createLearningViews(ui) {
       const result=el('div');
       list.append(el('article',{class:'member'},el('h3',{},task.title),task.note?p(task.note):null,group.canAssign!==false&&task.status==='active'?disclosure('调整参加学生',form('保存名单',group.students.filter(s=>s.eligible).map(s=>el('label',{class:'check-field'},el('input',{type:'checkbox',name:'participant',value:s.id,checked:task.studentIds?.includes(s.id)?'':undefined}),s.displayName)),async(data,node)=>{const studentIds=[...node.querySelectorAll('input[name=participant]:checked')].map(n=>n.value);await api(`${base}/assignments/${task.id}`,{method:'PATCH',body:{studentIds}});await render();notice('参加名单已更新，原学习记录保留。');})):null,p(`${task.courseTitle} · ${task.recipients} 位学生 · ${task.status==='active'?'已布置':'已收回'}`),p(task.dueAt?`截止：${dateText(task.dueAt)}`:'没有截止时间'),
         task.publicationId?p(`本次课时：${task.activities.map(a=>a.title).join('、')}`):null,task.availability?.reason?p(task.availability.reason,'step-note'):null,
-        task.contentUpdate?el('div',{class:'step-note'},p(task.contentUpdate.message),el('a',{href:`${location.pathname}?view=published&publication=${task.contentUpdate.publicationId}`},'查看关联修订版')):null,
+        task.contentUpdate?el('div',{class:'step-note'},p(task.contentUpdate.message),el('a',{href:`${workspacePage().area}?view=published&publication=${task.contentUpdate.publicationId}`},'查看关联修订版')):null,
         task.recipientActive!==false&&task.status==='active'&&group.canAssign!==false&&current().serviceAvailable&&group.status==='active'?disclosure('调整截止时间',form('保存截止时间',[field('新的截止时间（可选）','dueAt',{type:'datetime-local',required:undefined})],async data=>{await api(`${base}/assignments/${task.id}`,{method:'PATCH',body:{dueAt:data.dueAt?new Date(data.dueAt).toISOString():null}});await render();notice('截止时间已更新，学生任务页会显示新的时间。');})):null,
         el('div',{class:'actions'},button('查看班级报告',async()=>{
           const [rows,report]=await Promise.all([api(`${base}/assignments/${task.id}/results`),api(`${base}/assignments/${task.id}/report`)]);
@@ -207,6 +210,7 @@ export function createLearningViews(ui) {
               records.length?p(`目前可查看 ${records.length} 次练习记录`):p('还没有练习记录。'),
               ...(student.activities??[]).map(a=>p(`${a.title}：${a.completed?'已完成':'未完成'}${a.firstCompletedAt?' · 首次完成 '+dateText(a.firstCompletedAt):''}${a.latest?' · 最近一次 '+states[a.latest.status]+(a.latest.mode==='text'?'（文字）':a.latest.mode==='mixed'?'（语音和文字）':a.latest.mode==='audio'?'（语音）':''):''}`)),
               ...records.map(row=>el('div',{class:'result-row'},el('h4',{},`${row.activityTitle??''} · ${row.result.rehearsal?'单句练习 · ':''}${row.result.taskComplete===false&&row.status==='completed'?'本次结束，目标未全部完成':states[row.status]} · ${dateText(row.startedAt)}`),
+                row.recording?studentRecordingPlayer(ui,row.recording,`/api/recordings/${current().tenant.id}/teach/${row.recording.id}`):null,
                 row.result.learningReview?createLessonReview(ui,{view:{...row.result,feedback:row.feedback},teacher:true}):el('div',{},outcome(row.result.outcome),...(row.result.completionEvidence??[]).map(g=>disclosure(`${teachingGoalLabel(row.result,g)} · ${goalResultLabel(g)}`,...g.evidence.map(e=>p(`${e.inputMode==='audio'?'说':'打字'}：${e.text}`)),g.help?p(`用过 ${g.help} 次提示`):null)),...(row.feedback??[]).map(f=>feedbackCard(f))),transcript(row.result))));
             return {node,text:student.name,tags:[student.completed?'completed':'incomplete',student.spoken?'spoken':'unspoken']};
           });
@@ -219,11 +223,11 @@ export function createLearningViews(ui) {
   function activityStart(activity,task,request,label,{roleId:preferredRole,primary=false}={}){
     const selectedRole=activity.roles?.find(r=>r.id===preferredRole);
     const start=button(label??(activity.activeSessionId?'继续练习':activity.completed?(activity.roles?.length?'换角色再练':'再练一次'):task.progress.nextActivityId===activity.id&&task.progress.completedActivities>0?'开始下一个完整情境':'开始练习'),async()=>{
-      if(task.recordingAllowed===false){location.assign('/learn?view=voice');return;}
+      if(task.recordingAllowed===false){navigateWorkspace('/learn?view=voice');return;}
       const roleId=selectedRole?.id??picker?.querySelector('select').value;
       if(activity.roles?.length&&!activity.activeSessionId&&!roleId)throw Error('请先选择这次想扮演的角色。');
       const session=activity.activeSessionId?{id:activity.activeSessionId}:await request('sessions',{method:'POST',body:{taskId:task.id,activityId:activity.id,requestId:crypto.randomUUID(),...(roleId?{roleId}:{})}});
-      location.assign(`${location.pathname}?session=${session.id}`);
+      navigateWorkspace(`${workspacePage().area}?session=${session.id}`);
     },primary||task.progress.nextActivityId===activity.id?'':'secondary');
     const picker=activity.roles?.length&&!activity.activeSessionId&&!selectedRole?field('这次想扮演谁？','roleId',{choices:[['','请选择角色'],...activity.roles.map(r=>[r.id,r.nameZh])]}):null;
     const brief=p('选好角色，就能看看这次要做什么。','role-task-brief');brief.setAttribute('aria-live','polite');
@@ -248,12 +252,12 @@ export function createLearningViews(ui) {
     if(sessionId){const autoplay=!resumePending;resumePending=false;return practice(main,request,sessionId,data.preview,station,{autoplay});}
     const view=['history','review'].includes(query.get('view'))?query.get('view'):'tasks';
     main.classList.add('learner-home');
-    main.append(el('nav',{class:'segmented-nav learning-nav','aria-label':'我的学习'},...[[ 'tasks','我的练习'],['history','练习记录'],['review','待复习']].map(([key,label])=>el('a',{href:key==='tasks'?location.pathname:`${location.pathname}?view=${key}`,'aria-current':view===key?'page':undefined},label))));
+    main.append(el('nav',{class:'segmented-nav learning-nav','aria-label':'我的学习'},...[[ 'tasks','我的练习'],['history','练习记录'],['review','待复习']].map(([key,label])=>el('a',{href:key==='tasks'?workspacePage().area:`${workspacePage().area}?view=${key}`,'aria-current':view===key?'page':undefined},label))));
     if(station) {
       const timer=setInterval(()=>api('/api/station/context',{anonymous:true}).catch(error=>{clear();main.replaceChildren(el('h1',{},'请把设备交还老师'),p(error.message),el('a',{href:'/login'},'返回登录'));}),10000);
       dispose=()=>clearInterval(timer);
     }
-    if(view!=='tasks'){main.append(learningHistory(ui,data,{reviewOnly:view==='review',pathname:location.pathname}));return;}
+    if(view!=='tasks'){main.append(learningHistory(ui,data,{reviewOnly:view==='review',pathname:workspacePage().area}));return;}
     const welcome=main.querySelector('.page-heading');
     const deviceLink=el('a',{class:'learning-device-link',href:`/device-check?returnTo=${station?'/station':'/learn'}`},'检查麦克风与声音');
     if(welcome){welcome.classList.add('learner-welcome');welcome.append(deviceLink);}else main.append(deviceLink);
@@ -269,7 +273,7 @@ export function createLearningViews(ui) {
         ...task.progress.activities.map(activity=>el('div',{class:`activity-row learning-path-step${task.progress.activities.length===1?' is-single':''}${activity.activeSessionId||activity.id===task.progress.nextActivityId?' is-current':''}`},activity.title!==task.title?el('h3',{},activity.title):null,p(activity.activeSessionId?'接着上次的进度，角色保持不变':activity.completed?'已完成':activity.blockedBy.length?`先完成：${activity.blockedBy.map(id=>task.progress.activities.find(a=>a.id===id)?.title??'前置情境').join('、')}`:available&&activity.ready&&task.availability.canStart?(activity.roles?.length?'选一个角色，进入情境':'准备好就可以开始'):'暂不可开始','learning-path-status'),
           available&&activity.ready&&(activity.activeSessionId?task.availability.canContinue:task.availability.canStart)?activityStart(activity,task,request):null)),
         !available?p('暂时不能开始这项练习，可以查看之前的记录。'):null,
-        history.length?disclosure(`练习记录 · ${history.length} 次`,...history.map(r=>el('a',{class:'history-link',href:`${location.pathname}?session=${r.id}`},`${r.rehearsal?'单句练习 · ':''}${states[r.status]} · ${dateText(r.startedAt)}`))):null));
+        history.length?disclosure(`练习记录 · ${history.length} 次`,...history.map(r=>el('a',{class:'history-link',href:`${workspacePage().area}?session=${r.id}`},`${r.rehearsal?'单句练习 · ':''}${states[r.status]} · ${dateText(r.startedAt)}`))):null));
     }
     for(const [key,label]of [['resume','接着上次练'],['pending','接下来练什么'],['completed','已完成的练习']])if(groups[key].children.length){
       const group=key==='completed'?disclosure(`${label} · ${groups[key].children.length}`,groups[key]):el('section',{class:'learner-task-group'},el('h2',{},label),groups[key]);group.dataset.taskGroup=key;main.append(group);
@@ -303,7 +307,7 @@ export function createLearningViews(ui) {
     let pendingTranscript=null;
     const transcriptPreview=createTranscriptPreview({read:signal=>request(`sessions/${id}/access`,{signal:AbortSignal.any([controller.signal,signal])}),
       onChange:value=>{pendingTranscript=value;renderedView=null;if(!disposed)draw();}});
-    const openDetails=new Set();let followedActivity;
+    const openDetails=new Set();let followedActivity,activeOption;
     const feedbackBody=el('div',{class:'practice-feedback-content'});
     const feedbackPopup=actionPanel({label:'发音反馈',title:'发音反馈',description:'查看本次录音的发音参考。这里只展示已有结果，不会重新发起评测。',content:feedbackBody,variant:'modal'});
     feedbackPopup.classList.add('practice-feedback-host');
@@ -377,7 +381,7 @@ export function createLearningViews(ui) {
         panel.remove();
       }catch(error){
         if(mark!==generation||document.hidden||!panel.isConnected)return;
-        panel.replaceChildren(el('div',{class:'practice-recovery',role:'alert'},p(practiceError(error,'load')),button('更新进度',updateProgress),el('a',{href:location.pathname},'返回我的练习')));
+        panel.replaceChildren(el('div',{class:'practice-recovery',role:'alert'},p(practiceError(error,'load')),button('更新进度',updateProgress),el('a',{href:workspacePage().area},'返回我的练习')));
       }finally{progressRefreshing=false;}
     }
     async function requestExpressionReview(){
@@ -401,8 +405,7 @@ export function createLearningViews(ui) {
         if(disposed)return;succeeded=true;animateCompleted=view.status==='completed'&&batchTurns().length>1;
         if(operation==='help'){
           tutorMode=true;
-          const key='help';openDetails.delete(key);revealHint=true;
-          for(const detail of panel.querySelectorAll('details[data-key]'))if(detail.dataset.key===key)detail.open=false;
+          activeOption=null;revealHint=true;
           focusKey='record';pendingFocus=true;
         }
         if(operation==='submit'&&body.audio&&view.latestRecording?.attemptId!==previous&&view.latestRecording){clip={audio:body.audio,attemptId:view.latestRecording.attemptId};}
@@ -421,7 +424,7 @@ export function createLearningViews(ui) {
       if(disposed||locked||view.busy||capture.state!=='idle'||listening())return;
       modeScroll[tutorMode?'tutor':'practice']=panel.querySelector('.partner-scene')?.scrollTop??0;
       restoreModeScroll=modeScroll[next?'tutor':'practice'];
-      stopPlayback();tutorMode=next;captureError='';playbackError='';actionError='';renderedView=null;
+      stopPlayback();tutorMode=next;activeOption=null;captureError='';playbackError='';actionError='';renderedView=null;
       focusKey='record';pendingFocus=true;draw();
     }
     async function rehearse(feedback) {
@@ -429,8 +432,14 @@ export function createLearningViews(ui) {
       locked=true;stopRecording();stopPlayback();
       try {
         const next=await request('sessions',{method:'POST',body:{taskId:view.taskId,activityId:view.activityId,requestId:crypto.randomUUID(),retry:{sessionId:id,attemptId:feedback.attemptId}},signal:controller.signal});
-        location.assign(`${location.pathname}?session=${next.id}`);
+        navigateWorkspace(`${workspacePage().area}?session=${next.id}`);
       } finally {locked=false;}
+    }
+    function followsLatest(scene){return (scene.scrollHeight??0)-(scene.clientHeight??0)-(scene.scrollTop??0)<64;}
+    function preserveConversationPosition(change){
+      const scene=panel.querySelector('.practice-conversation'),follow=scene&&followsLatest(scene);
+      change();
+      if(follow)scene.scrollTop=scene.scrollHeight;
     }
     function draw() {
       syncBatch();
@@ -438,7 +447,7 @@ export function createLearningViews(ui) {
       options.onView?.(view);
       const active=view.status==='active'||listening(),recording=capture.state!=='idle',report=!!options.simulation&&!active;
       const previousScene=panel.querySelector('.partner-scene'),scrollTop=previousScene?.scrollTop??0;
-      const follow=revealHint||!previousScene||(previousScene.scrollHeight??0)-(previousScene.clientHeight??0)-scrollTop<64;
+      const follow=revealHint||!previousScene||followsLatest(previousScene);
       panel.classList.toggle('simulation-review-panel',report);
       panel.classList.toggle('student-review-panel',!active&&!options.simulation);
       const previouslyFocused=panel.contains(document.activeElement)?document.activeElement:null;
@@ -449,24 +458,27 @@ export function createLearningViews(ui) {
         const node=control(`${rate}×`,()=>{playbackRate=rate;applyPartnerRate();draw();},'secondary small',`rate-${rate}`);
         node.setAttribute('aria-label',`${rate===0.5?'很慢':rate===0.75?'慢一点':'正常'}，${rate} 倍速`);node.setAttribute('aria-pressed',String(rate===playbackRate));return node;
       }));
-      const fold=(key,label,...contents)=>{const node=disclosure(label,...contents);node.dataset.key=key;node.open=openDetails.has(key);const summary=node.querySelector('summary');summary.dataset.focus=key;
-        if(active&&['help','other','feedback','audio','session'].includes(key))summary.addEventListener('click',()=>{if(!node.open)for(const other of panel.querySelectorAll('.practice-tools details[data-key]'))if(other!==node){other.open=false;openDetails.delete(other.dataset.key);}});
-        if(active&&!options.simulation&&['help','other','audio'].includes(key)){
-          node.classList.add('practice-support');const body=node.querySelector('.disclosure-body');
-          body.id=`support-${id}-${key}`;body.setAttribute('role','region');body.setAttribute('aria-label',typeof label==='string'?label:label.textContent);summary.setAttribute('aria-controls',body.id);
-          const close=()=>{node.open=false;openDetails.delete(key);focusKey=key;summary.focus();};
-          body.append(control('收起',close,'quiet-button support-close',`close-${key}`));
-          node.addEventListener('keydown',event=>{if(event.key==='Escape'&&node.open){event.preventDefault();event.stopPropagation();close();}});
-        }
-        return node;};
+      const fold=(key,label,...contents)=>{
+        const node=disclosure(label,...contents);node.dataset.key=key;node.open=openDetails.has(key);
+        node.querySelector('summary').dataset.focus=key;
+        return node;
+      };
       const progress=view.progress??{current:1,total:1};
       const currentStepNumber=view.currentStep??progress.current;
       const subtitle=view.activityTitle??view.courseTitle;
       const rail=el('aside',{class:'practice-rail','aria-label':'任务进度'},p(active?'本次任务':'口语练习','eyebrow'),el('h1',{class:active?'sr-only':undefined},view.title??'这次练习'),!active&&subtitle&&subtitle!==view.title?p(subtitle,'course-subtitle'):null);
-      if(active){const taskToggle=control(panel.classList.contains('tasks-expanded')?'收起任务':'任务',()=>{const expanded=panel.classList.toggle('tasks-expanded');taskToggle.setAttribute('aria-expanded',String(expanded));taskToggle.textContent=expanded?'收起任务':'任务';},'secondary small practice-task-toggle','toggle-tasks');taskToggle.setAttribute('aria-expanded',String(panel.classList.contains('tasks-expanded')));rail.append(taskToggle);}
+      const taskContent=active?el('div',{class:'practice-task-content',id:`practice-tasks-${id}`}):rail;
+      if(active){
+        const taskToggle=control(panel.classList.contains('tasks-expanded')?'收起任务':'任务',()=>preserveConversationPosition(()=>{
+          const expanded=panel.classList.toggle('tasks-expanded');
+          taskToggle.setAttribute('aria-expanded',String(expanded));taskToggle.textContent=expanded?'收起任务':'任务';
+        }),'secondary small practice-task-toggle','toggle-tasks');
+        taskToggle.setAttribute('aria-controls',taskContent.id);
+        taskToggle.setAttribute('aria-expanded',String(panel.classList.contains('tasks-expanded')));rail.append(taskToggle);
+      }
       if(active&&!view.teachingActivities?.length)rail.append(p(`第 ${currentStepNumber} / ${progress.total} 步：${view.stepLabels?.[currentStepNumber-1]??'按当前目标练习'}`,'practice-current-activity practice-current-step'));
-      if(view.taskProgress?.totalActivities>1)rail.append(p(`已完成 ${view.taskProgress.completedActivities} / ${view.taskProgress.totalActivities} 个完整情境`,'form-note'));
-      if(view.notice)rail.append(p(view.notice.message,'form-note'));
+      if(view.taskProgress?.totalActivities>1)taskContent.append(p(`已完成 ${view.taskProgress.completedActivities} / ${view.taskProgress.totalActivities} 个完整情境`,'form-note'));
+      if(view.notice)taskContent.append(p(view.notice.message,'form-note'));
       const steps=el('ol',{class:'practice-steps'});
       for(let index=1;index<=progress.total;index++){
         const currentStep=active&&index===currentStepNumber;
@@ -481,18 +493,18 @@ export function createLearningViews(ui) {
         if(current!==followedActivity){if(followedActivity)openDetails.delete(`activity-${followedActivity}`);followedActivity=current;if(current)openDetails.add(`activity-${current}`);}
         const now=groups.find(a=>a.id===current);
         rail.append(p(now?`活动 ${groups.indexOf(now)+1} / ${groups.length} · ${now.title}`:`本课时 · ${groups.length} 个教学活动`,'practice-current-activity'));
-        if(active)rail.append(p(view.instruction,'practice-activity-instruction'));
         const nodes=[...steps.children],allGoals=view.completionEvidence??[];
         for(const [i,a]of groups.entries()){
           const list=el('ol',{class:'practice-steps'});
           for(const g of a.goals){const index=allGoals.findIndex(item=>item.id===g.id);if(index>=0&&nodes[index])list.append(nodes[index]);}
           const done=a.goals.filter(g=>g.completed).length;
           const group=fold(`activity-${a.id}`,`活动 ${i+1} · ${a.title} · ${a.goals.length?`${done}/${a.goals.length} 目标`:'参与聆听'}`,list.children.length?list:p('这个完整情境没有你需要回复的目标，请听其他人物交流。','form-note'));
-          group.classList.add('practice-activity-group');if(a.id===current)group.classList.add('is-current');rail.append(group);
+          group.classList.add('practice-activity-group');if(a.id===current)group.classList.add('is-current');taskContent.append(group);
         }
-        rail.append(p(active?'点击活动可查看目标；练习按整课顺序继续。':'展开活动可查看本次已达成和还需再练的目标。','form-note practice-activity-note'));
-      }else rail.append(steps);
-      if(view.taskView?.contextZh)rail.append(fold('context','看看练习场景',p(view.taskView.contextZh)));
+        taskContent.append(p(active?'点击活动可查看目标；练习按整课顺序继续。':'展开活动可查看本次已达成和还需再练的目标。','form-note practice-activity-note'));
+      }else taskContent.append(steps);
+      if(view.taskView?.contextZh)taskContent.append(fold('context','看看练习场景',p(view.taskView.contextZh)));
+      if(active)rail.append(taskContent);
       let stage=el('div',{class:'practice-stage'});const dialogueTurns=view.response.dialogueTurns;
       const partner=el('div',{class:'partner-message'},...(dialogueTurns?.length?dialogueTurns.map(t=>el('div',{class:'scene-spoken-turn'},...(view.art?[artImages.picture(view.art.avatars?.[t.dialogue?.speakerRoleId],loadArt,{name:t.dialogue?.speakerRoleZh??''})]:[]),p(messageLabel({role:'assistant',dialogue:t.dialogue}),'eyebrow'),p(t.text,'partner-text'))):[p(view.response.text,'partner-text')]));
       const roleView=view.tutoring&&view.practiceResponse?{...view,response:view.practiceResponse}:view;
@@ -522,7 +534,7 @@ export function createLearningViews(ui) {
           !(view.conversation??[]).some(m=>m.kind==='help')?el('div',{class:'tutor-empty'},el('h3',{},'哪里需要帮忙？'),p('可以用中文或英语提问，也可以选择下方的快捷提示。','form-note')):null))
         :conversation({...roleView,conversation:(view.conversation??[]).filter(m=>m.kind!=='help')},loadArt,{pendingTranscript,student:!options.simulation,onMarkIssue:options.simulation?options.onMarkIssue:null,...(hasBatch()?{visibleTurns:batchShown,playingTurn:!batchDone&&audio&&partnerAudio&&!audio.paused?batchShown-1:undefined}:{})})):el('div',{class:'partner-scene'},portrait,partnerCopy);
       if(active)stage.append(partnerScene);
-      if(view.art?.background){const picture=artImages.picture(view.art.background,loadArt,{background:true});if(active)rail.append(fold('scene-art','查看场景插画',picture));else stage.prepend(picture);}
+      if(view.art?.background){const picture=artImages.picture(view.art.background,loadArt,{background:true});if(active)taskContent.append(fold('scene-art','查看场景插画',picture));else stage.prepend(picture);}
       if(!active&&replayPartner)partnerCopy.append(replayPartner);
       panel.dataset.state=active?'active':'ended';
       panel.dataset.mode=tutorMode?'tutor':'practice';
@@ -545,6 +557,7 @@ export function createLearningViews(ui) {
       if(pollNotice)tools.append(el('div',{class:'practice-connection',role:'status'},p(pollNotice),p('正在重新检查连接，当前对话不会被清空。','form-note')));
       if(waitLong||view.busy)tools.append(el('div',{class:'practice-connection',role:'status'},p(waitLong?'等待比平时久一些，可以更新进度。':'正在等待回应…')));
       if(actionError||pollNotice||waitLong||view.busy)tools.append(control('更新进度',updateProgress,'secondary','update-progress'));
+      let sessionOptions;
       if(active) {
         if(listening()){
           const current=batchTurns()[batchShown-1],name=current?.dialogue?.speakerRoleZh??'伙伴';
@@ -559,23 +572,41 @@ export function createLearningViews(ui) {
         const cue=el('div',{class:'speaking-cue'},el('h2',{role:'status','aria-live':'polite'},title),p(listening()?'听完后轮到你回应，也可以逐句查看。':capture.state==='recording'?'说完后点击发送，最多 30 秒。':capture.state==='preparing'?'正在确认可以开始，请稍等。':capture.state==='requesting'?'如果浏览器询问，请允许使用麦克风；也可以取消。':locked||view.busy?'正在处理，请稍等。':captureError?'请先检查下方提示，再试一次。':view.step==='choose'?'选出你和小伙伴共同喜欢的水果，也可以开口告诉我。':capture.ready?'麦克风已就绪，点击后才开始录音。':'点击下面的按钮，开始说话吧！'));
         if(capture.state==='idle'&&!processing&&!listening()&&!captureError)cue.classList.add('is-idle');
         const recordButton=control(el('span',{class:'icon-label'},icon('microphone'),processing?'正在处理…':listening()?'正在听伙伴对话':capture.state==='preparing'?'正在准备录音…':capture.state==='requesting'?'正在开启麦克风…':capture.state==='recording'?'说完了，发送':'点击开始说话'),record,'record-primary','record');recordButton.disabled=preview||processing||['preparing','requesting'].includes(capture.state)||listening();
-        if(tutorMode){if(processing||capture.state==='recording'||!recording)cue.querySelector('h2').textContent=waiting??(recording?'正在听你的问题':'想问老师什么？');if(!recording)cue.querySelector('p').textContent='当前情境已暂停，求助后点击“回去试试”继续。';if(!processing&&!recording)recordButton.querySelector('span').textContent='点击说出问题';}
+        if(tutorMode){if(processing||capture.state==='recording'||!recording)cue.querySelector('h2').textContent=waiting??(recording?'正在听你的问题':'想问老师什么？');if(!recording)cue.querySelector('p').textContent='当前情境已暂停，求助后点击“回到练习”继续。';if(!processing&&!recording)recordButton.querySelector('span').textContent='点击说出问题';}
         if(waiting)cue.querySelector('p').textContent=playbackController?'正在获取回复音频，请稍等。':pendingTranscript?'已识别，正在准备回应。':capture.state==='stopping'&&!locked?'正在整理刚才的录音，请稍等。':'正在发送并等待回应，请稍等；不会自动重复提交。';
         controls.append(cue,recordButton);
         if(captureError)controls.append(el('div',{class:'recording-error',role:'alert'},p(captureError),
           p(captureError.includes('未获允许')?'请在地址栏的网站设置中允许麦克风，再点击开始说话。':'检查设备连接与系统麦克风设置后，可以重新录制。','form-note'),
           el('a',{href:'/device-check',target:'_blank',rel:'noopener'},'检查麦克风与声音')));
         if(['preparing','requesting','recording'].includes(capture.state))controls.append(control('取消录音',()=>stopRecording(),'secondary','cancel-record'));
+        const optionRow=el('div',{class:'practice-option-row'}),optionPanels=[];
+        function selectOption(key){
+          activeOption=key;
+          for(const item of optionPanels){
+            item.body.hidden=item.key!==key;
+            item.toggle.setAttribute('aria-expanded',String(!item.body.hidden));
+          }
+        }
+        function addOption(key,label,...contents){
+          const body=el('section',{class:`practice-option-panel${key==='session'?' practice-session-menu':''}`,id:`practice-${key}-${id}`,'aria-label':label},...contents);
+          const toggle=control(label,()=>preserveConversationPosition(()=>selectOption(activeOption===key?null:key)),'secondary practice-option-toggle',key);
+          toggle.setAttribute('aria-controls',body.id);
+          body.dataset.key=key;
+          optionPanels.push({key,toggle,body});optionRow.append(toggle);
+          const closeOnEscape=event=>{
+            if(event.key!=='Escape'||body.hidden)return;
+            event.preventDefault();event.stopPropagation();preserveConversationPosition(()=>selectOption(null));toggle.focus();
+          };
+          toggle.addEventListener('keydown',closeOnEscape);body.addEventListener('keydown',closeOnEscape);
+          return body;
+        }
         let skipAction;
         if(!recording&&!listening()){
           const help=el('div',{class:'actions tutor-quick-actions'},...[[ 'instruction','讲讲任务'],['keyword','给个关键词'],['starter','帮我开头'],['example','给个示范']].map(([kind,label])=>control(label,()=>act('help',{kind}), 'secondary small',`help-${kind}`)));
           const skip=control('先跳过这个目标',async()=>{if(await confirmAction('先跳过这个目标？','这个目标会保留为未完成，不会计入已达成的成果。'))await act('skip');},'quiet-button','skip');
-          const helpFold=fold('help','快捷提示',help);helpFold.classList.add('help-fold');
-          const audioFold=fold('audio','听与语速',replayPartner??p('这段暂时没有可播放的语音。','form-note'),speedControls());audioFold.classList.add('practice-audio-fold');
-          const modeButton=control(tutorMode?'回去试试':'问问老师',()=>switchTutor(!tutorMode),'secondary practice-tutor-switch','tutor-mode');
-          controls.append(el('div',{class:'practice-assistance'},audioFold,...(tutorMode?[helpFold]:[])),...(tutorMode?[]:[modeButton]));
-          if(tutorMode){controls.append(help);const back=stage.querySelector('.practice-tutor-back');if(back)back.disabled=processing||capture.state!=='idle';}
-          if(!tutorMode)skipAction=skip;
+          addOption('audio','听与语速',replayPartner??p('这段暂时没有可播放的语音。','form-note'),speedControls());
+          if(tutorMode)controls.append(help);
+          else{optionRow.append(control('问问老师',()=>switchTutor(true),'secondary practice-tutor-switch','tutor-mode'));skipAction=skip;}
         }
         if(listening())controls.disabled=true;
         tools.append(controls);
@@ -589,7 +620,9 @@ export function createLearningViews(ui) {
           catch(error){if(!disposed)actionError=practiceError(error);}
           finally{locked=false;if(!disposed)draw();}
         },'quiet-button','stop');stop.disabled=locked||recording||!!view.busy||view.status!=='active';
-        if(!tutorMode){const sessionMenu=fold('session','更多',skipAction,...(!options.simulation?[el('a',{href:location.pathname,class:'practice-pause'},'稍后继续'),p('已发送的对话和进度会保留；未发送的录音会取消。','form-note')]:[]),stop);sessionMenu.classList.add('practice-session-menu');controls.append(sessionMenu);}
+        if(!tutorMode)sessionOptions=addOption('session','练习选项',skipAction,...(!options.simulation?[el('a',{href:workspacePage().area,class:'practice-pause'},'稍后继续'),p('已发送的对话和进度会保留；未发送的录音会取消。','form-note')]:[]),stop);
+        if(optionRow.children.length)controls.append(optionRow,...optionPanels.map(item=>item.body));
+        selectOption(optionPanels.some(item=>item.key===activeOption)?activeOption:null);
       } else if(report) {
         stage.append(createPreviewReport(ui,{view,activity:options.activity,revision:options.courseRevision,status:simulationStatus(view),state:reportState,
           onShowContent:options.onShowContent,onFeedback:options.onFeedback,
@@ -612,7 +645,7 @@ export function createLearningViews(ui) {
         let result;
         if(view.learningReview){
           result=createLessonReview(ui,{view,state:lessonReviewState,onRehearse:rehearse,onReplay:replayClip,canReplay:s=>clip?.attemptId===s.id&&!recording&&!locked,
-            actions:[nextAction??p('回到“我的练习”，查看当前可以开始的情境。'),options.onReturn?control('返回课程确认',options.onReturn,'secondary','finish'):el('a',{class:'button-link secondary',href:location.pathname,'data-focus':'finish'},'回到我的练习')]});
+            actions:[nextAction??p('回到“我的练习”，查看当前可以开始的情境。'),options.onReturn?control('返回课程确认',options.onReturn,'secondary','finish'):el('a',{class:'button-link secondary',href:workspacePage().area,'data-focus':'finish'},'回到我的练习')]});
         }else{
         result=el('section',{class:'practice-outcome','aria-label':'这次练习回顾'},p(options.simulation?'学生体验 · 本次回顾':'本次练习','eyebrow'),el('h2',{},view.status==='completed'&&view.taskComplete!==false?'完成了，来看看这次的收获':'这次先练到这里'),
           p(view.status==='completed'&&view.taskComplete!==false?view.rehearsal?'这一句练完了，上次的任务记录也还在。':`你完成了「${view.activityTitle??view.courseTitle}」这个完整情境。`:'这次先练到这里，可以在下面查看已有的对话和反馈。'),
@@ -622,7 +655,7 @@ export function createLearningViews(ui) {
             el('section',{class:'practice-review-improve'},el('h3',{},'下一次可以更好'),el('ul',{},...review.suggestions.map(text=>el('li',{},text))))),
           options.simulation?el('section',{class:'practice-review-verification'},el('h3',{},'课程验证'),p(simulationStatus(view).title),...(!view.simulation?.complete?simulationStatus(view).missing.map(text=>p(text)):[])):null,
           nextAction??p('回到“我的练习”，查看当前可以开始的情境。'),
-          fold('outcome','查看练习次数',outcome(view.outcome)),options.onReturn?control('返回课程确认',options.onReturn,'secondary','finish'):el('a',{class:`button-link${nextAction?' secondary':''}`,href:location.pathname,'data-focus':'finish'},'回到我的练习'));
+          fold('outcome','查看练习次数',outcome(view.outcome)),options.onReturn?control('返回课程确认',options.onReturn,'secondary','finish'):el('a',{class:`button-link${nextAction?' secondary':''}`,href:workspacePage().area,'data-focus':'finish'},'回到我的练习'));
         if(view.completionEvidence?.length)result.append(fold('goals','查看沟通成果',...(view.resultVersion===1?[p(goalResultSummary(goalResultCounts(view.completionEvidence)))]:[]),...view.completionEvidence.map(g=>el('div',{},p(`${teachingGoalLabel(view,g)} · ${goalResultLabel(g)}`),...g.evidence.map(e=>p(`${e.inputMode==='audio'?'说':'打字'}：${e.text}`)),g.help?p(`用过 ${g.help} 次提示`):null))));
         if(view.feedbackCoverage?.spoken)result.append(p(`共 ${view.feedbackCoverage.spoken} 次语音表达，其中 ${view.feedbackCoverage.obtained} 次已获得发音参考；反馈还在准备或暂不可用，也可以继续练习。`,'form-note'));
         const highlight=review.positives.find(item=>item.example);
@@ -645,12 +678,15 @@ export function createLearningViews(ui) {
         if(canReplay)card.append(control('回听这段录音',replayClip));feedbackList.append(card);
       }
       const feedbackFocus=feedbackBody.contains(document.activeElement)?document.activeElement?.dataset.focus:null;
-      feedbackBody.replaceChildren(feedbackList,...(!clip?[p('之前的录音没有保存。想再听听自己的发音，可以重新录一句。','form-note')]:[]));
-      const sessionExtras=tools.querySelector('.practice-session-menu .disclosure-body')??tools;
+      feedbackBody.replaceChildren(feedbackList,...(!clip?[p(view.recording?'留存的作业录音可以在练习回顾中播放。':'想再听听自己的发音，可以重新录一句。','form-note')]:[]));
+      const sessionExtras=sessionOptions??tools;
       if(!report&&!tutorMode&&feedbackList.children.length&&(active||!view.learningReview)){feedbackLaunch.textContent=`发音反馈 · ${feedbackList.children.length} 段`;feedbackLaunch.disabled=recording||locked||!!view.busy;sessionExtras.append(feedbackLaunch);}
       if(feedbackDialog.open&&feedbackFocus){const target=[...feedbackBody.querySelectorAll('[data-focus]')].find(node=>node.dataset.focus===feedbackFocus);(target??feedbackDialog.querySelector('h2')).focus({preventScroll:true});}
       if(!report&&!tutorMode&&clip&&!recording&&!locked&&!(view.feedback??[]).some(f=>f.attemptId===clip.attemptId))sessionExtras.append(control('回听刚才的录音',replayClip,'secondary'));
-      if(!active&&!report){const history=transcript(view,loadArt);history.dataset.key='conversation';history.open=openDetails.has('conversation');history.querySelector('summary').dataset.focus='conversation';stage.append(history);}
+      if(!active&&!report){
+        if(view.recording&&!station)stage.append(studentRecordingPlayer(ui,view.recording,`/api/recordings/${current().tenant.id}/self/${view.recording.id}`));
+        const history=transcript(view,loadArt);history.dataset.key='conversation';history.open=openDetails.has('conversation');history.querySelector('summary').dataset.focus='conversation';stage.append(history);
+      }
       if((previouslyFocused||pendingFocus)&&focusKey){const target=[...panel.querySelectorAll('[data-focus]')].find(n=>n.dataset.focus===(!active&&pendingFocus?'finish':focusKey));if(target&&!target.matches(':disabled')){target.focus({preventScroll:true});pendingFocus=false;}}
     }
     draw();
@@ -673,7 +709,7 @@ export function createLearningViews(ui) {
         pollFailures++;pollRetryAt=Date.now()+Math.min(60000,2000*2**Math.min(pollFailures,5));
         pollNotice='连接暂时不稳定，正在帮你恢复，请稍等。';draw();return;
       }
-      clear();panel.classList.add('practice-unavailable');panel.replaceChildren(el('div',{class:'practice-recovery'},el('h2',{},'练习已暂停'),p(practiceError(error)),options.onReturn?button('返回课程确认',options.onReturn):el('a',{href:location.pathname},'返回我的练习')));
+      clear();panel.classList.add('practice-unavailable');panel.replaceChildren(el('div',{class:'practice-recovery'},el('h2',{},'练习已暂停'),p(practiceError(error)),options.onReturn?button('返回课程确认',options.onReturn):el('a',{href:workspacePage().area},'返回我的练习')));
     }finally{pollInFlight=false;}},2000);
     if(options.autoplay===false)autoAudioUrl=view.response.audioUrl;
     else if(view.status==='active')await autoPlayResponse();
@@ -684,14 +720,14 @@ export function createLearningViews(ui) {
     try {
       const data=await api('/api/station/context',{anonymous:true});
       if(mark!==generation||document.hidden)return;
-      header.append(el('a',{class:'brand',href:'/station'},'开口小伙伴'),el('div',{class:'actions'},p(`当前学生 · ${data.student.displayName}`),button('交还老师',async()=>{clear();await api('/api/station/exit',{method:'POST',body:{},anonymous:true});location.assign('/login');},'secondary')));
+      header.append(el('a',{class:'brand',href:'/station'},'开口小伙伴'),el('div',{class:'actions'},p(`当前学生 · ${data.student.displayName}`),button('交还老师',async()=>{clear();await api('/api/station/exit',{method:'POST',body:{},anonymous:true});navigateWorkspace('/login');},'secondary')));
       if(query.has('session'))header.append(el('a',{href:'/station',class:'exit-practice'},'返回我的练习'));
       if(!query.has('session'))main.append(heading(data.organization,`你好，${data.student.displayName}`,data.className));
       await learner(main,data);
       const privacy=disclosure('共享设备与录音说明',p(`本次使用至 ${dateText(data.expiresAt)}。换人前，请先交还老师。`),p('录音用于本次练习的转写与发音反馈，离开页面将取消未发送的录音。需要停止授权时，请交还老师处理。'));privacy.classList.add('learning-privacy');main.append(privacy);
     } catch(error){if(document.hidden||!main.isConnected)return;main.append(el('h1',{},'暂时无法打开学生练习'),p(practiceError(error,'load')),button('重新连接',()=>render()),el('a',{href:'/login'},'返回登录'));}
   }
-  const studentPage=()=>['/learn','/station'].includes(location.pathname);
+  const studentPage=()=>['/learn','/station'].includes(workspacePage().area);
   function suspendPage(){
     clear();
     if(!studentPage())return;

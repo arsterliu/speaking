@@ -10,7 +10,7 @@ import { createGuardianLinks } from '../server/guardian-links.mjs';
 import { createFamilyLearning } from '../server/family-learning.mjs';
 import { readFile } from 'node:fs/promises';
 import { createOralCourse } from '../server/oral-course.mjs';
-import { createLearningCatalog } from '../server/learning-catalog.mjs';
+import {createLearningCatalog} from '../server/learning-catalog.mjs';
 
 test('反馈复练：原情境、独立记录、幂等、正常继续才评测，完成不冒充整项任务完成',async t=>{
   const f=await accountFixture(t);let spoken='Yes, I like apples.',calls=0;

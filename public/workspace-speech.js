@@ -45,7 +45,7 @@ export function createSpeechViews({el,p,button,form,section,heading,api,render,n
     if(value.previewUsage?.length)main.append(section('音色试听用量',p(`保留期内调用 ${value.previewUsage.reduce((n,r)=>n+r.calls,0)} 次 · 已记录输入 ${value.previewUsage.reduce((n,r)=>n+r.known_characters,0)} 字符 · 结果待核实 ${value.previewUsage.find(r=>r.status==='unknown')?.calls??0} 次`),p('仅统计音色选择器的试听，结果未知不按免费或零用量处理。','form-note')));
   }
   function draft(main,{base,draftId,voiceChange=false,compact=false}){
-    const host=el('section',{class:'section speech-settings'});let previousPanel,summaryValue,requestedRole;
+    const host=el('section',{class:'section speech-settings'});let previousPanel,summaryValue,requestedRole,summaryFailed=false;
     const launch=button(compact?'人物与声音':'查看与选择人物声音',async()=>{
       clear();const mine=generation,value=await api(`${base}/drafts/${draftId}`);
       if(mine!==generation||!host.isConnected)return;
@@ -78,13 +78,17 @@ export function createSpeechViews({el,p,button,form,section,heading,api,render,n
     else host.append(el('div',{class:'section-header'},el('h2',{},'人物声音')),p(voiceChange?'人物声音已更新，请重新完成各角色预演后提交审核。':'为本课时人物试听并选择声音。保存后创建新修订，原正式版保持原声。'),launch);
     host.open=role=>{requestedRole=role;return launch.click();};
     host.roleSummary=slot=>{
-      if(!summaryValue)return p('人物声音正在读取…','form-note');
+      if(!summaryValue)return el('div',{class:'art-confirm-role-sound'},p(summaryFailed?'声音暂不可用':'正在读取声音…','form-note'));
       const keys=new Set([slot.key,...(slot.uses??[]).map(use=>use.key)]);
       const roles=summaryValue.roles.filter(r=>keys.has(JSON.stringify([r.activityId,'avatar',r.roleId]))||r.activityId===slot.activityId&&r.roleId===slot.roleId);
       return el('div',{class:'art-confirm-role-sound'},...roles.map(r=>el('div',{},p(`${roles.length>1?r.activityTitle+' · ':''}声音：${summaryValue.voices.find(v=>v.id===r.voiceId)?.nameZh??r.voiceId}`,'form-note'),button(summaryValue.editable?'试听与调整声音':'查看声音',()=>host.open(r),'quiet-button'))));
     };
     host.summarize=async(target,{includeRoles=true}={})=>{
-      const value=await api(`${base}/drafts/${draftId}`);if(!target.isConnected)return;
+      summaryFailed=false;
+      let value;
+      try{value=await api(`${base}/drafts/${draftId}`);}
+      catch(error){summaryFailed=true;throw error;}
+      if(!target.isConnected)return;
       summaryValue=value;
       const name=id=>value.voices.find(v=>v.id===id)?.nameZh??id;
       target.replaceChildren(el('h2',{},'人物与声音'),p('沿用已保存的声音；调整并保存后会创建新修订，需要重新预演。','form-note'),

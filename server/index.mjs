@@ -11,8 +11,9 @@ import { createPostgresDatabase } from './database.mjs';
 import { createAccountAuth } from './account-auth.mjs';
 import { createWorkspaceApp } from './workspace-http.mjs';
 import { createHmac } from 'node:crypto';
-import { createLearningCatalog } from './learning-catalog.mjs';
+import {createLearningCatalog} from './learning-catalog.mjs';
 import { createInstitutionLearning } from './institution-learning.mjs';
+import { createStudentRecordings } from './student-recordings.mjs';
 import { createLearningRetention } from './learning-retention.mjs';
 import { runtimeConfig, databaseReadiness } from './runtime-operations.mjs';
 
@@ -59,11 +60,20 @@ if (process.env.SPEAKING_DATABASE_URL && authSecret) {
   }
 }
 const owners = new WeakMap();
-const learning=database && createInstitutionLearning(database,{enabled:runtime.classroomEnabled,fixedMedia,courseMedia});
+let recordings;
+try {
+  recordings=database && createStudentRecordings(database);
+  await recordings?.verify();
+} catch(error) {
+  await database?.close();
+  process.stderr.write(`录音存储未就绪：${error.status===503&&error.code?.startsWith('RECORDING_')?error.message:'请核对 OSS 权限和运行配置。'}\n`);
+  process.exit(1);
+}
+const learning=database && createInstitutionLearning(database,{enabled:runtime.classroomEnabled,fixedMedia,courseMedia,recordings});
 const retention=database && createLearningRetention(database,{days:runtime.retentionDays ?? 30});
 const lab = auth && createApp({ store, engine, identitySecret: readFileSync(secretPath), expectedOrigin: baseURL, resolveOwner: req => owners.get(req) });
 const server = createWorkspaceApp({ database, auth, baseURL, secret: authSecret,
-  learning,retention,trustedProxyIps:runtime.trustedProxyIps,catalog:database && createLearningCatalog(database,{courses}),
+  learning,retention,recordings,trustedProxyIps:runtime.trustedProxyIps,catalog:database && createLearningCatalog(database,{courses}),
   legacy: lab ? (req, res, login) => {
     owners.set(req, createHmac('sha256', authSecret).update(`lab:${login.actorId}`).digest('hex'));
     lab.emit('request', req, res);
@@ -77,6 +87,10 @@ const cleanup = setInterval(async () => {
   catch { process.stderr.write('本地记录清理失败，请检查文件权限；不会报告清理成功。\n'); }
   await learning?.sweep().catch(()=>process.stderr.write('课堂播放缓存清理失败。\n'));
   if (runtime.retentionDays) await retention?.sweep().catch(()=>process.stderr.write('学习内容到期清理失败，请检查运行状态。\n'));
+  try {
+    const result=await recordings?.sweep();
+    if(result?.failed)process.stderr.write(`学生录音有 ${result.failed} 项清理失败，将自动重试。\n`);
+  } catch { process.stderr.write('学生录音清理失败，将自动重试。\n'); }
   } finally { cleaning = false; }
 }, 60000);
 cleanup.unref();

@@ -1,4 +1,4 @@
-import {workspaceLocation as location,replaceWorkspaceState} from './workspace-routes.js';
+import {workspacePage,navigateWorkspace,replaceWorkspaceState} from './workspace-routes.js';
 import { createDesignHelpers } from './workspace-design.js';
 import { createCourseReviewContent } from './course-review-content.js';
 import {createArtImages} from './course-art-images.js';
@@ -33,9 +33,9 @@ export function createPublicationViews(ui) {
     if(!Object.keys(d.art?.activities??{}).length)box.append(p('本课暂未采用插画，练习将使用默认展示。'));
     return box;
   }
-  const area=()=>location.pathname==='/admin'?'platform':location.pathname==='/org'?'org':'teach';
+  const area=()=>workspacePage().area==='/admin'?'platform':workspacePage().area==='/org'?'org':'teach';
   const base=()=>area()==='platform'?'/api/platform/content':`/api/${area()}/${current().tenant.id}/content`;
-  const route=(view='review',extra='')=>{const q=new URLSearchParams(location.search);return `${location.pathname}?view=${view}${extra}${['issue','batch',...(view==='review'?['status','search']:[])].filter(k=>q.get(k)).map(k=>`&${k}=${encodeURIComponent(q.get(k))}`).join('')}`;};
+  const route=(view='review',extra='')=>{const q=new URLSearchParams(workspacePage().query);return `${workspacePage().area}?view=${view}${extra}${['issue','batch',...(view==='review'?['status','search']:[])].filter(k=>q.get(k)).map(k=>`&${k}=${encodeURIComponent(q.get(k))}`).join('')}`;};
   const check=(label,name)=>el('label',{class:'check-field'},el('input',{type:'checkbox',name,value:'on',required:''}),el('span',{},label));
   const note=(label,name='note',required=true)=>{const id=`note-${crypto.randomUUID()}`;return el('div',{class:'form-field'},el('label',{for:id},label),el('textarea',{id,name,rows:'3',maxlength:'1000',required:required?'':undefined}));};
   function boundRequest(){let fingerprint,requestId;return body=>{const next=JSON.stringify(body);if(next!==fingerprint){fingerprint=next;requestId=crypto.randomUUID();}return{...body,requestId};};}
@@ -52,15 +52,15 @@ export function createPublicationViews(ui) {
           await api(`${base()}/drafts/${d.id}/confirm-use`,{method:'POST',body:request({revision:d.revision,selectionId:info.selectionId,scope:info.scope,confirmed:data.confirmed==='on'})});
           await render();notice('本课引用用途已确认，课程审核和预演记录保留。');
         })}));}else box.append(p('需由平台材料负责人确认本课引用用途。','form-note'));
-    }else if(info.code==='source_unavailable')box.append(p('请由材料负责人恢复可用状态，或修改课程引用。已有审核记录保留。','form-note'),...(info.canManageMaterial?[el('a',{class:'button-link secondary',href:`${location.pathname}?view=materials&material=${info.materialId}`},'处理材料状态')]:[]));
+    }else if(info.code==='source_unavailable')box.append(p('请由材料负责人恢复可用状态，或修改课程引用。已有审核记录保留。','form-note'),...(info.canManageMaterial?[el('a',{class:'button-link secondary',href:`${workspacePage().area}?view=materials&material=${info.materialId}`},'处理材料状态')]:[]));
     return box;
   }
   const stamp=(label)=>p(label,'step-note');
   async function view(main) {
-    const query=new URLSearchParams(location.search),published=query.get('view')==='published';document.title=`${published?'发布课程':'内容审核'} · 开口小伙伴`;
+    const query=new URLSearchParams(workspacePage().query),published=query.get('view')==='published';document.title=`${published?'发布课程':'内容审核'} · 开口小伙伴`;
     main.append(heading('教学内容',published?'课时正式版':'课时审核',published?'每个课时最多一个正式版在线，历史正式版下线保留。':'按课时核对材料、学生基础、帮助与预演，再分别确认审核和发布。'));
-    if(query.get('issue'))main.append(el('a',{href:`${location.pathname}?view=issues&issue=${encodeURIComponent(query.get('issue'))}`},'← 返回关联课程问题'));
-    if(query.get('batch'))main.append(el('a',{href:`${location.pathname}?view=authoring&batch=${encodeURIComponent(query.get('batch'))}`},'← 返回多课制作进度'));
+    if(query.get('issue'))main.append(el('a',{href:`${workspacePage().area}?view=issues&issue=${encodeURIComponent(query.get('issue'))}`},'← 返回关联课程问题'));
+    if(query.get('batch'))main.append(el('a',{href:`${workspacePage().area}?view=authoring&batch=${encodeURIComponent(query.get('batch'))}`},'← 返回多课制作进度'));
     if(published&&query.get('publication'))return publicationView(main,query.get('publication'));
     if(query.get('draft'))return reviewView(main,query.get('draft'));
     if(published){const result=await api(`${base()}/publications`);main.append(p('发布新版时，原正式版自动下线。新布置使用在线正式版，已有学习记录保留原版本。','form-note'));
@@ -87,7 +87,7 @@ export function createPublicationViews(ui) {
     async function load(){
       const mine=++sequence;tabButtons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.status===selected)));count.textContent='正在读取审核队列…';items.replaceChildren();pages.replaceChildren();
       const params=new URLSearchParams({status:selected,search,offset:String(offset)});
-      const address=new URLSearchParams(location.search);address.set('status',selected);if(search)address.set('search',search);else address.delete('search');replaceWorkspaceState(null,'',`${location.pathname}?${address}`);
+      const address=new URLSearchParams(workspacePage().query);address.set('status',selected);if(search)address.set('search',search);else address.delete('search');replaceWorkspaceState(null,'',`${workspacePage().area}?${address}`);
       try{const result=await api(`${base()}/reviews?${params}`);if(mine!==sequence||main.isConnected===false)return;
         count.textContent=`${filters.find(([id])=>id===selected)[1]} · ${result.items.length?`第 ${offset+1}–${offset+result.items.length} 项`:'0 项'}${result.hasMore?'，还有更多':''}`;
         for(const d of result.items)items.append(el('article',{class:'member'},el('div',{class:'member-head'},el('h2',{},d.title),el('span',{class:'badge'},contentStates[d.approval])),p(`修订 ${d.revision} · ${dateText(d.updated_at)}`,'form-note'),el('a',{href:route('review',`&draft=${d.id}`)},d.approval==='pending'?(result.capabilities.canReview&&result.capabilities.writable?'查看并审核':'查看审核详情'):d.approval==='approved'?(result.capabilities.canPublish&&result.capabilities.writable?'核对发布':'查看审核结果'):d.approval==='returned'?'查看退回意见':'查看记录')));
@@ -138,7 +138,7 @@ export function createPublicationViews(ui) {
     }
     if(d.state==='approved'&&cap.publish){
       const request=boundRequest();main.append(section('确认发布',p(`当前修订 ${d.revision} · ${scopeLabel()}`),p(d.publicationReadiness?.ready===false?'审核已通过。请先处理上方引用用途或材料状态，完成后即可继续发布。':'当前发布条件已满足，请确认上线。'),p('发布后本版成为当前正式版，原正式版自动下线并进入历史。工作稿与历史记录保留。','form-note'),form('发布本课时当前修订',[check('确认本课时的发布范围与当前修订','confirmed')],async data=>{
-        const result=await api(`${base()}/drafts/${id}/publish`,{method:'POST',body:request({revision:d.revision,reviewId:d.latestReview.id,confirmed:data.confirmed==='on',visibility:area()==='platform'?'platform_shared':'tenant_private'})});location.assign(route('published',`&publication=${result.publicationId}`));
+        const result=await api(`${base()}/drafts/${id}/publish`,{method:'POST',body:request({revision:d.revision,reviewId:d.latestReview.id,confirmed:data.confirmed==='on',visibility:area()==='platform'?'platform_shared':'tenant_private'})});navigateWorkspace(route('published',`&publication=${result.publicationId}`));
       },{canSubmit:()=>d.publicationReadiness?.ready!==false})));
     }
     if(cap.edit&&!workspace)main.append(el('a',{class:'button-link secondary',href:route('authoring',`&draft=${id}`)},'返回课程草稿'));
@@ -168,8 +168,8 @@ export function createPublicationViews(ui) {
         blocker.hidden=complete;
         const missing=el('ul',{class:'course-review-missing'});
         if(info.publicationReadiness?.ready===false)missing.append(el('li',{},p('引用用途或材料状态尚未确认，请在上方处理。')));
-        if(artMissing)missing.append(el('li',{},p(`配图尚未确认：已明确 ${d.artPreparation.resolved} / ${d.artPreparation.total} 处。`),button('去确认配图与声音',()=>d.showArtConfirmation?d.showArtConfirmation():location.assign(route('authoring',`&draft=${d.id}`)),'secondary')));
-        if(remainingRoles||remainingScenes||!progress.length)missing.append(el('li',{},p(remainingRoles?`还需完成 ${remainingRoles} 个角色预演。`:remainingScenes?`还需完成 ${remainingScenes} 个完整情境预演。`:'尚无当前修订的有效预演记录。'),button('去完成正式预演',()=>d.showPreviewOverview&&!artMissing?d.showPreviewOverview():d.showArtConfirmation?d.showArtConfirmation():location.assign(route('authoring',`&draft=${d.id}`)),'secondary')));
+        if(artMissing)missing.append(el('li',{},p(`配图尚未确认：已明确 ${d.artPreparation.resolved} / ${d.artPreparation.total} 处。`),button('去确认配图与声音',()=>d.showArtConfirmation?d.showArtConfirmation():navigateWorkspace(route('authoring',`&draft=${d.id}`)),'secondary')));
+        if(remainingRoles||remainingScenes||!progress.length)missing.append(el('li',{},p(remainingRoles?`还需完成 ${remainingRoles} 个角色预演。`:remainingScenes?`还需完成 ${remainingScenes} 个完整情境预演。`:'尚无当前修订的有效预演记录。'),button('去完成正式预演',()=>d.showPreviewOverview&&!artMissing?d.showPreviewOverview():d.showArtConfirmation?d.showArtConfirmation():navigateWorkspace(route('authoring',`&draft=${d.id}`)),'secondary')));
         blocker.replaceChildren(el('h3',{},'提交前待完成'),missing,...(!missing.children.length?[p('请先处理当前修改任务，再核对提交条件。')]:[]));
         submission.querySelector('button[type="submit"]').disabled=!complete;
         if(wasReady===undefined||complete&&!wasReady)submission.open=complete;
@@ -195,7 +195,7 @@ export function createPublicationViews(ui) {
     const d=await api(`${base()}/publications/${id}`);main.append(el('a',{href:route('published')},'← 发布课程'));
     main.append(section(d.title,stamp(`${d.isHistorical?'历史正式版':'最新正式版'} · 修订 ${d.revision} · ${contentStates[d.state]}`),p(`${d.visibility==='platform_shared'?'公共课程':'机构私有课程'} · ${dateText(d.publishedAt)}`),d.reason?p(`处理原因：${d.reason}`):null,
       p(d.isHistorical?'这是已下线的历史正式版，仅供核对，不再用于新的布置。历史学习记录仍关联原版本。':'正式版只读。要更新内容，请编辑本课程唯一的工作稿，审核发布后自动替换当前正式版。','form-note')));
-    if(d.canCreateRevision)main.append(el('a',{class:'button-link secondary',href:`${location.pathname}?view=authoring&draft=${d.draftId}`},'打开当前工作稿'));
+    if(d.canCreateRevision)main.append(el('a',{class:'button-link secondary',href:`${workspacePage().area}?view=authoring&draft=${d.draftId}`},'打开当前工作稿'));
     if(d.isHistorical&&d.currentPublicationId)main.append(el('a',{class:'button-link',href:route('published',`&publication=${d.currentPublicationId}`)},'查看当前上线正式版'));
     if(d.assignable&&area()!=='platform'&&current()?.serviceAvailable)main.append(el('a',{class:'button-link',href:area()==='org'?'/org?view=classes':'/teach'},'选择班级并布置课时'));
     if(ui.issues)main.append(ui.issues.reportForm({publicationId:d.id,activities:d.proposal?.activities??[],recipient:d.visibility==='platform_shared'?'platform':'institution'}));

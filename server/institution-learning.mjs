@@ -8,7 +8,8 @@ import { createEngine } from './engine.mjs';
 import { createStore } from './store.mjs';
 import { createProvider, loadConfig } from './providers.mjs';
 import { requireValue, fault } from './errors.mjs';
-import { within, learningId, restoreCurriculum } from './learning-catalog.mjs';
+import {restoreCurriculum} from './learning-catalog.mjs';
+import {within, learningId} from './learning-context.mjs';
 import { reserveService, beginUsage, finishUsage } from './service-usage.mjs';
 import { createInstitutionPronunciation, automaticAssessmentReference } from './institution-pronunciation.mjs';
 import { readFeedback } from './learning-feedback.mjs';
@@ -24,8 +25,9 @@ import {artContains} from './course-art-manifest.mjs';
 import {teachingProgress} from '../public/course-structure.js';
 import {savedReview} from '../public/learning-review.js';
 import {createFixedSpeechCache} from './fixed-speech-cache.mjs';
+import {readyStudentRecordings,studentRecordingDto} from './student-recordings.mjs';
 import {createTranscriptProgress,pendingTranscript} from './transcript-progress.mjs';
-export function createInstitutionLearning(database,{enabled=false,preview=false,config=loadConfig(),providerFactory,fixedMedia=new Map(),courseMedia=new Map(),now=Date.now,pronunciation={},speechCache}={}) {
+export function createInstitutionLearning(database,{enabled=false,preview=false,config=loadConfig(),providerFactory,fixedMedia=new Map(),courseMedia=new Map(),now=Date.now,pronunciation={},speechCache,recordings}={}) {
   const fixedSpeechCache=speechCache??(!providerFactory?createFixedSpeechCache():null),publishTranscript=createTranscriptProgress(database,'learning');
   const running=new Map(),budget={used:0};
   const transaction=work=>database.transaction(work);
@@ -103,7 +105,8 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
     const state=row.state,completionEvidence=goals?projectCompletion(state,goals):undefined;
     const spoken=output.outcome?.spoken??0;
     const result={...output,taskProgress:progress,availability,taskDueAt:row.due_at,notice:await taskNotice(tx,row.tenant_id,row.task_id),completionEvidence,feedbackCoverage:{spoken,obtained:scores.filter(s=>s.status==='succeeded').length,pending:scores.filter(s=>s.status==='pending').length,unavailable:scores.filter(s=>!['pending','succeeded'].includes(s.status)).length,notSent:Math.max(0,spoken-scores.length)},stepLabels,currentStep,feedbackAvailable:feedback.available(),latestRecording:attempt?{attemptId:attempt.id,text:attempt.transcript}:null,feedback:scores};
-    return {...result,learningReview:lessonReview(row,scores,result)};
+    const [recording]=recordings?.enabled&&!preview?await readyStudentRecordings(tx,row.tenant_id,{sessionId:row.id,now:now()}):[];
+    return {...result,...(recording?{recording:studentRecordingDto(recording)}:{}),learningReview:lessonReview(row,scores,result)};
   }
   async function execute(p,row,operation,input,lease,externalSignal) {
     const controller=new AbortController();running.set(row.id,controller);
@@ -177,6 +180,10 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
         if(operation==='start')await tx.query("UPDATE speaking.service_reservations SET status='consumed' WHERE tenant_id=$1 AND kind='practice' AND operation_key=$2",[p.tenantId,row.id]);
       });
       const attempt=state.attempts?.at(-1);
+      if(operation==='submit'&&input.audio&&!preview&&!output.rehearsal) {
+        try { await recordings?.save(p.tenantId,row.id,state.revision,attempt,input.audio); }
+        catch { process.stderr.write('作业录音保存失败，练习进度已保留。\n'); }
+      }
       if(operation==='submit'&&input.audio&&automaticAssessmentReference(attempt)!==null&&feedback.available()) {
         // Save the conversation first. Optional feedback must never roll it back
         // or keep the student waiting for the assessment provider.
@@ -191,7 +198,7 @@ export function createInstitutionLearning(database,{enabled=false,preview=false,
         if(operation==='start')await tx.query("UPDATE speaking.service_reservations SET status='unknown' WHERE tenant_id=$1 AND kind='practice' AND operation_key=$2",[p.tenantId,row.id]);
       });
       throw fault('LEARNING_INTERRUPTED','本次操作未完成，已保存的进度保留。请刷新查看；不会自动重发录音。',409);
-    } finally {clearInterval(timer);running.delete(row.id);controller.abort();}
+    } finally {clearInterval(timer);if(running.get(row.id)===controller)running.delete(row.id);controller.abort();}
   }
   return {
     async list(p) {return transaction(async tx=>{

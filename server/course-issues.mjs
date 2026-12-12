@@ -2,7 +2,7 @@ import { randomUUID,createHash } from 'node:crypto';
 import { createCoursePublication } from './course-publication.mjs';
 import { createCourseAuthoring } from './course-authoring.mjs';
 import { createContentMaterials } from './content-materials.mjs';
-import { within,learningAudit } from './learning-catalog.mjs';
+import {within, learningAudit} from './learning-context.mjs';
 import { shape,text,uuid,stableJson } from './authoring-contract.mjs';
 import { requireValue } from './errors.mjs';
 

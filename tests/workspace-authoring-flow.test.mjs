@@ -89,7 +89,8 @@ test('课时刷新恢复 URL 中的内容步骤和活动，制作信息返回原
   const views=createAuthoringViews(f.ui);t.after(()=>views.clear());await views.view(f.main);
   const stages=f.main.querySelectorAll('.scene-stage');assert.deepEqual(stages.map(n=>n.hidden),stages.map((_,i)=>i!==2));
   assert.equal(f.main.querySelectorAll('.studio-flow>button')[0].getAttribute('aria-current'),'step');
-  assert.match(f.main.querySelector('.studio-breadcrumb').textContent,/课程制作.*课时/);
+  assert.match(f.main.querySelector('.studio-breadcrumb').textContent,/课程制作.*整门课程/);
+  assert.equal(f.main.querySelectorAll('.studio-back').length,1);
   const url=new URL(f.main.querySelector('.studio-information-link').href,'http://local');
   const back=new URL(url.searchParams.get('returnTo'),'http://local');assert.equal(back.searchParams.get('step'),'content');assert.equal(back.searchParams.get('activity'),target);
   assert.equal(f.calls.filter(c=>c.method==='POST'||c.method==='PUT').length,0);
@@ -119,7 +120,7 @@ test('教学活动导航切换当前内容，活动修改入口预选范围，�
   const activities=f.main.querySelectorAll('.studio-teaching-activity');assert.equal(activities.length,d.proposal.activities[0].package.stages.length);
   assert.ok(f.main.querySelector('.studio-roles-summary .scene-role-overview'));
   await activities[1].click();assert.equal(f.calls.filter(c=>c.method==='POST').length,0);
-  const stage=f.main.querySelectorAll('.scene-stage')[1];assert.equal(document.activeElement,stage);
+  const stage=f.main.querySelectorAll('.scene-stage')[1];assert.equal(document.activeElement,stage.querySelector('h4'));
   assert.deepEqual(f.main.querySelectorAll('.scene-stage').map(n=>n.hidden),d.proposal.activities[0].package.stages.map((_,i)=>i!==1));
   const toggle=f.main.querySelector('.studio-reading-toggle');await toggle.click();assert.ok(f.main.querySelectorAll('.scene-stage').every(n=>!n.hidden));await toggle.click();assert.equal(f.main.querySelectorAll('.scene-stage')[0].hidden,false);
   await stage.querySelector('.teaching-activity-edit').click();
@@ -308,7 +309,7 @@ test('采用后的工作稿只标记真正变化的教学活动，并可回看�
   const d=draft(),pkg=visitingScene();d.proposal.activities[0].package=pkg;
   d.lastModification={jobId:'adopted-job',scope:{label:'教学活动「招待饮料」'},groups:[{activityId:'first',stageId:pkg.stages[1].id,title:'教学活动 · 招待饮料',count:2}]};
   const f=fixture(t,'?view=authoring&draft=draft&changes=adopted-job',url=>url.endsWith('/authoring')?{jobs:[]}:d),views=createAuthoringViews(f.ui);t.after(()=>views.clear());await views.view(f.main);
-  const marked=f.main.querySelectorAll('.is-recently-updated');assert.equal(marked.length,1);assert.equal(marked[0].getAttribute('data-teaching-activity'),pkg.stages[1].id);assert.equal(document.activeElement,marked[0]);
+  const marked=f.main.querySelectorAll('.is-recently-updated');assert.equal(marked.length,1);assert.equal(marked[0].getAttribute('data-teaching-activity'),pkg.stages[1].id);assert.equal(document.activeElement,marked[0].querySelector('h4'));
   assert.match(marked[0].textContent,/本次已更新 · 2 项变化/);assert.ok(f.main.querySelector('.studio-assistant .studio-last-update'));
   assert.ok(walkView(f.main).some(n=>n.tagName==='A'&&n.href==='/admin?view=authoring&job=adopted-job'&&text(n)==='查看本次改动'));assert.equal(f.calls.filter(c=>c.method==='POST').length,0);
 });

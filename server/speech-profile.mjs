@@ -36,7 +36,6 @@ export function speechRuntime(config,profile){
   requireValue(profile.schemaVersion==='speech-profile-v1'&&profile.model===config.ttsModel&&profile.serviceFingerprint===speechService(config),'SPEECH_PROFILE_MISMATCH','课程语音配置与当前服务不一致，请联系平台管理员。',409);
   return {...config,ttsVoice:profile.defaultVoice,speechProfile:profile};
 }
-export const sessionVoice=(session,config)=>session?.speech?.roles?.[session.learnerRoleId]??config.speechProfile?.roles?.[session?.learnerRoleId]??config.ttsVoice;
 export async function draftSpeech(tx,d,config){
   const row=(await tx.query('SELECT * FROM speaking.authoring_revision_speech WHERE draft_id=$1 AND revision=$2',[d.id,d.revision])).rows[0];
   if(row)return {...row,explicit:true};

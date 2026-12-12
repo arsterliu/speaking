@@ -6,7 +6,8 @@ import { validateProposal } from '../server/authoring-contract.mjs';
 import { createOralCourse } from '../server/oral-course.mjs';
 import { authoringPrompt } from '../server/authoring-provider.mjs';
 import { accountFixture } from './helpers/accounts.mjs';
-import { createLearningCatalog, courseRuntimeHash, legacyCourseRuntimeHash, restoreCurriculum } from '../server/learning-catalog.mjs';
+import {createLearningCatalog, restoreCurriculum} from '../server/learning-catalog.mjs';
+import {courseRuntimeHash} from '../server/course-runtime.mjs';
 import { restorePublishedActivities } from '../server/course-publication.mjs';
 import { createCourses, fruitAdapter } from '../server/courses.mjs';
 
@@ -64,28 +65,24 @@ test('平台通用提示不可由课包覆盖；未知版本拒绝，三级帮�
   assert.throws(() => createOralCourse({ ...pkg, fixed: { ...pkg.fixed, technical: '课程不应覆盖通用话术' } }), e => e.code === 'INVALID_COURSE');
 });
 
-test('旧运行快照仅允许已核对的 v1 哈希，新课不能冒用旧运行版本', () => {
+test('运行快照使用显式契约，未知契约拒绝恢复', () => {
   const old = JSON.parse(readFileSync(new URL('../fixtures/oral-config-example.json', import.meta.url),'utf8')), adapter = createOralCourse(old);
   const version = { course_key: adapter.course.id, engine_version: adapter.course.version,
-    definition: { kind: 'oral', packageSource: JSON.stringify(old), runtimeHash: legacyCourseRuntimeHash } };
+    definition: { kind: 'oral', packageSource: JSON.stringify(old), runtimeHash: courseRuntimeHash } };
   assert.deepEqual(restoreCurriculum(version).definition, old);
-  const snapshot = { schemaVersion: 'published-dialogue-course-v1', runtime: { hash: legacyCourseRuntimeHash,
+  const snapshot = { schemaVersion: 'published-dialogue-course-v1', runtime: { hash: courseRuntimeHash,
     activities: [{ id: 'first', packageSource: JSON.stringify(old), courseKey: adapter.course.id, engineVersion: adapter.course.version }] } };
   assert.equal(restorePublishedActivities(snapshot)[0].adapter.course.version, adapter.course.version);
   const next = validateProposal(syntheticProposal(sources), sources, { generated: true }).activities[0].package;
   snapshot.runtime.activities[0].packageSource = JSON.stringify(next);
-  assert.throws(() => restorePublishedActivities(snapshot), e => e.code === 'CONTENT_RUNTIME_CHANGED');
   snapshot.runtime.hash = 'unverified';
   assert.throws(() => restorePublishedActivities(snapshot), e => e.code === 'CONTENT_RUNTIME_CHANGED');
-  assert.notEqual(courseRuntimeHash, legacyCourseRuntimeHash);
+
 });
 
 test('内置样例不能作为新正式课程发布，权限检查与历史版本入口保留', async t => {
   const f = await accountFixture(t), catalog = createLearningCatalog(f.database, { courses: createCourses({ draftPath: 'missing' }) });
-  assert.deepEqual(await catalog.candidates(f.platform.id), []);
-  await assert.rejects(catalog.candidates(f.owner.id), e => e.code === 'PLATFORM_FORBIDDEN');
-  const input = { courseId: fruitAdapter.course.id, version: fruitAdapter.course.version, reviewed: true, reviewNote: '内置样例不应发布' };
-  await assert.rejects(catalog.publish(f.owner.id, input), e => e.code === 'PLATFORM_FORBIDDEN');
-  await assert.rejects(catalog.publish(f.platform.id, input), e => e.code === 'COURSE_AUTHORING_REQUIRED');
+  assert.equal(catalog.candidates, undefined);
+  assert.equal(catalog.publish, undefined);
   assert.equal((await f.database.query('SELECT count(*)::int AS n FROM speaking.course_versions')).rows[0].n, 0);
 });

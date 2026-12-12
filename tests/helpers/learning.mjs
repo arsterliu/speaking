@@ -1,5 +1,6 @@
 import { createTeachingService,recordingNoticeVersion } from '../../server/teaching-service.mjs';
-import { createLearningCatalog,courseRuntimeHash } from '../../server/learning-catalog.mjs';
+import {createLearningCatalog} from '../../server/learning-catalog.mjs';
+import {courseRuntimeHash} from '../../server/course-runtime.mjs';
 import { createHash,randomUUID } from 'node:crypto';
 import { fixed } from '../../server/course.mjs';
 import { createCourses,fruitAdapter } from '../../server/courses.mjs';

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { createGuardianLinks } from './guardian-links.mjs';
-import { recordingNoticeVersion } from './teaching-service.mjs';
+import { recordingNoticeVersion, supportsRecordingNotice } from './teaching-service.mjs';
 import { retentionDays } from './learning-retention.mjs';
-import { learningAudit } from './learning-catalog.mjs';
+import {learningAudit} from './learning-context.mjs';
 import { requireValue } from './errors.mjs';
 import { readTaskActivities,taskProgress,publicationAvailability,taskNotice } from './learning-activities.mjs';
 import {familyPeriodSummary} from './family-period-summary.mjs';
@@ -13,13 +13,13 @@ export function createFamilyLearning(database,{now=Date.now,days=30}={}) {
   const links=createGuardianLinks(database,{now});days=retentionDays(days);
   const notice=()=>({version:recordingNoticeVersion,retentionDays:days,purpose:'口语练习、语音转写、发音评测和教学反馈',
     processing:'录音及必要的文本会交由语音处理服务生成转写和反馈。',
-    storage:`原始学生录音仅在本次处理和当前页面回放期间使用；对话文本与发音反馈按 ${days} 天期限清理，必要的授权与操作记录另行保留。`,
-    withdrawal:'可以随时停止后续录音处理；撤回不会删除已有学习记录，需要清除时请联系机构。'});
+    storage:`录音的留存和回听规则见应用帮助手册。对话文本与发音反馈按 ${days} 天期限清理，必要的授权与操作记录另行保留。`,
+    withdrawal:'停止授权后，已留存的原始录音会停止播放并清理。需要清除其他学习记录时请联系机构。'});
   async function consent(tx,tenant,student) {
     const row=(await tx.query(`SELECT id,status,notice_version,expires_at FROM speaking.recording_authorizations
       WHERE tenant_id=$1 AND student_membership_id=$2 ORDER BY (status='active') DESC,recorded_at DESC,id DESC LIMIT 1`,[tenant,student])).rows[0];
     if(!row)return {status:'not_recorded',allowed:false};
-    const status=row.status!=='active'?row.status:row.notice_version!==recordingNoticeVersion?'outdated':new Date(row.expires_at).getTime()<=now()?'expired':'active';
+    const status=row.status!=='active'?row.status:!supportsRecordingNotice(row.notice_version)?'outdated':new Date(row.expires_at).getTime()<=now()?'expired':'active';
     return {status,allowed:status==='active',expiresAt:new Date(row.expires_at).toISOString()};
   }
   return {

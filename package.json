@@ -34,12 +34,14 @@
     "prepare-audio": "node --env-file-if-exists=.env.local scripts/prepare-audio.mjs",
     "check": "node scripts/check.mjs",
     "pronunciation": "node --env-file-if-exists=.env.local scripts/pronunciation-pilot.mjs",
-    "speech:initialize": "node --env-file-if-exists=.env.local scripts/speech-settings.mjs initialize"
+    "speech:initialize": "node --env-file-if-exists=.env.local scripts/speech-settings.mjs initialize",
+    "recordings:configure-oss": "node --env-file-if-exists=.env.local scripts/configure-recording-oss.mjs"
   },
   "optionalDependencies": {
     "microsoft-cognitiveservices-speech-sdk": "1.52.0"
   },
   "dependencies": {
+    "ali-oss": "6.23.0",
     "better-auth": "1.7.7",
     "kysely": "0.29.6",
     "pdfjs-dist": "6.4.299",

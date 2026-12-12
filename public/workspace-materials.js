@@ -1,4 +1,4 @@
-import {workspaceLocation as location,replaceWorkspaceState} from './workspace-routes.js';
+import {workspacePage,navigateWorkspace,replaceWorkspace,replaceWorkspaceState} from './workspace-routes.js';
 import { createDesignHelpers } from './workspace-design.js';
 
 export function parseMaterialPageRange(value, count, maximum = 20) {
@@ -75,23 +75,23 @@ export function createMaterialViews(ui) {
   let dirty = false, poll, generation = 0;
   const urls = new Set();
   window.addEventListener('beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });
-  const area = () => location.pathname === '/admin' ? 'platform' : location.pathname.slice(1);
+  const area = () => workspacePage().area === '/admin' ? 'platform' : workspacePage().area.slice(1);
   const base = () => area() === 'platform' ? '/api/platform/materials' : `/api/${area()}/${current().tenant.id}/materials`;
-  const creating = () => new URLSearchParams(location.search).get('intent') === 'create-course';
-  const route = (extra = '') => `${location.pathname}?view=materials${creating()?'&intent=create-course':''}${extra}`;
+  const creating = () => new URLSearchParams(workspacePage().query).get('intent') === 'create-course';
+  const route = (extra = '') => `${workspacePage().area}?view=materials${creating()?'&intent=create-course':''}${extra}`;
   const check = (label, name, checked = false) => {
     const node = el('input', { type: 'checkbox', name }); node.checked = checked;
     return el('label', { class: 'check-field' }, node, el('span', {}, label));
   };
   function clear() { generation++; clearInterval(poll); for (const url of urls) URL.revokeObjectURL(url); urls.clear(); dirty = false; }
   async function view(main) {
-    clear(); const mark = generation, params = new URLSearchParams(location.search), id = params.get('material');
-    if (creating() && id) { location.replace(`${location.pathname}?view=authoring&batchStart=${encodeURIComponent(id)}`); return; }
+    clear(); const mark = generation, params = new URLSearchParams(workspacePage().query), id = params.get('material');
+    if (creating() && id) { replaceWorkspace(`${workspacePage().area}?view=authoring&batchStart=${encodeURIComponent(id)}`); return; }
     document.title = `${creating()?'新建课程':'课件材料'} · 开口小伙伴`;
     const access = await api(`${base()}/access`);
     if (generation !== mark) return;
-    if(creating())main.append(el('a',{href:`${location.pathname}?view=authoring`},'← 返回课程管理'));
-    main.append(heading(creating()?'新建课程':area() === 'platform' ? '平台内容' : current().tenant.name, creating()?'选择课程材料':'课件材料', creating()?'选择已有材料或上传新材料，随后填写课程名称、分析范围和教学要求。':access.writable?'保存和整理图片、PDF 与文字材料。':'查看已保存的材料和原页。'));
+    if(creating())main.append(el('a',{href:`${workspacePage().area}?view=authoring`},'← 返回课程管理'));
+    main.append(heading(creating()?'新建课程 · 第 1 步，共 3 步':area() === 'platform' ? '平台内容' : current().tenant.name, creating()?'选择课程材料':'课件材料', creating()?'选用已有材料或上传新材料。':access.writable?'保存和整理图片、PDF 与文字材料。':'查看已保存的材料和原页。'));
     if (!access.writable) main.append(p('机构服务暂不可用，已保存的材料仍可查看。', 'step-note'));
     if (id) return detail(main, id);
     const scope = params.get('scope') ?? (area() === 'platform' ? 'all' : 'private');
@@ -100,23 +100,35 @@ export function createMaterialViews(ui) {
     if (generation !== mark) return;
     main.append(el('nav', { class: 'subnav', 'aria-label': '材料范围' },
       ...[(area() === 'platform' ? ['all', '平台全部材料'] : ['private', '本机构材料']), ['public', '公共材料']].map(([value, label]) => el('a', { href: route(`&scope=${value}`), 'aria-current': value === scope ? 'page' : undefined }, label))));
-    const find = form('查找', [field('查找材料', 'search', { required: undefined, maxlength: '120', value: search, placeholder: '输入材料名称' })], data => location.assign(route(`&scope=${scope}&search=${encodeURIComponent(data.search)}`)));
-    find.classList.add('material-search'); const tools=el('div',{class:'config-toolbar'},find);main.append(tools);
-    const cards = el('div', { class: 'material-grid' });
+    const find = form('查找', [field('查找材料', 'search', { required: undefined, maxlength: '120', value: search, placeholder: '输入材料名称' })], data => navigateWorkspace(route(`&scope=${scope}&search=${encodeURIComponent(data.search)}`)));
+    find.classList.add('material-search');
+    if(creating())find.querySelector('button[type=submit]')?.classList.add('secondary');
+    const tools=el('div',{class:`config-toolbar${creating()?' material-picker-toolbar':''}`},find);main.append(tools);
+    const cards = el('div', { class: creating()?'material-picker-list':'material-grid' });
     for (const item of catalog.items) {
       const canUse=access.writable&&item.state==='active'&&item.allowAdapt;
+      if(creating()){
+        const href=canUse?`${workspacePage().area}?view=authoring&batchStart=${item.id}`:`${workspacePage().area}?view=materials&material=${item.id}`;
+        const type=({text:'文字',pdf:'PDF',images:'图片'})[item.kind];
+        const pages=item.pageCount?`${item.readyPages} / ${item.pageCount} 页已就绪`:'等待准备页面';
+        const action=canUse?'使用这份材料继续':'查看材料';
+        cards.append(el('article',{class:'material-card material-picker-row'},
+          el('div',{},el('h2',{},item.title),p([type,pages,item.bookTitle].filter(Boolean).join(' · '),'form-note'),
+            !canUse?p('当前无法用于新建课程。','form-note'):null),
+          el('a',{class:`button-link${canUse?'':' secondary'}`,href,'aria-label':`${action}：${item.title}`},action)));
+        continue;
+      }
       cards.append(el('article', { class: 'material-card' },
       el('div', { class: 'member-head' }, p(item.visibility === 'platform_shared' ? '公共材料' : area() === 'platform' ? '平台内部' : '本机构材料', 'eyebrow'),
         el('span', { class: 'badge' }, item.state === 'active' ? ({ text: '文字', pdf: 'PDF', images: '图片' })[item.kind] : item.state === 'retired' ? '停止新使用' : '已撤销')),
       el('h2', {}, item.title), p(item.pageCount ? `${item.pageCount} 页 · ${item.readyPages} 页已准备` : '原件已登记，等待上传或处理'),
       item.bookTitle ? p(item.bookTitle, 'form-note') : null,
       p(`最近更新 ${dateText(item.updatedAt)}`, 'form-note'),
-      creating()?p(canUse?'选用后填写课程名称、分析范围和教学要求。':'这份材料当前不能用于新建课程，请选择其他材料。','form-note'):null,
-      el('a', { class: 'button-link secondary', href: creating()&&canUse?`${location.pathname}?view=authoring&batchStart=${item.id}`:`${location.pathname}?view=materials&material=${item.id}` }, creating()?(canUse?'使用这份材料继续':'查看材料'):access.writable&&item.state==='active'?(item.canEdit?'查看与整理':'查看材料'):'查看材料')));
+      el('a', { class: 'button-link secondary', href:`${workspacePage().area}?view=materials&material=${item.id}` }, access.writable&&item.state==='active'?(item.canEdit?'查看与整理':'查看材料'):'查看材料')));
     }
     main.append(cards.children.length ? cards : el('div', { class: 'empty' }, el('h2', {}, search ? '没有找到匹配材料' : scope === 'public' ? '暂无可用公共材料' : creating()?'选择课程材料':'还没有材料'), p(search ? '换个名称试试，或清空搜索。' : scope==='public'?(area()==='platform'?'平台材料明确开放为公共修订后，会出现在这里。':'平台开放的公共材料会出现在这里；也可返回本机构材料查看。'):access.writable?'图片、PDF 或几句教学文字都可以，无须先建立整本教材。':'服务恢复后可新增材料，已有记录仍保留。')));
     if (access.writable && scope !== 'public') {
-      tools.append(actionPanel({label:creating()?'上传新材料':'添加材料',title:creating()?'新建课程 · 上传材料':'添加课件材料',description:creating()?'上传并整理材料后，继续设置本次课程。':'上传后整理文件并保存页面预览，可在材料详情补充文字或更换原件。',content:uploadForm(),primary:true,onDiscard:()=>{dirty=false;}}));
+      tools.append(actionPanel({label:creating()?'上传新材料':'添加材料',title:creating()?'新建课程 · 上传材料':'添加课件材料',description:creating()?'上传并整理材料后，继续设置本次课程。':'上传后整理文件并保存页面预览，可在材料详情补充文字或更换原件。',content:uploadForm(),primary:!creating()||!catalog.items.some(item=>item.state==='active'&&item.allowAdapt),onDiscard:()=>{dirty=false;}}));
     } else if (scope === 'public' && access.writable) main.append(el('a', { href: route() }, area() === 'platform' ? '返回平台材料，添加新内容' : '去本机构材料上传'));
     if (!creating() && area() === 'org' && access.canManage) {
       const authors = await api(`${base()}/authors`);
@@ -166,7 +178,7 @@ export function createMaterialViews(ui) {
         progress.textContent='原件已上传，正在安排材料整理…';
         await api(`${base()}/${saved.id}/parse`,{method:'POST',body:{requestId,version:saved.version,pages:[]}});
       }
-      location.assign(creating()&&!replace?`${location.pathname}?view=authoring&batchStart=${saved.id}`:route(`&material=${saved.id}`));
+      navigateWorkspace(creating()&&!replace?`${workspacePage().area}?view=authoring&batchStart=${saved.id}`:route(`&material=${saved.id}`));
     });
     const choose = () => {
       const kind = replace?.kind ?? node.elements.kind.value; fileWrap.hidden = kind === 'text'; wordWrap.hidden = kind !== 'text'; fileInput.required = kind !== 'text'; words.required = kind === 'text';
@@ -180,7 +192,7 @@ export function createMaterialViews(ui) {
     choose(); node.addEventListener('input', () => { dirty = true; }); return node;
   }
   async function detail(main, id) {
-    const selectionId = new URLSearchParams(location.search).get('selection');
+    const selectionId = new URLSearchParams(workspacePage().query).get('selection');
     const mark = generation, source = await api(`${base()}/${selectionId ? `selections/${selectionId}` : id}`), editable = source.canEdit && source.writable && source.state === 'active';
     if (generation !== mark) return;
     main.append(el('a', { href: route() }, creating()?'← 重新选择材料':'← 所有材料'));
@@ -238,7 +250,7 @@ export function createMaterialViews(ui) {
       const panel = el('div', { class: 'material-page' });
       const pageBar=el('div', { class: 'material-page-bar' }, el('label', { for: selector.id }, '查看材料'), selector);
       main.append(pageBar,panel);
-      let previous = String(pageNumbers.includes(Number(new URLSearchParams(location.search).get('page'))) ? Number(new URLSearchParams(location.search).get('page')) : pageNumbers[0]); selector.value = previous;
+      let previous = String(pageNumbers.includes(Number(new URLSearchParams(workspacePage().query).get('page'))) ? Number(new URLSearchParams(workspacePage().query).get('page')) : pageNumbers[0]); selector.value = previous;
       async function show(number) {
         const page = source.pages.find(p => p.number === number), imageBox = el('div', { class: 'material-preview' });
         const body = el('div', { class: 'material-text' }); panel.replaceChildren(imageBox, body);
@@ -266,7 +278,7 @@ export function createMaterialViews(ui) {
         }); editor.addEventListener('input', () => { dirty = true; }); body.append(editor);
       }
       selector.addEventListener('change', async () => { if (dirty && !await confirmAction('离开未保存的这一页？', '当前输入尚未保存。取消后可先保存，再查看其他页。', '放弃本页输入')) { selector.value = previous; return; } dirty = false; previous = selector.value;
-        const query = new URLSearchParams(location.search); query.set('page', selector.value); replaceWorkspaceState(null, '', `${location.pathname}?${query}`); await show(Number(selector.value)); });
+        const query = new URLSearchParams(workspacePage().query); query.set('page', selector.value); replaceWorkspaceState(null, '', `${workspacePage().area}?${query}`); await show(Number(selector.value)); });
       await show(Number(previous));
     }
     if (source.files.some(f => f.uploaded) && (source.canEdit || source.allowDownload)) main.append(disclosure('原件下载', ...source.files.filter(f => f.uploaded).map(f => button(f.name, async () => {
@@ -293,7 +305,7 @@ export function createMaterialViews(ui) {
       ]) controls.append(button(label, async () => {
         if (!await confirmAction(`${label}？`, explanation, label, action === 'delete')) return;
         await api(`${base()}/${id}/state`, { method: 'POST', body: { version: source.version, action, confirmed: true } });
-        if (action === 'delete') location.assign(route()); else { await render(); notice('材料使用状态已更新。'); }
+        if (action === 'delete') navigateWorkspace(route()); else { await render(); notice('材料使用状态已更新。'); }
       }, action === 'delete' ? 'danger' : 'secondary'));
       main.append(disclosure('材料使用管理', controls));
     }

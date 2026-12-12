@@ -48,7 +48,7 @@ test('新建和编辑图片设置都说明手动生成，旧开启值不显示�
   const f=fixture(t,{respond:()=>({})});
   for(const value of [{},{enabled:true},{enabled:false}]){
     const fields=createCurriculumArtFields(f.ui,value);assert.match(text(fields.root),/图片由你手动生成.*修改课程不会发起生图/);
-    assert.equal(fields.root.querySelector('[name=artEnabled]'),null);assert.equal(fields.read({}).enabled,false);
+    assert.equal(fields.root.querySelector('[name=artEnabled]'),null);assert.equal(fields.read({}).enabled,undefined);
   }
 });
 
@@ -291,7 +291,11 @@ test('暂停的拆课只在课程管理恢复，材料页不查询或展示分�
     await createBatchViews(b.ui).view(b.root);
     assert.equal(text(b.root).includes('模型已就绪，等待继续分析'),mode==='ready',mode);
     if(mode==='ready'){
-      assert.ok(controls(b.root).includes('使用当前模型继续'));
+      const progress=b.root.querySelector('.curriculum-analysis-progress');
+      assert.ok(controls(progress).includes('使用当前模型继续'));
+      assert.ok(controls(progress).includes('更新进度'));
+      assert.equal(progress.querySelector('.plan-progress-history').open,false);
+      assert.ok(b.root.children.indexOf(progress)<b.root.children.indexOf(b.root.querySelector('.curriculum-tabs')));
       assert.doesNotMatch(text(b.root),/制作暂不可用|等待模型或服务就绪|检查模型服务与课程制作开关/u);
     }
     assert.ok([...f.calls,...b.calls].every(([,method])=>method==='GET'));
@@ -520,7 +524,7 @@ test('新建课程可一次选择整课配图设置，改变画风不提前分�
   assert.equal(form.elements.artEnabled,undefined);assert.match(text(form),/图片由你手动生成/);assert.equal(saved,undefined);
   await form.work({title:'课程',pages:'1-4',minutes:'10',artEnabled:'on',artStyleId:'soft-watercolor-v1',artAvatarKB:'15',artBackgroundKB:'250'});
   assert.equal(saved,undefined);await walk(f.root).find(n=>n.tagName==='FORM'&&text(n).includes('确认并开始分析')).work();
-  assert.deepEqual(saved.artSettings,{enabled:false,styleId:'soft-watercolor-v1',limits:{avatarKB:15,backgroundKB:250}});
+  assert.deepEqual(saved.artSettings,{styleId:'soft-watercolor-v1',limits:{avatarKB:15,backgroundKB:250}});
 });
 
 test('课程详情补设图片只更新课程设置，不重新分析或创建课时批次',async t=>{
@@ -531,7 +535,7 @@ test('课程详情补设图片只更新课程设置，不重新分析或创建�
   const view=createBatchViews(f.ui);t.after(()=>view.clear());await view.view(f.root);assert.equal(writes.length,0);
   const host=f.root.querySelector('.curriculum-settings');assert.match(text(host),/手动生成图片/);await walk(host).find(n=>n.tagName==='BUTTON'&&text(n)==='课程图片设置').click();
   const editor=host.querySelector('form');await editor.work({artEnabled:'on',artStyleId:'clean-cartoon-v1',artAvatarKB:'15',artBackgroundKB:'200'});
-  assert.equal(writes.length,1);assert.equal(writes[0].url,'/api/platform/authoring-batches/plans/plan/art-settings');assert.equal(writes[0].body.version,1);assert.equal(writes[0].body.enabled,false);assert.match(text(host),/手动生成图片/);
+  assert.equal(writes.length,1);assert.equal(writes[0].url,'/api/platform/authoring-batches/plans/plan/art-settings');assert.equal(writes[0].body.version,1);assert.equal(writes[0].body.enabled,undefined);assert.match(text(host),/手动生成图片/);
 });
 
 test('批次页专注制作进度，不提供整课图片配置表单',async t=>{

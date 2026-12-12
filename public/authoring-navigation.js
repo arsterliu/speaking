@@ -1,4 +1,4 @@
-import {workspaceLocation as location,canonicalWorkspaceHref,workspaceRoute,replaceWorkspaceState} from './workspace-routes.js';
+import {workspacePage,canonicalWorkspaceHref,workspaceRoute,replaceWorkspaceState} from './workspace-routes.js';
 // UI locations only. Permissions and course revisions remain server-owned.
 export const authoringSteps=['content','media','preview','review'];
 export function safeAuthoringReturn(value,pathname) {
@@ -20,14 +20,14 @@ export function withAuthoringReturn(target,source,pathname) {
 export function createAuthoringNavigation({key,actor,revision,onLocation}={}) {
   const storageKey=actor?`speaking-authoring-position:${actor}:${key}:${revision??''}`:null;
   let closed=false,restored=false,scrollTimer;
-  const read=()=>{const q=new URLSearchParams(location.search);return {step:authoringSteps.indexOf(q.get('step')),scene:q.get('scene'),activity:q.get('activity')};};
-  const current=()=>canonicalWorkspaceHref(location.pathname+location.search+(location.hash??''));
+  const read=()=>{const q=new URLSearchParams(workspacePage().query);return {step:authoringSteps.indexOf(q.get('step')),scene:q.get('scene'),activity:q.get('activity')};};
+  const current=()=>canonicalWorkspaceHref(workspacePage().area+('?'+workspacePage().query.toString())+(location.hash??''));
   const saveScroll=()=>{if(closed||!storageKey)return;try{sessionStorage.setItem(storageKey,JSON.stringify({url:current(),y:globalThis.scrollY??0}));}catch{}};
   const save=state=>{
     if(closed)return;
-    const q=new URLSearchParams(location.search);
+    const q=new URLSearchParams(workspacePage().query);
     for(const [name,value]of Object.entries(state))value==null?q.delete(name):q.set(name,String(value));
-    const url=`${location.pathname}?${q}${location.hash??''}`;
+    const url=`${workspacePage().area}?${q}${location.hash??''}`;
     // Changing the selected tab updates this page's location, not a new page visit.
     if(url!==current())replaceWorkspaceState(globalThis.history?.state??null,'',url);
     onLocation?.(url);

@@ -1,6 +1,6 @@
 import { planWaitingState } from './workspace-plan-status.js';
 
-export function createPlanProgress(ui,{refresh,actions,showResult=()=>{}}) {
+export function createPlanProgress(ui,{refresh,actions,showResult=()=>{},expandHistory=true}) {
   const {el,p,button,section}=ui;
   const status=p('','step-note'),summary=p('','form-note'),reason=p('','form-note');
   status.setAttribute('role','status');
@@ -11,8 +11,9 @@ export function createPlanProgress(ui,{refresh,actions,showResult=()=>{}}) {
   const controls=el('div',{class:'actions'}),notice=p('','form-note'),nextStep=p('','form-note');
   notice.hidden=true;
   const resultAction=button('查看并选择课程',()=>showResult(),'plan-result-action');resultAction.hidden=true;
-  const history=el('details',{class:'plan-progress-history'},el('summary',{},'查看处理过程'),scroller,latest,button('更新进度',refresh,'secondary'));
-  const root=section('拆课状态',status,summary,reason,meter,nextStep,resultAction,notice,controls,history);
+  const refreshAction=button('更新进度',refresh,'secondary plan-refresh-action');
+  const history=el('details',{class:'plan-progress-history'},el('summary',{},'查看处理过程'),scroller,latest,expandHistory?refreshAction:null);
+  const root=section('拆课状态',status,summary,reason,meter,nextStep,resultAction,notice,controls,expandHistory?null:refreshAction,history);
   const rows=new Map();let signature='',initial=true,previousDone=null;
   scroller.addEventListener('scroll',()=>{if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<40)latest.hidden=true;});
   function update(plan){
@@ -21,6 +22,8 @@ export function createPlanProgress(ui,{refresh,actions,showResult=()=>{}}) {
     const proposal=candidate?job.candidate:plan.proposal,lessons=proposal?.lessons??[],ready=lessons.filter(l=>l.dialogueSuitable&&!l.questions.length).length;
     const waiting=planWaitingState(plan),labels={queued:'等待分析',running:job.stage==='synthesize'?'正在整理课程建议':'正在理解材料',failed:'本步骤未完成',unknown:'结果待核实',interrupted:'分析已中断',canceled:'分析已停止',reviewable:candidate?'拆课修改待确认':ready?'拆课方案已就绪':'课程建议有待核对',adopted:ready?'拆课方案已就绪':'课程建议有待核对'};
     const statusText=waiting?.label??job.guidance?.title??labels[job.status]??'进度已保存';
+    const needsAttention=['failed','unknown','interrupted','needs_input'].includes(job.status);
+    status.classList.toggle('error',needsAttention);status.classList.toggle('step-note',!needsAttention);
     if(status.textContent!==statusText)status.textContent=statusText;
     const existing=lessons.filter(l=>l.dialogueSuitable&&!l.questions.length&&(plan.courseProgress??[]).some(c=>c.lessonId===l.id)).length;
     const summaryText=done&&proposal?`共 ${lessons.length} 节课程建议，${ready-existing} 节${existing?'尚未制作':'可进入制作'}。${existing?`${existing} 节已有制作记录，可打开继续。`:''}${lessons.length>ready?`另有 ${lessons.length-ready} 节暂不可制作。`:''}`:`已理解 ${job.completedSegments} / ${job.totalSegments} 段材料。`;
@@ -31,7 +34,7 @@ export function createPlanProgress(ui,{refresh,actions,showResult=()=>{}}) {
     nextStep.hidden=!nextStep.textContent;
     resultAction.hidden=!done||!proposal;
     resultAction.textContent=candidate?'查看修改差异':plan.canCreateBatch&&ready?'查看并选择课程':'查看课程建议';
-    if(previousDone===null||previousDone!==done)history.open=!done;
+    if(expandHistory&&(previousDone===null||previousDone!==done))history.open=!done;
     previousDone=done;
     const reasonText=waiting?.reason??job.guidance?.reason??job.reason??'';
     if(reason.textContent!==reasonText)reason.textContent=reasonText;reason.hidden=!reasonText;

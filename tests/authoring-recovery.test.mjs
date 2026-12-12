@@ -38,7 +38,7 @@ test('恢复先沿用已校验的完整结果，不重复生成，不自动采�
  await f.database.query('INSERT INTO speaking.authoring_call_outputs(call_id,output) VALUES($1,$2::jsonb)',[callId,JSON.stringify(result)]);
  await f.database.query("UPDATE speaking.authoring_jobs SET status='unknown',active_call=$2 WHERE id=$1",[job.id,callId]);
  const replacement=await h.models.save(f.platform.id,{name:'恢复后的模型',protocol:'openai-compatible',baseURL:'https://example.com',model:'fixture-new',vision:false,apiKey:'synthetic-recovery-key'});
- for(const purpose of ['understand','generate','review']){await h.models.validate(f.platform.id,replacement.id,purpose,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await h.models.activate(f.platform.id,replacement.id,purpose);}
+ for(const purpose of ['understand','generate','review']){await h.models.certifyFixture(f.platform.id,replacement.id,purpose,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await h.models.activate(f.platform.id,replacement.id,purpose);}
  const count=h.calls.length;
  const attempts=await Promise.allSettled([h.authoring.resume(actor,tenant,job.id,{useCurrentModels:true}),h.authoring.resume(actor,tenant,job.id,{useCurrentModels:true})]);
  assert.equal(attempts.filter(x=>x.status==='fulfilled').length,1);assert.equal(h.calls.length,count);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import sharp from 'sharp';
 import {accountFixture} from './helpers/accounts.mjs';
-import {createAuthoringModels} from '../server/authoring-models.mjs';
+import {createFixtureModels as createAuthoringModels} from './helpers/model-certification.mjs';
 import {publicationFixture} from './helpers/publication-fixture.mjs';
 import {createCourseArt} from '../server/course-art.mjs';
 
@@ -21,7 +21,7 @@ test('Codex 作为服务无需密钥，复用测试、绑定和历史配置；�
   await assert.rejects(models.activate(f.platform.id,image.id,'understand'),{code:'AUTHORING_CAPABILITY'});
   await assert.rejects(models.activate(f.platform.id,text.id,'image'),{code:'AUTHORING_CAPABILITY'});
   await assert.rejects(models.validateWorkflow(f.platform.id,image.id,{confirmed:true,requestId:randomUUID()},{input:{}}),{code:'AUTHORING_CAPABILITY'});
-  for(const use of ['understand','generate','review']){await models.validate(f.platform.id,text.id,use,{confirmed:true,requestId:randomUUID()},{input:{}},()=>{});await models.activate(f.platform.id,text.id,use);}
+  for(const use of ['understand','generate','review']){await models.certifyFixture(f.platform.id,text.id,use,{confirmed:true,requestId:randomUUID()},{input:{}},()=>{});await models.activate(f.platform.id,text.id,use);}
   assert.equal(calls,3);assert.deepEqual(await models.snapshot(),{understand:text.id,generate:text.id,review:text.id});
   const edited=await models.edit(f.platform.id,text.id,{...settings(),model:'another-model'});assert.equal(edited.previousId,text.id);assert.equal((await models.connection(text.id)).model,'default');
   await assert.rejects(models.edit(f.platform.id,edited.id,{name:'gateway',protocol:'openai-compatible',model:'test',baseURL:'https://example.invalid',vision:false,keepCredential:true}),{code:'AUTHORING_KEY_REQUIRED'});

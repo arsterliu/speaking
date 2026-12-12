@@ -94,8 +94,6 @@ html:has(.learning-shell) { scrollbar-gutter: stable; }
 .learning-shell .learner-practice .practice-tools .disclosure > summary { font-size: 14px; }
 .learning-shell .learner-practice .speaking-cue h2 { font-size: 21px; }
 .learning-shell .learner-practice .speaking-cue p { font-size: 14px; line-height: 1.6; }
-.learning-shell .learner-practice .practice-assistance { display: grid; grid-template-columns: 1fr; gap: 8px; }
-.learning-shell .learner-practice .practice-assistance > details > summary { padding: 12px 8px; gap: 6px; justify-content: center; }
 .learning-shell .learner-practice[data-state=active] .practice-tools details.disclosure { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .learning-shell .learner-practice[data-state=active] .practice-tools details.disclosure:not([open]) { padding: 0; }
 .learning-shell .learner-practice[data-state=active] .practice-tools > details.disclosure:not([open]) { width: 100%; }
@@ -106,10 +104,6 @@ html:has(.learning-shell) { scrollbar-gutter: stable; }
   .learning-shell .learning-role-picker button:hover { border-color: var(--green); background: var(--surface-tint); }
   .learning-shell .learning-nav a:not([aria-current]):hover { background: var(--surface-soft); }
   .learning-shell .learning-main .disclosure > summary:hover { color: var(--green); }
-}
-@media (min-width: 701px) {
-  .learning-shell .learner-practice[data-state=active] .practice-tools .practice-assistance { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .learning-shell .learner-practice[data-state=active] .practice-tools .practice-assistance > details { width: 100%; }
 }
 @media (max-width: 700px) {
   .learning-shell .learning-header { min-height: 72px; padding: 12px 16px; gap: 12px; }
@@ -144,9 +138,6 @@ html:has(.learning-shell) { scrollbar-gutter: stable; }
   .learning-shell .family-activity-counts dt { font-size: 12px; }
   .learning-shell .learning-record { padding: 18px; }
   .learning-shell .learning-record > .button-link { width: 100%; }
-  .learning-shell .learner-practice .practice-assistance { display: contents; }
-  .learning-shell .learner-practice .practice-controls > [data-key=other] > summary,
-  .learning-shell .learner-practice .practice-assistance > details > summary { min-height: 48px; padding: 10px 5px; font-size: 13px; justify-content: center; gap: 5px; }
   .learning-shell .learner-practice .practice-controls .disclosure > summary::after { width: 5px; height: 5px; margin-right: 1px; }
   .learning-shell .learner-practice .speaking-cue h2 { font-size: 18px; }
   .learning-shell .learner-practice .speaking-cue p { font-size: 12px; }
@@ -185,7 +176,6 @@ html:has(.learning-shell) { scrollbar-gutter: stable; }
 .learning-shell .family-period-totals > p { margin: 0; }
 .learning-shell .family-learning-topic .disclosure { border: 0; background: transparent; }
 .learning-shell .family-learning-topic .disclosure > summary { padding: 8px 0; font-size: 14px; color: var(--muted); }
-.learning-shell .learner-practice[data-state=active] .practice-tools .support-close { justify-self: end; width: auto; min-height: 44px; }
 .learning-shell .learner-practice[data-state=active] .speaking-cue { min-height: 58px; }
 @media (min-width: 701px) {
   .is-practice-shell .learning-main > .learner-practice[data-state=active] { height: calc(100dvh - 64px); min-height: 0; }
@@ -204,34 +194,6 @@ html:has(.learning-shell) { scrollbar-gutter: stable; }
   .learning-shell .learner-welcome h1 { font-size: 24px; }
   .learning-shell .learner-welcome { gap: 0; align-items: flex-start; text-align: left; }
   .learning-shell .learning-main:not(.is-practicing) { padding-top: 16px; gap: 16px; }
-  .learning-shell .learning-main > .learner-practice[data-state=active],
-  .learning-shell .learning-main > .learner-practice[data-state=active]:has(details[data-key=other][open]) { height: auto; min-height: calc(100dvh - 64px); overflow: visible; }
-  .learning-shell .learner-practice[data-state=active] .practice-stage,
-  .learning-shell .learner-practice[data-state=active]:has(details[data-key=other][open]) .practice-stage { flex: auto; height: auto; overflow: visible; }
-  .learning-shell .learner-practice[data-state=active] .practice-conversation,
-  .learning-shell .learner-practice[data-state=active]:has(details[data-key=other][open]) .practice-conversation { flex: none; height: clamp(180px, 34dvh, 360px); min-height: 180px; max-height: none; }
-  .learning-shell .learner-practice[data-state=active] .practice-stage > .practice-identity { padding: 10px 16px; }
-  .learning-shell .learner-practice[data-state=active] .practice-tools { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 12px max(12px, env(safe-area-inset-bottom)); }
-  .learning-shell .learner-practice[data-state=active] .practice-tools > details.disclosure { grid-column: 1 / -1; }
-  .learning-shell .learner-practice[data-state=active] .practice-tools > details.disclosure[open] { position: static; width: 100%; max-height: none; padding: 0; box-shadow: none; }
-  .learning-shell .learner-practice[data-state=active] .practice-tools .practice-assistance { display: contents; }
-  .learning-shell .learner-practice[data-state=active] .practice-tools details.practice-support,
-  .learning-shell .learner-practice[data-state=active] .practice-tools details.practice-support[open] { display: contents; position: static; margin: 0; padding: 0; border: 0; box-shadow: none; overflow: visible; max-height: none; }
-  .learning-shell .learner-practice[data-state=active] details.practice-support::details-content { display: contents; }
-  .learning-shell .learner-practice[data-state=active] .practice-tools details.practice-support > summary { grid-row: 3; position: static; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-soft); }
-  .learning-shell .learner-practice[data-state=active] .practice-support[data-key=audio] > summary { grid-column: 1; }
-  .learning-shell .learner-practice[data-state=active] .practice-support[data-key=help] > summary { grid-column: 2; }
-  .learning-shell .learner-practice[data-state=active] .practice-support[data-key=other] > summary { grid-column: 3; }
-  .learning-shell .learner-practice[data-state=active] .practice-tools details.practice-support[open] > summary { border-color: var(--green); color: var(--green); background: var(--surface-tint); }
-  .learning-shell .learner-practice[data-state=active] .practice-tools details.practice-support > .disclosure-body { grid-column: 1 / -1; grid-row: 4; padding: 16px; margin-top: 4px; background: var(--surface-soft); border-radius: 14px; gap: 12px; min-width: 0; }
-  .learning-shell .learner-practice[data-state=active] .practice-tools details.practice-support:not([open]) > .disclosure-body { display: none; }
-  .learning-shell .learner-practice[data-state=active] .practice-tools details.practice-support[open] > .disclosure-body { display: grid; }
-  .learning-shell .learner-practice[data-state=active] .practice-tools details.practice-support form { margin: 0; }
-}
-.learning-shell .learner-practice .practice-tutor-switch { min-height: 48px; }
-@media (max-width:700px) {
-  .learning-shell .learner-practice[data-state=active] .practice-controls > .practice-tutor-switch { grid-row: 3; grid-column: 3; }
-  .learning-shell .learner-practice[data-state=active][data-mode=practice] .practice-controls > .practice-tutor-switch { grid-column: 2 / 4; }
 }
 
 /* Shared rehearsal/practice workspace. Keep these rules after both legacy
@@ -281,8 +243,6 @@ html:has(.learning-shell) { scrollbar-gutter: stable; }
 :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .speaking-cue h2 { font-size: 14px; font-weight: 500; margin: 0; }
 :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .speaking-cue p { font-size: 12px; margin: 0; }
 :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .speaking-cue.is-idle { display: none; }
-:is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools .practice-assistance { display: contents; }
-:is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools .practice-tutor-switch { width: auto; flex: 0 1 auto; }
 :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools details { width: auto; max-width: 100%; font-size: 13px; margin: 0; border: 0; }
 :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools details > summary { padding: 8px; min-height: 44px; font-size: 13px; }
 :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools details[open] { position: static; width: 100%; max-height: none; box-shadow: none; }
@@ -303,7 +263,16 @@ html:has(.learning-shell) { scrollbar-gutter: stable; }
    the tools scroll vertically when short viewports cannot fit all controls. */
 :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active][data-mode=practice] .practice-tools > :is(.practice-current-goal,.practice-controls,.practice-listening,.recording-error,.practice-connection) { flex: none; min-width: 0; width: min(100%,800px); }
 :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active][data-mode=practice] .practice-tools .record-primary { flex-basis: 100%; min-height: 56px; }
-:is(.authoring-simulation,.learning-shell) .default-scene[data-state=active][data-mode=practice] .practice-tools .practice-assistance > .practice-audio-fold { flex: 1; width: auto; }
+.practice-option-row { flex: 1 0 100%; min-width: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 8px; }
+.practice-option-row button { min-width: 0; padding-inline: 6px; background: var(--surface-soft); }
+.practice-option-row .practice-option-toggle[aria-expanded=true] { background: var(--surface-tint); color: var(--green-dark); border-color: var(--green); }
+.practice-option-panel { flex: 1 0 100%; min-width: 0; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface-soft); }
+.practice-option-panel > button { justify-self: start; max-width: 100%; }
+.practice-option-panel > .practice-pause { display: flex; align-items: center; min-height: 44px; justify-self: start; }
+.practice-option-panel .practice-speed { margin: 0; }
+.practice-option-panel .practice-speed > span { width: auto; margin: 0 4px 0 0; }
+.simulation-title-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
+.simulation-mode-note { color: var(--muted); font-size: 12px; }
 
 /* Tutor mode is a focused workspace, with the original practice kept intact. */
 :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active][data-mode=tutor] { grid-template-columns: minmax(0,1fr); }
@@ -321,7 +290,7 @@ html:has(.learning-shell) { scrollbar-gutter: stable; }
 .tutor-empty { padding: 24px 0; }.tutor-empty h3 { font-size: 20px; font-weight: 500; }
 :is(.authoring-simulation,.learning-shell) .default-scene[data-mode=tutor] .practice-tools .practice-current-goal { flex-basis: 100%; max-height: 72px; }
 :is(.authoring-simulation,.learning-shell) .default-scene[data-mode=tutor] .practice-tools .practice-controls { flex-basis: 100%; }
-:is(.authoring-simulation,.learning-shell) .default-scene[data-mode=tutor] .practice-tools .help-fold { display: none; }
+
 :is(.authoring-simulation,.learning-shell) .default-scene[data-mode=tutor] .tutor-quick-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; order: -1; margin: 0; }
 :is(.authoring-simulation,.learning-shell) .default-scene[data-mode=tutor] .tutor-quick-actions button { flex: 1; padding: 8px; font-size: 13px; white-space: nowrap; }
 .authoring-simulation:has(.default-scene[data-mode=tutor]) > .simulation-header { display: none; }
@@ -334,31 +303,33 @@ html:has(.learning-shell) { scrollbar-gutter: stable; }
 }
 @media (max-width:900px) {
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] { display: flex; flex-direction: column; overflow: hidden; position: relative; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] > .practice-rail { flex: none; width: 100%; height: auto; padding: 10px 80px 10px 16px; position: relative; border-bottom: 1px solid var(--line); overflow: visible; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] > .practice-rail > :not(.practice-current-activity):not(.practice-task-toggle) { display: none; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-current-activity { margin: 0; font-size: 13px; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-current-step { display: block; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-task-toggle { display: block; position: absolute; right: 12px; top: 4px; min-height: 36px; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active].tasks-expanded > .practice-rail { position: absolute; inset: 0 0 auto; z-index: 25; max-height: 60%; overflow: auto; padding: 48px 12px 12px; background: var(--surface); }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active].tasks-expanded > .practice-rail > :is(.practice-steps,.practice-activity-group) { display: block; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active].tasks-expanded .practice-steps li { display: grid; grid-template-columns: 24px minmax(0,1fr); }
+  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active][data-mode=practice] > .practice-rail { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 0 8px; flex: none; width: 100%; height: auto; padding: 4px 12px; position: static; border-bottom: 1px solid var(--line); overflow: visible; background: var(--surface-tint); }
+  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] > .practice-rail > :not(.practice-current-activity,.practice-task-toggle) { display: none; }
+  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-current-activity { display: block; grid-column: 1; grid-row: 1; margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-task-toggle { display: block; grid-column: 2; grid-row: 1; position: static; min-height: 44px; }
+  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active].tasks-expanded > .practice-rail > .practice-task-content { display: grid; grid-column: 1 / -1; gap: 8px; max-height: min(22dvh, 10rem); overflow: auto; padding: 8px 4px; border-top: 1px solid var(--line); }
+  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-task-content .practice-steps li { display: grid; grid-template-columns: 24px minmax(0,1fr); }
+  .practice-task-content .current-step .step-number { display: grid; }
+  .practice-task-content .current-step strong { display: inline; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-stage { flex: 1; height: 0; width: 100%; }
 }
 @media (max-width:700px) {
-  .authoring-simulation .simulation-header { min-height: 64px; padding: 8px 12px; gap: 8px; }
-  .authoring-simulation .simulation-header h2 { font-size: 13px; font-weight: 500; }
+  .authoring-simulation .simulation-header { display: grid; grid-template-columns: minmax(0,1fr); padding: 8px 12px; gap: 4px; }
+  .authoring-simulation .simulation-header h2 { font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
+  .authoring-simulation .simulation-coverage { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 2px; }
   .authoring-simulation .simulation-coverage[data-state=active] > strong { display: none; }
-  .authoring-simulation .simulation-header > .actions > button { font-size: 12px; min-height: 40px; max-width: 90px; white-space: normal; }
+  .authoring-simulation .simulation-check-details[open] { flex-basis: 100%; max-height: 22dvh; overflow: auto; }
+  .authoring-simulation .simulation-header > .actions { gap: 6px; }
+  .authoring-simulation .simulation-header > .actions > button,
+  .authoring-simulation .simulation-more > summary { font-size: 12px; min-height: 44px; padding: 8px 10px; }
+  .authoring-simulation .simulation-header > .actions > button:last-child { margin-left: auto; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] { height: 100%; min-height: 0; overflow: hidden; }
-  .learning-shell .learning-main > .learner-practice[data-state=active],
-  .learning-shell .learning-main > .learner-practice[data-state=active]:has(details[data-key=other][open]) { height: calc(100dvh - 64px); min-height: 0; overflow: hidden; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-stage,
-  .learning-shell .learner-practice[data-state=active]:has(details[data-key=other][open]) .practice-stage { display: grid; flex: 1; height: 0; min-height: 0; overflow: hidden; }
+  .learning-shell .learning-main > .learner-practice[data-state=active] { height: calc(100dvh - 145px); min-height: 0; overflow: hidden; }
+  .learning-shell.is-practice-shell .learning-main > .learner-practice[data-state=active] { height: calc(100dvh - 64px); }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-stage > .practice-identity { padding: 8px 12px; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-identity-people { flex-wrap: wrap; gap: 4px 12px; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-identity strong { font-size: 13px; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-conversation { height: auto; min-height: 0; max-height: none; padding: 12px; }
-  .learning-shell .learner-practice[data-state=active]:has(details[data-key=other][open]) .practice-conversation { max-height: none; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-thread { gap: 12px; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-thread .practice-turn { padding: 10px 12px; max-width: 94%; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-thread .partner-text { font-size: 18px; line-height: 1.55; }
@@ -368,14 +339,9 @@ html:has(.learning-shell) { scrollbar-gutter: stable; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools .practice-controls { flex-basis: 100%; gap: 4px 8px; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools .speaking-cue p { display: none; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools .record-primary { flex-basis: 100%; min-height: 48px; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools .practice-tutor-switch { flex: 1; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools details.practice-support { display: block; flex: 1 1 auto; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools details.practice-support > summary { position: static; font-size: 13px; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools details.practice-support > .disclosure-body { grid-row: auto; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools details[open] { flex-basis: 100%; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-mode=tutor] .practice-tools .tutor-quick-actions { gap: 4px; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-mode=tutor] .tutor-quick-actions button { font-size: 12px; padding: 6px 4px; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-mode=tutor] .practice-tools .help-fold { display: none; }
+
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active][data-mode=practice] .practice-conversation { padding: 12px; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-thread .is-current-response { padding: 16px; max-width: 100%; }
   :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-thread .is-current-response:has(.practice-companion) { padding-left: 78px; min-height: 108px; }
@@ -387,16 +353,14 @@ html:has(.learning-shell) { scrollbar-gutter: stable; }
   .practice-tutor-header { padding: 4px 0; margin-bottom: 8px; }
   .practice-tutor-header .form-note { display: none; }
   .practice-tutor-header .practice-current-goal { max-height: 44px; padding: 6px 10px; margin-top: 0; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools { max-height: 38dvh; padding-top: 6px; padding-bottom: 6px; }
 }
 
-/* Secondary session actions must not consume the small-screen conversation. */
-:is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools .practice-session-menu { flex: 0 1 auto; padding: 0; border: 0; }
-:is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools:has(.practice-session-menu[open]) { overflow: visible; }
-:is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools .practice-session-menu[open] { position: static; width: auto; flex-basis: auto; }
-:is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-session-menu[open] > .disclosure-body { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 4px); z-index: 30; display: grid; gap: 10px; max-height: 50dvh; overflow: auto; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow-overlay); }
-@media (max-width:700px) {
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools .practice-controls > .practice-session-menu,
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools .practice-controls > .practice-session-menu[open] { flex: 1; }
-  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools .practice-assistance > .practice-audio-fold { flex: 1; }
+/* Give the conversation its own row even when expanded controls need more room. */
+@media (max-width:900px), (max-height:540px) {
+  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-stage { overflow: auto; }
+  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active][data-mode=practice] .practice-stage { grid-template-rows: auto minmax(150px,1fr) max-content; }
+  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active][data-mode=practice] .practice-stage.has-focus { grid-template-rows: auto auto minmax(150px,1fr) max-content; }
+  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active][data-mode=tutor] .practice-stage { grid-template-rows: minmax(150px,1fr) max-content; }
+  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools { max-height: none; overflow: visible; }
+  :is(.authoring-simulation,.learning-shell) .default-scene[data-state=active] .practice-tools .practice-option-row > button { padding-inline: 4px; font-size: 13px; }
 }

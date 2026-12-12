@@ -1,5 +1,5 @@
 import { createTenantService } from './tenant-service.mjs';
-import { within, learningId, learningAudit } from './learning-catalog.mjs';
+import {within, learningId, learningAudit} from './learning-context.mjs';
 import { requireValue } from './errors.mjs';
 
 const day = 86400000;

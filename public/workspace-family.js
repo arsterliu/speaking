@@ -1,6 +1,7 @@
-import {workspaceLocation as location} from './workspace-routes.js';
+import {workspacePage,replaceWorkspace} from './workspace-routes.js';
 import {goalResultSummary} from './practice-results.js';
 import { createDesignHelpers } from './workspace-design.js';
+import {studentRecordingPlayer} from './student-recording.js';
 
 export function createFamilyViews(ui) {
   const {el,p,button,field,form,empty,section,heading,api,render,notice,dateText}=ui;
@@ -82,7 +83,7 @@ export function createFamilyViews(ui) {
   }
   async function learner(main) {
     main.classList.add('family-main');
-    clear();const links=await api('/api/family/links'),query=new URLSearchParams(location.search),link=links.find(x=>x.id===query.get('child')&&x.tenantId===query.get('institution'));
+    clear();const links=await api('/api/family/links'),query=new URLSearchParams(workspacePage().query),link=links.find(x=>x.id===query.get('child')&&x.tenantId===query.get('institution'));
     document.title='孩子的学习 · 开口小伙伴';
     main.append(heading('家庭学习',link?`${link.studentName}的学习`:'孩子的学习',link?link.organization:'看看老师布置了什么，孩子练得怎么样。'));
     if(ui.getContext().memberships.some(x=>x.membership.roles.includes('student')))main.append(el('a',{href:'/workspaces'},'切换到我的学习'));
@@ -94,6 +95,23 @@ export function createFamilyViews(ui) {
     }
     const base=`/api/family/${link.tenantId}/links/${link.id}`;
     main.append(el('a',{href:'/learn?view=children'},'← 返回孩子列表'));
+    if(link.available) {
+      const recordingsBase=`/api/recordings/${link.tenantId}/family/${link.id}`;
+      const list=el('div'),card=disclosure('作业录音',list);
+      let loading=false;
+      card.addEventListener('toggle',async()=>{
+        if(!card.open||loading)return;
+        loading=true;list.replaceChildren(p('正在读取录音…','form-note'));
+        try {
+          const recordings=await api(recordingsBase);
+          list.replaceChildren(...(recordings.length?recordings.map(recording=>
+            studentRecordingPlayer(ui,recording,`${recordingsBase}/${recording.id}`,recording.title)):
+            [p('暂无保留期内的作业录音。','form-note')]));
+        } catch { list.replaceChildren(p('录音暂时无法读取，请重新展开后重试。','form-note')); }
+        finally { loading=false; }
+      });
+      main.append(card);
+    }
     if(link.available&&link.scopes.includes('learning_summary')) {
       const summary=await api(`${base}/summary`),list=section('任务与练习情况',p(`这里显示最近 ${summary.retentionDays} 天内保存的练习情况。`,'form-note'));
       for(const task of summary.tasks)list.append(el('article',{class:'member'},el('div',{class:'member-head'},el('h3',{},task.title),el('span',{class:'badge'},task.completed?'任务已完成':task.latest?'任务尚未完成':'尚未开始')),
@@ -134,12 +152,13 @@ export function createFamilyViews(ui) {
       if(!summary.tasks.length)list.append(empty('老师还没有布置任务','老师布置后，可在这里查看完成情况。'));main.append(disclosure('查看全部任务与最近一次记录',list));
       main.append(section('让孩子开始练习',p('先退出你的账号，再让孩子用自己的学生账号登录。进入后请确认姓名和机构。'),button('退出，让孩子登录',async()=>{
         if(!await confirmAction(`把设备交给 ${link.studentName}？`,'将退出当前账号；孩子须使用自己的账号登录。返回家长视图也需要重新登录。','退出并交接'))return;
-        await api(`${base}/handoff`,{method:'POST',body:{confirmed:true}});location.replace('/login?reason=handoff');
+        await api(`${base}/handoff`,{method:'POST',body:{confirmed:true}});replaceWorkspace('/login?reason=handoff');
       },'secondary')));
     }else if(!link.available)main.append(p('机构或学生身份暂不可用，学习内容已隐藏。仍可停止已有录音授权或解除关联。','step-note'));
     if(link.scopes.includes('recording_authorization')) {
       const {notice:policy,authorization}=await api(`${base}/authorization`),panel=section('录音授权',p(consentNames[authorization.status]??'请核对授权状态'),authorization.expiresAt?p(`有效期至 ${dateText(authorization.expiresAt)}`):null);
       panel.append(p(`用途：${policy.purpose}`),p(policy.processing),p(policy.storage),p(policy.withdrawal));
+      panel.append(el('a',{href:'/account?view=help#help-recordings'},'查看帮助手册中的录音说明'));
       if(authorization.allowed)panel.append(button('停止录音授权',async()=>{
         if(!await confirmAction(`停止 ${link.studentName} 的录音授权？`,'停止后，孩子将不能继续录音练习。之前的学习记录会保留。','停止授权',true))return;
         await api(`${base}/authorization`,{method:'DELETE'});await render();notice('录音授权已停止。');
@@ -152,7 +171,7 @@ export function createFamilyViews(ui) {
     }
     main.append(disclosure('关联设置',p(`解除关联后将不能查看孩子。已有录音授权不会随关联解除而撤回；如需停止录音，${link.scopes.includes('recording_authorization')?'请先在上方停止授权，或联系机构。':'请联系机构。'}`),button('解除与这位孩子的关联',async()=>{
       if(!await confirmAction('解除家长关联？','解除后将无法通过此关联访问孩子。已有录音授权单独管理，之后重新关联需要机构重新邀请。','解除关联',true))return;
-      await api(base,{method:'DELETE'});location.replace('/learn?view=children');
+      await api(base,{method:'DELETE'});replaceWorkspace('/learn?view=children');
     },'danger')));
     let checking=false;
     timer=setInterval(async()=>{

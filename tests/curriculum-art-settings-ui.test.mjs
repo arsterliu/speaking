@@ -21,7 +21,7 @@ test('在原页面打开整课设置，取消不写入，保存画风不触发�
   await walkView(dialog).find(n=>n.tagName==='BUTTON'&&n.textContent==='取消').click();assert.equal(f.main.querySelector('dialog'),null);assert.equal(f.calls.length,1);
   await f.launch.click();dialog=f.main.querySelector('dialog');assert.equal(dialog.querySelector('[name=artEnabled]'),null);assert.match(dialog.textContent,/修改课程不会发起生图/);
   await dialog.querySelector('form').work({artEnabled:'on',artStyleId:'warm-storybook-v1',artAvatarKB:'20',artBackgroundKB:'300'});
-  const write=f.calls.find(c=>c.method==='PUT');assert.equal(write.url,'/api/org/alpha/authoring-batches/plans/plan/art-settings');assert.equal(write.body.version,7);assert.equal(write.body.enabled,false);assert.equal(f.saved,1);assert.equal(f.main.querySelector('dialog'),null);assert.equal(document.activeElement,f.launch);assert.match(f.notices[0],/图片设置已保存/);
+  const write=f.calls.find(c=>c.method==='PUT');assert.equal(write.url,'/api/org/alpha/authoring-batches/plans/plan/art-settings');assert.equal(write.body.version,7);assert.equal(write.body.enabled,undefined);assert.equal(f.saved,1);assert.equal(f.main.querySelector('dialog'),null);assert.equal(document.activeElement,f.launch);assert.match(f.notices[0],/图片设置已保存/);
 });
 
 test('保存结果未返回时可用同一请求继续尝试，读取与取消不发起生成操作',async t=>{

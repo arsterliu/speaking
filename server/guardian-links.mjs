@@ -22,7 +22,6 @@ function scopesOf(value) {
 export function createGuardianLinks(database,{now=Date.now}={}) {
   async function transaction(work) {
     try{return await database.transaction(async tx=>{
-      requireValue((await tx.query("SELECT to_regclass('speaking.guardian_links') AS name")).rows[0]?.name,'GUARDIAN_NOT_INSTALLED','家长关联尚未安装，请由部署人员执行迁移 007。',503);
       return work(tx);
     });}catch(error){
       if(error.code==='23505')throw fault('GUARDIAN_LINK_EXISTS','此学生与账号已有有效关联或待处理邀请。',409);
@@ -150,10 +149,10 @@ export function createGuardianLinks(database,{now=Date.now}={}) {
     // the same transaction. Do not return/cache a grant as a reusable credential,
     // hold it over a network call, or pass the parent's identity as the student.
     withChildAccess:(actor,tenant,linkId,scope,work,{allowUnavailable=false}={})=>transaction(async tx=>{
-      requireValue(supportedScopes.includes(scope)&&typeof work==='function','INVALID_GUARDIAN_SCOPE','访问范围无效。');
+      requireValue((scope===null||supportedScopes.includes(scope))&&typeof work==='function','INVALID_GUARDIAN_SCOPE','访问范围无效。');
       const organization=await lockTenant(tx,tenant);if(!allowUnavailable)available(organization);await account(tx,actor);
       const row=(await tx.query("SELECT * FROM speaking.guardian_links WHERE tenant_id=$1 AND id=$2 AND guardian_user_id=$3 AND status='active' FOR SHARE",[tenant,id(linkId),actor])).rows[0];
-      requireValue(row&&row.scopes.includes(scope),'GUARDIAN_LINK_UNAVAILABLE','关联不存在或当前无权访问。',404);
+      requireValue(row&&(scope===null||row.scopes.includes(scope)),'GUARDIAN_LINK_UNAVAILABLE','关联不存在或当前无权访问。',404);
       const pupil=await student(tx,tenant,row.student_membership_id,!allowUnavailable);
       return work(tx,Object.freeze({tenantId:tenant,studentId:pupil.id,guardianId:actor,linkId:row.id,scope}));
     }),

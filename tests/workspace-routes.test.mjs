@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workspaceRoute,canonicalWorkspaceHref,workspaceLocation} from '../public/workspace-routes.js';
+import {workspaceRoute,canonicalWorkspaceHref,workspacePage,navigateWorkspace,replaceWorkspace} from '../public/workspace-routes.js';
 
 const pairs=[
   ['/admin?view=authoring','/admin/authoring'],
@@ -28,8 +28,8 @@ test('路径标识优先于冲突参数，未知地址与 API 不被吞进管理
 test('深层页面沿用正确管理身份和查询，前端适配器不改变真实浏览器地址',t=>{
   const before=Object.getOwnPropertyDescriptor(globalThis,'location');t.after(()=>before?Object.defineProperty(globalThis,'location',before):delete globalThis.location);
   globalThis.location={pathname:'/admin/authoring/lessons/l/checks',search:'?step=content&activity=a',hash:''};
-  assert.equal(workspaceLocation.pathname,'/admin');assert.equal(new URLSearchParams(workspaceLocation.search).get('course'),'l');assert.equal(new URLSearchParams(workspaceLocation.search).get('details'),'checks');assert.equal(location.pathname,'/admin/authoring/lessons/l/checks');
+  assert.equal(workspacePage().area,'/admin');assert.equal(workspacePage().query.get('course'),'l');assert.equal(workspacePage().query.get('details'),'checks');assert.equal(location.pathname,'/admin/authoring/lessons/l/checks');
   const destinations=[];location.assign=href=>destinations.push(href);location.replace=href=>destinations.push(href);
-  workspaceLocation.assign('/admin?view=authoring&job=next');workspaceLocation.replace('/org?view=classes&class=c');
+  navigateWorkspace('/admin?view=authoring&job=next');replaceWorkspace('/org?view=classes&class=c');
   assert.deepEqual(destinations,['/admin/authoring/jobs/next','/org/classes?class=c']);
 });

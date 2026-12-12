@@ -5,7 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import { accountFixture } from './helpers/accounts.mjs';
 import { syntheticProposal, syntheticUnderstanding, syntheticReview } from './helpers/authoring-fixture.mjs';
 import { createContentMaterials } from '../server/content-materials.mjs';
-import { createAuthoringModels } from '../server/authoring-models.mjs';
+import {createFixtureModels as createAuthoringModels} from './helpers/model-certification.mjs';
 import { createCourseAuthoring } from '../server/course-authoring.mjs';
 import { authoringWorkflowSample, authoringHttp } from '../server/authoring-http.mjs';
 import { authoringPrompt } from '../server/authoring-provider.mjs';
@@ -63,7 +63,7 @@ test('接入测试传递本次实际产物，独立复核并自动修订，共�
 test('完整测试能固定不同环节模型，选择复核模型不会覆盖已启用理解及生成配置',async t=>{
   const h=await harness(t);
   for(const use of ['understand','generate']){
-    await h.models.validate(h.platform.id,h.c.id,use,{confirmed:true,requestId:randomUUID()},h.sample,()=>{});
+    await h.models.certifyFixture(h.platform.id,h.c.id,use,{confirmed:true,requestId:randomUUID()},h.sample,()=>{});
     await h.models.activate(h.platform.id,h.c.id,use);
   }
   const second=await h.models.save(h.platform.id,{name:'独立复核',protocol:'openai-compatible',baseURL:'https://example.invalid',model:'reviewer',vision:false,apiKey:'synthetic-secret'});
@@ -104,7 +104,7 @@ test('文字课程完整测试不要求认色，图像能力配置不改变课�
     const input=await h.start(),result=await h.done(input.requestId);
     assert.equal(result.passed,true);assert.equal(h.calls.length,3);
     for(const call of h.calls){
-      assert.equal(call.images.length,0);assert.equal(call.visionProbe,false);
+      assert.equal(call.images.length,0);assert.equal(call.visionProbe,undefined);
       assert.doesNotMatch(JSON.stringify(call.input),/色卡|colour card|color card/iu);
       assert.equal(call.input.pages[0].hasImage,false);
     }

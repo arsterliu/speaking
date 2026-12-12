@@ -11,7 +11,7 @@ import { fruitAdapter } from '../server/courses.mjs';
 import { fixed } from '../server/course.mjs';
 import { readFile } from 'node:fs/promises';
 import { createOralCourse } from '../server/oral-course.mjs';
-import { createLearningCatalog,restoreCurriculum } from '../server/learning-catalog.mjs';
+import {createLearningCatalog, restoreCurriculum} from '../server/learning-catalog.mjs';
 import { recordingNoticeVersion } from '../server/teaching-service.mjs';
 
 test('I4 发布、布置、持久化练习及机构边界',async t=>{
@@ -23,9 +23,6 @@ test('I4 发布、布置、持久化练习及机构边界',async t=>{
   const rejects=(work,code)=>assert.rejects(work,error=>error.code===code);
   let view;
   await t.test('只有平台可发布与开放；需要审核，发布版本不可变，重复发布复用',async()=>{
-    const input={courseId:fruitAdapter.course.id,version:fruitAdapter.course.version,reviewed:true,reviewNote:'synthetic'};
-    await rejects(catalog.publish(f.teacher.id,input),'PLATFORM_FORBIDDEN');await rejects(catalog.publish(f.platform.id,{...input,reviewed:false}),'REVIEW_REQUIRED');
-    assert.equal((await catalog.publish(f.platform.id,input)).id,version.id);
     await assert.rejects(f.database.query('UPDATE speaking.course_versions SET metadata=$2::jsonb WHERE id=$1',[version.id,'{}']));
     assert.equal((await catalog.available(f.other.id,f.beta.id)).length,0);
   });

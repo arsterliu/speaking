@@ -1,7 +1,7 @@
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { accountFixture } from './accounts.mjs';
-import { createAuthoringModels } from '../../server/authoring-models.mjs';
+import {createFixtureModels as createAuthoringModels} from './model-certification.mjs';
 import { createWorkspaceApp } from '../../server/workspace-http.mjs';
 import { syntheticProposal, syntheticUnderstanding, syntheticReview } from './authoring-fixture.mjs';
 

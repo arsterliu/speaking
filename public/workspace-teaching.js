@@ -1,10 +1,10 @@
-import {workspaceLocation as location} from './workspace-routes.js';
+import {workspacePage} from './workspace-routes.js';
 // Classroom views share the authenticated shell; no identity is read from browser storage.
 import { createDesignHelpers } from './workspace-design.js';
 export function createTeachingViews(ui) {
   const { el, p, button, field, form, empty, section, heading, api, current, render, notice, dateText } = ui;
   const {disclosure,searchableList,confirmAction}=createDesignHelpers({el,p});
-  const query = new URLSearchParams(location.search);
+  const query = new URLSearchParams(workspacePage().query);
   const labels = { active:'已确认',not_recorded:'待学生确认',expired:'已到期',revoked:'已停止',superseded:'待重新确认',outdated:'待重新确认' };
   const consentBadge = auth => el('span',{class:`badge ${auth.allowed?'':'dim'}`},labels[auth.status] || '待核对');
   const orgTabs = view => el('nav',{class:'subnav','aria-label':'机构管理内容'},...[

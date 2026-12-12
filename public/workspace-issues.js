@@ -1,14 +1,14 @@
-import {workspaceLocation as location} from './workspace-routes.js';
+import {workspacePage,navigateWorkspace} from './workspace-routes.js';
 import { createDesignHelpers } from './workspace-design.js';
 const states={open:'待处理',in_progress:'处理中',awaiting_verification:'待核对',resolved:'已解决',no_change:'暂不修订'};
 const categories={material:'材料与来源',goals:'任务目标',interaction:'互动逻辑',feedback:'反馈说明'};
 export function createIssueViews(ui){
   const {el,p,button,field,form,section,heading,api,current,render,notice,dateText}=ui;
   const {disclosure,confirmAction,searchableList}=createDesignHelpers({el,p});
-  const area=()=>location.pathname==='/admin'?'platform':location.pathname==='/org'?'org':'teach';
+  const area=()=>workspacePage().area==='/admin'?'platform':workspacePage().area==='/org'?'org':'teach';
   const base=()=>area()==='platform'?'/api/platform/course-issues':`/api/${area()}/${current().tenant.id}/course-issues`;
   const content=()=>base().replace(/course-issues$/u,'content');
-  const route=id=>`${location.pathname}?view=issues${id?`&issue=${id}`:''}`;
+  const route=id=>`${workspacePage().area}?view=issues${id?`&issue=${id}`:''}`;
   const bound=()=>{let previous,id;return body=>{const value=JSON.stringify(body);if(value!==previous){previous=value;id=crypto.randomUUID();}return{...body,requestId:id};};};
   const words=(label,name='note')=>{const id=crypto.randomUUID();return el('div',{class:'form-field'},el('label',{for:id},label),el('textarea',{id,name,rows:'4',maxlength:'2000',minlength:'10',required:''}));};
   const check=(label,name='confirmed')=>el('label',{class:'check-field'},el('input',{type:'checkbox',name,value:'yes',required:''}),label);
@@ -17,10 +17,10 @@ export function createIssueViews(ui){
     return disclosure('课程有问题',scopeNote,p('请描述课程怎样复现这个问题，不填写学生姓名或原话，不附录音。学生的发音和练习表现请在课堂中单独反馈。'),form('提交课程问题',[
       field('问题类型','category',{choices:Object.entries(categories)}),field('对应情境','activityId',{choices:[['','本课时全部内容'],...activities.map(a=>[a.id,a.title])],required:undefined,value:activityId??''}),
       field('问题概述','title',{maxlength:'120',placeholder:'例如：这个提问不能推进活动'}),words('如何复现？期望发生什么？','reproduction'),check('以上说明不包含学生姓名、原话或录音。','privacyConfirmed')
-    ],async data=>{const result=await api(base(),{method:'POST',body:send({publicationId,activityId:data.activityId||null,category:data.category,title:data.title,reproduction:data.reproduction,privacyConfirmed:data.privacyConfirmed==='yes'})});location.assign(route(result.id));}));
+    ],async data=>{const result=await api(base(),{method:'POST',body:send({publicationId,activityId:data.activityId||null,category:data.category,title:data.title,reproduction:data.reproduction,privacyConfirmed:data.privacyConfirmed==='yes'})});navigateWorkspace(route(result.id));}));
   }
   async function view(main){
-    const id=new URLSearchParams(location.search).get('issue');document.title='课程问题 · 开口小伙伴';
+    const id=new URLSearchParams(workspacePage().query).get('issue');document.title='课程问题 · 开口小伙伴';
     main.append(heading('教学内容','课程问题','跟进课程问题的处理、修订和实际核对结果。'));
     if(id)return detail(main,id);
     const data=await api(base()),list=section('问题与处理结果',p(area()==='platform'?'这里接收公共课程问题。机构私有课的问题由所属机构处理。':'这里显示本机构提交的问题和本机构接收的待处理问题。公共课交平台，私有课留在本机构。','form-note'));
@@ -35,10 +35,10 @@ export function createIssueViews(ui){
     const act=async(action,body={})=>{await api(`${url}/${action}`,{method:'POST',body:send({version:d.version,...body})});await render();notice('处理进度已保存。');};
     const edit=(label,action,description,extra=[])=>disclosure(label,description?p(description):null,form(label,[words('具体检查或处理说明'),...extra],async data=>act(action,{note:data.note})));
     main.append(el('a',{href:route()},'← 课程问题'),section(d.title,p(states[d.state],'step-note'),p(`${d.courseTitle} · 修订 ${d.courseRevision} · ${d.activityTitle} · ${categories[d.category]}`),
-      p(d.recipient==='platform'?'接收范围：平台内容队列。此问题未自动开放本机构的学生记录。':'接收范围：本机构内容负责人。'),p(d.reproduction),el('a',{href:`${location.pathname}?view=published&publication=${d.publicationId}`},'查看原发布版本')));
+      p(d.recipient==='platform'?'接收范围：平台内容队列。此问题未自动开放本机构的学生记录。':'接收范围：本机构内容负责人。'),p(d.reproduction),el('a',{href:`${workspacePage().area}?view=published&publication=${d.publicationId}`},'查看原发布版本')));
     if(d.needsEvidence&&cap.respond)main.append(p('负责人需要更多复现说明，请在下方补充；不要发送学生原话或录音。','step-note'));
     if(d.resolutionNote){const result=section('处理说明',p(d.resolutionNote),p(d.impact,'form-note'));
-      if(d.replacement)result.append(p(`关联修订版：${d.replacement.title} · 修订 ${d.replacement.revision}${d.replacement.assignable?' · 可布置':' · 暂不可新使用'}`),el('a',{href:`${location.pathname}?view=published&publication=${d.replacement.id}`},'查看修订后的课程'));
+      if(d.replacement)result.append(p(`关联修订版：${d.replacement.title} · 修订 ${d.replacement.revision}${d.replacement.assignable?' · 可布置':' · 暂不可新使用'}`),el('a',{href:`${workspacePage().area}?view=published&publication=${d.replacement.id}`},'查看修订后的课程'));
       main.append(result);
     }
     if(!cap.writable)main.append(p('机构服务暂不可用，问题和处理记录仍已保留。','step-note'));
@@ -50,14 +50,14 @@ export function createIssueViews(ui){
     if(cap.writable&&cap.handle&&d.claimedByMe&&d.state==='in_progress'){
       main.append(edit('请提交者补充说明','requestEvidence','说明需要补充哪些操作步骤，不要求上传学生原话或录音。'));
       if(cap.revise){
-        main.append(...[disclosure('准备本课修订',p('关联本课的新修订草稿，修改后仍需预演、审核和发布。'),button('创建或打开关联修订',async()=>{const result=await api(`${url}/revision`,{method:'POST',body:send({version:d.version,confirmed:true})});location.assign(`${location.pathname}?view=authoring&draft=${result.draftId}&issue=${id}`);})),
-          d.revisionDraftId?el('a',{href:`${location.pathname}?view=authoring&draft=${d.revisionDraftId}&issue=${id}`},'继续审阅关联草稿'):null,
-          d.revisionJobId?el('a',{href:`${location.pathname}?view=authoring&job=${d.revisionJobId}&issue=${id}`},'查看新来源制作进度'):null].filter(Boolean));
+        main.append(...[disclosure('准备本课修订',p('关联本课的新修订草稿，修改后仍需预演、审核和发布。'),button('创建或打开关联修订',async()=>{const result=await api(`${url}/revision`,{method:'POST',body:send({version:d.version,confirmed:true})});navigateWorkspace(`${workspacePage().area}?view=authoring&draft=${result.draftId}&issue=${id}`);})),
+          d.revisionDraftId?el('a',{href:`${workspacePage().area}?view=authoring&draft=${d.revisionDraftId}&issue=${id}`},'继续审阅关联草稿'):null,
+          d.revisionJobId?el('a',{href:`${workspacePage().area}?view=authoring&job=${d.revisionJobId}&issue=${id}`},'查看新来源制作进度'):null].filter(Boolean));
         const selections=await api(content().replace(/content$/u,'materials/selections'));
         const choices=selections.filter(s=>s.state==='active').map(s=>[s.id,`${s.title} · 修订 ${s.revision} · 第 ${s.pages.join('、')} 页`]);
         if(choices.length)main.append(disclosure('改用新来源重新制作',p('新来源会生成关联课程草稿，不复制已撤销材料的旧方案。原课程和原任务保留，制作后仍需预演、审核和发布。'),form('使用新来源制作',[
           field('选用新材料','selectionId',{choices}),words('这次修订希望解决什么？','instructions'),check('已核对来源和制作要求，确认发起新的制作作业。')
-        ],async data=>{const result=await api(`${url}/revision`,{method:'POST',body:send({version:d.version,selectionId:data.selectionId,instructions:data.instructions,confirmed:data.confirmed==='yes'})});location.assign(`${location.pathname}?view=authoring&job=${result.jobId}&issue=${id}`);})));else main.append(p('需要换来源时，请先在课件材料中选用有效页面，再回到这里制作。','form-note'));
+        ],async data=>{const result=await api(`${url}/revision`,{method:'POST',body:send({version:d.version,selectionId:data.selectionId,instructions:data.instructions,confirmed:data.confirmed==='yes'})});navigateWorkspace(`${workspacePage().area}?view=authoring&job=${result.jobId}&issue=${id}`);})));else main.append(p('需要换来源时，请先在课件材料中选用有效页面，再回到这里制作。','form-note'));
       }else main.append(p('准备修订须有编课权限。请联系内容管理者安排编写者或接手此问题。','form-note'));
       const releases=(await api(`${content()}/publications`)).items.filter(p=>p.id!==d.publicationId&&(p.draftId===d.revisionDraftId||p.draftId===undefined)&&p.state==='active');
       const verification=disclosure('提交处理结果供核对',form('提交待核对结果',[

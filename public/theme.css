@@ -118,7 +118,6 @@ input,select,textarea { color: var(--text); background: var(--surface); border-c
 .partner-label { color: var(--green); }
 .partner-text,.default-scene .partner-text { color: var(--text); font-weight: 500; }
 .practice-controls>.record-primary { background: var(--green); color: white; font-weight: 500; box-shadow: var(--shadow-action); }
-.practice-assistance>.replay-partner,.practice-assistance>.help-fold { background: var(--surface); border-color: var(--line); }
 .preview-note { background: var(--surface-soft); color: var(--muted); }
 .practice-feedback .feedback-card { background: var(--surface); border-color: var(--line); }
 .authoring-simulation { background: var(--page-bg); }

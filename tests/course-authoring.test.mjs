@@ -6,7 +6,7 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { accountFixture } from './helpers/accounts.mjs';
 import { createContentMaterials } from '../server/content-materials.mjs';
-import { createAuthoringModels } from '../server/authoring-models.mjs';
+import {createFixtureModels as createAuthoringModels} from './helpers/model-certification.mjs';
 import { createCourseAuthoring } from '../server/course-authoring.mjs';
 import { validateProposal } from '../server/authoring-contract.mjs';
 import { callAuthoringModel } from '../server/authoring-provider.mjs';
@@ -48,7 +48,7 @@ test('I8a2 durable private course making, pinned configurations, localized revis
     connection=await models.save(f.platform.id,{name:'Fixture connection',protocol:'openai-compatible',baseURL:'https://example.com/v1',model:'fixture',vision:false,envRef:'SPEAKING_TEXT_API_KEY'});assert.equal(calls,0);
     assert.doesNotMatch(JSON.stringify(await models.list(f.platform.id)),/fixture-environment-key|digest|encrypted.*data/);
     await fail(models.activate(f.platform.id,connection.id,'generate'),'AUTHORING_VALIDATION_REQUIRED');
-    for(const use of ['understand','generate','review']){const validator=data=>assert.ok(data),request={confirmed:true,requestId:randomUUID()},sample={input:{sources:[{id:'page-1',kind:'self-authored'}]}};const validated=await models.validate(f.platform.id,connection.id,use,request,sample,validator);const repeated=await models.validate(f.platform.id,connection.id,use,request,sample,validator);assert.deepEqual(repeated,validated);await models.activate(f.platform.id,connection.id,use);}
+    for(const use of ['understand','generate','review']){const validator=data=>assert.ok(data),request={confirmed:true,requestId:randomUUID()},sample={input:{sources:[{id:'page-1',kind:'self-authored'}]}};const validated=await models.certifyFixture(f.platform.id,connection.id,use,request,sample,validator);const repeated=await models.certifyFixture(f.platform.id,connection.id,use,request,sample,validator);assert.deepEqual(repeated,validated);await models.activate(f.platform.id,connection.id,use);}
     const p=(await models.list(f.platform.id)).policy;await models.updatePolicy(f.platform.id,{version:p.version,enabled:true,defaultTokenBudget:500000});assert.equal(calls,3);
   });
   await t.test('material selection and private tenant isolation; duplicate request only one job',async()=>{
@@ -184,7 +184,7 @@ test('I8a2 unknown/cancellation recovery, immutable stage model binding, image c
     if(mode==='invalid')return{data:{not:'a proposal'},tokens:{input:100,output:200}};
     return{data:args.purpose==='understand'?understanding:args.purpose==='generate'?syntheticProposal(args.input.sources):review,tokens:{input:100,output:200}};};
   const models=createAuthoringModels(db,{secret:f.secret,env:{},invoke}),one=createCourseAuthoring(db,{courseFormat:'task-package-v2',materials,models,previewOptions:previewRuntimeOptions(),autoRun:false}),two=createCourseAuthoring(db,{courseFormat:'task-package-v2',materials,models,previewOptions:previewRuntimeOptions(),autoRun:false});t.after(()=>one.close());t.after(()=>two.close());
-  async function config(name){const c=await models.save(f.platform.id,{name,protocol:'openai-compatible',baseURL:'https://example.com',model:'fixture',vision:false,apiKey:'fixture-encrypted-key'});for(const use of ['understand','generate','review']){await models.validate(f.platform.id,c.id,use,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await models.activate(f.platform.id,c.id,use);}return c;}
+  async function config(name){const c=await models.save(f.platform.id,{name,protocol:'openai-compatible',baseURL:'https://example.com',model:'fixture',vision:false,apiKey:'fixture-encrypted-key'});for(const use of ['understand','generate','review']){await models.certifyFixture(f.platform.id,c.id,use,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await models.activate(f.platform.id,c.id,use);}return c;}
   const c1=await config('first-model'),policy=(await models.list(f.platform.id)).policy;await models.updatePolicy(f.platform.id,{version:policy.version,enabled:true,defaultTokenBudget:500000});
   const source=await materials.create(f.owner.id,f.alpha.id,{requestId:randomUUID(),title:'Fixture',kind:'text',text:'The robot is drawing.',files:[],usageNote:'Self authored',allowAdapt:true,allowDownload:false}),selection=await materials.select(f.owner.id,f.alpha.id,source.id,{requestId:randomUUID(),revision:1,pages:[1]});
   const start=()=>one.create(f.owner.id,f.alpha.id,{requestId:randomUUID(),selectionId:selection.id});

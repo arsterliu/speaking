@@ -1,4 +1,4 @@
-import {workspaceLocation as location} from './workspace-routes.js';
+import {workspacePage} from './workspace-routes.js';
 import { courseCounts, courseStatus, courseAction } from './workspace-course-state.js';
 
 // Material reuse must not merge independently owned curricula or lessons.
@@ -39,7 +39,7 @@ export function createPublicationPreparation(ui,info,{refresh}={}){
   return section(info.scope==='platform_shared'?'发布范围：公共课程':'发布范围：本机构课程',
     p(publicationMaterialMessage(info),info.ready?'form-note':'step-note'),
     p('提交审核前统一核对引用用途、配图和预演；审核通过后单独确认发布。','form-note'),
-    el('div',{class:'actions'},!info.ready&&info.code==='source_unavailable'&&info.canManageMaterial?el('a',{class:'button-link secondary',href:`${location.pathname}?view=materials&material=${info.materialId}`},'处理材料状态'):null,refresh?button('重新检查发布准备',refresh,'secondary'):null));
+    el('div',{class:'actions'},!info.ready&&info.code==='source_unavailable'&&info.canManageMaterial?el('a',{class:'button-link secondary',href:`${workspacePage().area}?view=materials&material=${info.materialId}`},'处理材料状态'):null,refresh?button('重新检查发布准备',refresh,'secondary'):null));
 }
 
 export function createCurriculumLessons(ui,{plan,route,state,onBatch,onChange,details}){

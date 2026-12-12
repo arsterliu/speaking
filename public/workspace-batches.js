@@ -1,4 +1,4 @@
-import {workspaceLocation as location,replaceWorkspaceState} from './workspace-routes.js';
+import {workspacePage,navigateWorkspace,replaceWorkspaceState} from './workspace-routes.js';
 import { courseStatus, courseCounts, courseAction, attentionStatuses } from './workspace-course-state.js';
 import { createTokenBudgetPanel,budgetRecoveryMessage } from './workspace-token-budget.js';
 import { createDesignHelpers } from './workspace-design.js';
@@ -30,32 +30,34 @@ export function createPlanActionSender(api){
 export function createBatchViews(ui){
   const budgetPanel=createTokenBudgetPanel(ui);
   const {el,p,button,field,form,section,heading,api,current,render,notice,dateText}=ui,{disclosure,confirmAction,actionPanel}=createDesignHelpers({el,p});let dirty=false,poll,generation=0;
-  const prefix=()=>location.pathname==='/admin'?'/api/platform':`/api/${location.pathname==='/org'?'org':'teach'}/${current().tenant.id}`;
-  const guidance=()=>authoringGuidance(location.pathname==='/admin'?'platform':location.pathname==='/org'?'org':'teach',current());
-  const base=()=>`${prefix()}/authoring-batches`,route=extra=>`${location.pathname}?view=authoring${extra??''}`;
+  const prefix=()=>workspacePage().area==='/admin'?'/api/platform':`/api/${workspacePage().area==='/org'?'org':'teach'}/${current().tenant.id}`;
+  const guidance=()=>authoringGuidance(workspacePage().area==='/admin'?'platform':workspacePage().area==='/org'?'org':'teach',current());
+  const base=()=>`${prefix()}/authoring-batches`,route=extra=>`${workspacePage().area}?view=authoring${extra??''}`;
   const bind=()=>{let old,id;return body=>{const s=JSON.stringify(body);if(old!==s){old=s;id=crypto.randomUUID();}return{...body,requestId:id};};};
   const words=(label,name,max=2000)=>{const id=crypto.randomUUID();return el('div',{class:'form-field'},el('label',{for:id},label),el('textarea',{id,name,rows:'3',maxlength:String(max),required:''}));};
   const check=(label,name)=>el('label',{class:'check-field'},el('input',{type:'checkbox',name}),label);
   const watch=node=>{node.addEventListener('input',()=>dirty=true);return node;};
   window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
   function clear(){dirty=false;generation++;clearInterval(poll);poll=null;}
-  const go=url=>{dirty=false;location.assign(url);};
+  const go=url=>{dirty=false;navigateWorkspace(url);};
   async function refresh(){if(dirty&&!await confirmAction('放弃未提交的输入？','进度已保存在服务器；本页尚未提交的选择和意见会丢弃。','刷新进度'))return;dirty=false;await render();}
   function pages(value,max){if(!value.trim())return undefined;const result=new Set();for(const x of value.replaceAll('，',',').split(',')){const m=/^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/u.exec(x);if(!m)throw Error('请填写页码，例如1-6, 9。');const a=Number(m[1]),b=Number(m[2]??m[1]);if(a<1||b<a||b>max)throw Error(`页码应在1—${max}之间。`);for(let n=a;n<=b;n++)result.add(n);}return [...result].sort((a,b)=>a-b);}
   function modelNotice(state){if(!state)return[];const names={understand:'材料理解',generate:'课程生成',review:'内容复核'},items=[];
     if(!state.enabled)items.push(p(`课程制作尚未开放。${guidance().modelSetup}`,'step-note'));
     if(state.missing.length)items.push(p(`尚未测试并启用：${state.missing.map(x=>names[x]).join('、')}。仅保存模型配置还不能使用。`,'step-note'));
-    if(!state.currentAvailable&&location.pathname==='/admin')items.push(el('a',{href:'/admin?view=models'},'检查课程制作设置与模型服务'));
+    if(!state.currentAvailable&&workspacePage().area==='/admin')items.push(el('a',{href:'/admin?view=models'},'检查课程制作设置与模型服务'));
     return items;
   }
   async function start(main,materialId){
     const mark=generation,url=`${prefix()}/materials/${materialId}`;let s=await api(url),state=courseMaterialState(s),reading=false,setup,updateRange=()=>{},confirmation,confirmedRequest,starting=false;
     if(generation!==mark)return;
-    const preparation=s.preparation?.status==='awaiting_pages'?s.preparation:null,requestedPreparation=new URLSearchParams(location.search).get('preparation');
+    const preparation=s.preparation?.status==='awaiting_pages'?s.preparation:null,requestedPreparation=new URLSearchParams(workspacePage().query).get('preparation');
     document.title='设置课程 · 开口小伙伴';
-    main.append(heading('新建课程','设置课程','填写课程名称、分析范围和教学要求，确认后开始分析并生成课时建议。'),el('a',{href:`${location.pathname}?view=materials&intent=create-course`},'← 重新选择材料'));
+    const setupHeading=heading('新建课程 · 第 2 步，共 3 步','设置课程','填写课程名称、分析范围和教学要求。');
+    const stepLabel=setupHeading.querySelector('.eyebrow');
+    main.append(el('a',{href:`${workspacePage().area}?view=materials&intent=create-course`},'← 重新选择材料'),setupHeading);
     const materialTitle=el('strong',{},s.title),metadata=p('','form-note'),status=p(state.message,'form-note'),reason=p('','form-note');status.setAttribute('role','status');
-    const manage=el('a',{href:`${location.pathname}?view=materials&material=${materialId}`},s.canEdit?'前往材料管理':'查看材料详情');
+    const manage=el('a',{href:`${workspacePage().area}?view=materials&material=${materialId}`},s.canEdit?'前往材料管理':'查看材料详情');
     const updateButton=button('更新材料状态',()=>updateMaterial());
     const sourceActions=el('div',{class:'actions'},manage,updateButton),sourceSummary=el('div',{class:'course-material-summary'},materialTitle,metadata,status,reason,sourceActions);main.append(sourceSummary);
     const preview=createCourseMaterialPreview(ui,s,{url,isCurrent:()=>generation===mark});
@@ -101,13 +103,19 @@ export function createBatchViews(ui){
       confirmedRequest=send({materialId,title:data.title.trim(),revision:s.revision,pages:range.ready,ageNotes:data.ageNotes,abilityNotes:data.abilityNotes,goal:data.goal,minutes:Number(data.minutes),artSettings,confirmedTokenBudget:config.analysisTokenBudget,...(preparation?{preparationId:preparation.id}:{})});
       const heading=el('h2',{tabindex:'-1'},'核对本次分析'),details=el('dl',{class:'analysis-summary'});
       for(const [label,value]of [['课程名称',confirmedRequest.title],['引用材料',`${s.title} · 修订 ${s.revision}`],['实际分析',`${range.ready.length} 页 · 第 ${compactPageRange(range.ready)} 页`],['本次分析预算',`${config.analysisTokenBudget.toLocaleString('zh-CN')} token`],['教学要求',[data.ageNotes,data.abilityNotes,data.goal,`每课时约 ${data.minutes} 分钟`].filter(Boolean).join(' · ')],['课时配图','手动点击生成时使用图片服务额度，生成后仍需确认采用']])details.append(el('dt',{},label),el('dd',{},value));
-      const back=button('返回修改',()=>{confirmation.hidden=true;setup.hidden=false;setup.querySelector('[name=title]')?.focus();},'secondary');
+      const back=button('返回修改',()=>{
+        confirmation.hidden=true;setup.hidden=false;
+        if(stepLabel)stepLabel.textContent='新建课程 · 第 2 步，共 3 步';
+        setup.querySelector('[name=title]')?.focus();
+      },'secondary');
       const confirmForm=form('确认并开始分析',[p('确认后仅分析材料并生成课时规划；课时内容将在后续选定批次后制作。','form-note')],async()=>{
         if(starting||generation!==mark)return;starting=true;back.disabled=true;
         try{const result=await api(`${base()}/plans`,{method:'POST',body:confirmedRequest});if(generation===mark)go(route(`&batchPlan=${result.id}`));}
         finally{starting=false;back.disabled=false;}
       },{canSubmit:()=>!starting&&generation===mark});
-      confirmation.replaceChildren(heading,details,...(range.omitted.length?[p(`本次不分析第 ${compactPageRange(range.omitted)} 页：这些页已排除、尚未就绪或文字候选待核对。`,'step-note')]:[]),p('分析预算是用量上限，不是费用估算或本次必然消耗量。后续每个课时的制作预算独立计算，学生练习额度也单独记录。','form-note'),back,confirmForm);setup.hidden=true;confirmation.hidden=false;dirty=true;heading.focus();
+      confirmation.replaceChildren(heading,details,...(range.omitted.length?[p(`本次不分析第 ${compactPageRange(range.omitted)} 页：这些页已排除、尚未就绪或文字候选待核对。`,'step-note')]:[]),p('分析预算是用量上限，不是费用估算或本次必然消耗量。后续每个课时的制作预算独立计算，学生练习额度也单独记录。','form-note'),confirmForm,back);
+      if(stepLabel)stepLabel.textContent='新建课程 · 第 3 步，共 3 步';
+      setup.hidden=true;confirmation.hidden=false;dirty=true;heading.focus();
     },{canSubmit:()=>state.ready&&!reading}));
     const artFields=createCurriculumArtFields(ui,{}, {creating:true});setup.insertBefore(artFields.root,setup.querySelector('button[type=submit]'));setup.artFields=artFields;
     confirmation=el('section',{class:'section analysis-confirmation',hidden:''});main.append(setup,confirmation);paintMaterial();
@@ -116,16 +124,16 @@ export function createBatchViews(ui){
   function lesson(l){return el('article',{class:'member'},el('h3',{},l.title),l.unit?p(l.unit,'eyebrow'):null,p(`第 ${l.pages.join('、')} 页`,'form-note'),el('ul',{},...l.goals.map(g=>el('li',{},g))),l.reuseNote?p(`共用材料：${l.reuseNote}`,'form-note'):null,!l.dialogueSuitable?p(`暂不制作对话：${l.reason}`,'step-note'):null,...l.questions.map(q=>p(`待确认：${q}`,'step-note')));}
   async function planView(main,id){
     const mark=generation;let d=await api(`${base()}/plans/${id}`),loading=false,lastResult='',lastBudget='',lastBatches='';
-    const query=new URLSearchParams(location.search),viewState={page:query.get('settings')==='images'?'settings':query.get('overview')??'lessons',filter:query.get('lessonStatus')??(location.hash?.startsWith('#lesson-')?'all':null),batch:false};
+    const query=new URLSearchParams(workspacePage().query),viewState={page:query.get('settings')==='images'?'settings':query.get('overview')??'lessons',filter:query.get('lessonStatus')??(location.hash?.startsWith('#lesson-')?'all':null),batch:false};
     const panels={lessons:el('div',{class:'curriculum-panel'}),records:el('div',{class:'curriculum-panel'}),settings:el('div',{class:'curriculum-panel'})};
     const tabs=el('div',{class:'curriculum-tabs',role:'group','aria-label':'课程页面'}),buttons=[];
-    function saveView(){if(!window.history?.replaceState)return;const params=new URLSearchParams(location.search);params.set('overview',viewState.page);if(viewState.filter)params.set('lessonStatus',viewState.filter);replaceWorkspaceState(null,'',`${location.pathname}?${params}${location.hash??''}`);}
+    function saveView(){if(!window.history?.replaceState)return;const params=new URLSearchParams(workspacePage().query);params.set('overview',viewState.page);if(viewState.filter)params.set('lessonStatus',viewState.filter);replaceWorkspaceState(null,'',`${workspacePage().area}?${params}${location.hash??''}`);}
     function showPage(page){viewState.page=panels[page]?page:'lessons';for(const [key,panel]of Object.entries(panels))panel.hidden=key!==viewState.page;for(const [key,control]of buttons)control.setAttribute('aria-pressed',String(key===viewState.page));saveView();}
     for(const [key,label]of [['lessons','课时'],['records','制作记录'],['settings','课程设置']]){const control=el('button',{type:'button',class:'secondary',onclick:()=>showPage(key)},label);buttons.push([key,control]);tabs.append(control);}
-    const sourceRevision=p('','form-note');
+    const sourceRevision=p('','form-note'),analysisProgress=el('div',{class:'curriculum-analysis-progress',hidden:''});
     document.title=`${d.title} · 课程课时`;
-    main.append(el('a',{href:route()},'← 返回课程管理'),heading('课程详情',d.title,'先处理已开始的课时；需要制作新课时时，再进入批量制作。'),tabs,...Object.values(panels));
-    panels.settings.append(section('关联材料',sourceRevision,d.source.bookTitle?p(d.source.bookTitle):null,el('a',{href:`${location.pathname}?view=materials&material=${d.source.materialId}`},'查看课程材料'),d.sourceChanged?p('来源已有新修订，本方案保留原选用版本供核对。','step-note'):null,...d.source.unready.map(x=>p(`第 ${x.page} 页：${x.reason}，尚未纳入本次理解。`,'form-note'))));
+    main.append(el('a',{href:route()},'← 返回课程管理'),heading('课程详情',d.title,d.proposal?'查看课时、制作记录和课程设置。':'完成材料分析后，可核对课时建议。'),analysisProgress,tabs,...Object.values(panels));
+    panels.settings.append(section('关联材料',sourceRevision,d.source.bookTitle?p(d.source.bookTitle):null,el('a',{href:`${workspacePage().area}?view=materials&material=${d.source.materialId}`},'查看课程材料'),d.sourceChanged?p('来源已有新修订，本方案保留原选用版本供核对。','step-note'):null,...d.source.unready.map(x=>p(`第 ${x.page} 页：${x.reason}，尚未纳入本次理解。`,'form-note'))));
 
     panels.records.append(el('a',{class:'button-link secondary',href:route(`&curriculum=${d.curriculumId??id}&section=production`)},'课程制作信息与预算'));
     const settingsHost=el('div',{class:'curriculum-settings'}),publicationHost=el('div',{class:'curriculum-publication-preparation'}),publicationNotice=el('div',{class:'curriculum-process-notice'}),planSettings=el('div',{}),batchHost=el('div',{class:'course-batches'});panels.settings.append(publicationHost,settingsHost,planSettings);panels.lessons.append(publicationNotice);panels.records.append(batchHost);let lastArtSettings='',settingsOpened=false;
@@ -138,7 +146,7 @@ export function createBatchViews(ui){
       }));
       const launcher=d.writable&&d.sourceAvailable?actionPanel({label:'课程图片设置',title:'课程图片设置',description:'整门课程统一设置，所有课时继承。审核中和已发布版本保留原设置。',content:editor}):null;
       settingsHost.replaceChildren(el('article',{class:'config-summary'},el('div',{},el('h2',{},'课程设置'),summary),launcher));
-      if(launcher&&!settingsOpened&&new URLSearchParams(location.search).get('settings')==='images'){settingsOpened=true;launcher.querySelector('button')?.click();}
+      if(launcher&&!settingsOpened&&new URLSearchParams(workspacePage().query).get('settings')==='images'){settingsOpened=true;launcher.querySelector('button')?.click();}
     }
     const budgetHost=el('div',{}),results=el('div',{}),newResult=button('查看更新后的课时建议',revealResult,'secondary');newResult.hidden=true;
     async function revealResult(){
@@ -151,9 +159,9 @@ export function createBatchViews(ui){
       target?.scrollIntoView?.({block:'start'});target?.focus?.({preventScroll:true});
     }
     const sendAction=createPlanActionSender(api);
-    const progress=createPlanProgress(ui,{refresh:()=>refreshProgress(),showResult:revealResult,actions:plan=>{
+    const progress=createPlanProgress(ui,{refresh:()=>refreshProgress(),showResult:revealResult,expandHistory:false,actions:plan=>{
       const job=plan.jobs[0],items=[],waiting=planWaitingState(plan);
-      if(waiting?.needsModelSetup&&location.pathname==='/admin')items.push(el('a',{href:'/admin?view=models'},'检查模型服务与课程制作开关'));
+      if(waiting?.needsModelSetup&&workspacePage().area==='/admin')items.push(el('a',{href:'/admin?view=models'},'检查模型服务与课程制作开关'));
       if(!plan.writable||!plan.sourceAvailable)return items;
       if(['queued','running'].includes(job.status))items.push(button('停止拆课',async()=>{
         if(!await confirmAction('停止这次拆课？','已完成片段保留，已发请求结果可能未知。','停止拆课'))return;
@@ -188,10 +196,17 @@ export function createBatchViews(ui){
       publicationHost.replaceChildren(...[createPublicationPreparation(ui,d.publicationReadiness,{refresh:refreshProgress})].filter(Boolean));
       publicationNotice.replaceChildren(...(d.publicationReadiness&&!d.publicationReadiness.ready?[el('div',{class:'curriculum-publication-notice'},p('发布准备：引用材料范围尚需处理，可继续制作课时。','form-note'),el('button',{type:'button',class:'secondary small',onclick:()=>showPage('settings')},'查看发布准备'))]:[]));
       paintArtSettings();paintBatches();
-      if(!d.sourceAvailable){results.replaceChildren(p(`来源暂不可用，已有课时与制作记录仍可查看。${guidance().source}`));planSettings.replaceChildren();renderPlanResult(results,id,{...d,writable:false,canCreateBatch:false},refreshProgress,{settings:planSettings,state:viewState,onChange:saveView});progress.root.hidden=true;budgetHost.hidden=true;newResult.hidden=true;clearInterval(poll);return;}
-      const needsProgress=!d.proposal||['queued','running','failed','waiting_service','needs_input','interrupted','unknown'].includes(d.jobs[0]?.status)||d.productionHistory?.some(b=>['working','needs_attention','saved'].includes(b.status));
-      processNotice.replaceChildren(...(needsProgress?[p(!d.proposal?'课时规划尚未完成，请查看分析进度并继续。':'课程有制作中或待处理任务，可查看制作记录。','step-note'),el('button',{type:'button',class:'secondary',onclick:()=>showPage('records')},'查看制作记录与恢复操作')]:[]));
-      progress.root.hidden=false;budgetHost.hidden=false;progress.update(d);paintResult();processDetails.open=!d.proposal||['queued','running','failed','waiting_service','needs_input','interrupted','unknown'].includes(d.jobs[0]?.status);
+      if(!d.sourceAvailable){results.replaceChildren(p(`来源暂不可用，已有课时与制作记录仍可查看。${guidance().source}`));planSettings.replaceChildren();renderPlanResult(results,id,{...d,writable:false,canCreateBatch:false},refreshProgress,{settings:planSettings,state:viewState,onChange:saveView});analysisProgress.hidden=true;progress.root.hidden=true;budgetHost.hidden=true;newResult.hidden=true;clearInterval(poll);return;}
+      const job=d.jobs[0],showAnalysis=job&&(!d.proposal||['queued','running','failed','waiting_service','needs_input','interrupted','unknown'].includes(job.status));
+      if(showAnalysis&&!analysisProgress.contains(progress.root)){
+        analysisProgress.append(progress.root);
+        processDetails.querySelector('summary').textContent='材料分析预算';
+      }
+      // Keep the same status region in place as a running job is completed.
+      analysisProgress.hidden=!analysisProgress.contains(progress.root);
+      const pendingBatch=d.productionHistory?.some(b=>['working','needs_attention','saved'].includes(b.status));
+      processNotice.replaceChildren(...(pendingBatch?[p('课程有制作中或待处理的课时批次。','step-note'),el('button',{type:'button',class:'secondary',onclick:()=>showPage('records')},'查看课时批次')]:[]));
+      progress.root.hidden=!job;budgetHost.hidden=false;progress.update(d);paintResult();
       const key=JSON.stringify(d.budget);
       if(key!==lastBudget&&!dirty&&!budgetHost.contains?.(document.activeElement)){
         budgetHost.replaceChildren(watch(budgetPanel(d.budget,{url:`${base()}/plans/${id}/budget`,canManage:d.canManageBudget&&d.writable,title:'拆课分析 token 预算'})??el('div',{})));lastBudget=key;
@@ -310,7 +325,7 @@ export function createBatchViews(ui){
       const lessonIds=boxes.filter((x,i)=>eligible[i]&&x.checked).map(x=>x.value);
       if(!lessonIds.length)throw Error('请先选择至少一个可制作课时。');
       if(lessonIds.length>d.maxCourses)throw Error(`每批最多选择${d.maxCourses}课。`);
-      const result=await api(`${base()}/plans/${id}/batches`,{method:'POST',body:send({revision:d.revision,lessonIds,goal:data.goal,regenerateConfirmed:false})});go(route(`&batchPlan=${id}`));
+      const result=await api(`${base()}/plans/${id}/batches`,{method:'POST',body:send({revision:d.revision,lessonIds,goal:data.goal})});go(route(`&batchPlan=${id}`));
     },{canSubmit:()=>count()>0});
     submit=generate.querySelector('button[type=submit]');submit.remove();
     const error=generate.querySelector('.error');error?.remove();
@@ -335,6 +350,6 @@ export function createBatchViews(ui){
     }
     await update();
   }
-  async function view(main){document.title='课程建议与制作 · 开口小伙伴';const q=new URLSearchParams(location.search);if(q.get('batchStart'))await start(main,q.get('batchStart'));else if(q.get('batchPlan'))await planView(main,q.get('batchPlan'));else await batchView(main,q.get('batch'));}
+  async function view(main){document.title='课程建议与制作 · 开口小伙伴';const q=new URLSearchParams(workspacePage().query);if(q.get('batchStart'))await start(main,q.get('batchStart'));else if(q.get('batchPlan'))await planView(main,q.get('batchPlan'));else await batchView(main,q.get('batch'));}
   return{view,plan:planView,clear};
 }

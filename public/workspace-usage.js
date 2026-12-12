@@ -1,4 +1,4 @@
-import {workspaceLocation as location} from './workspace-routes.js';
+import {workspacePage,navigateWorkspace} from './workspace-routes.js';
 import { createDesignHelpers } from './workspace-design.js';
 export function createUsageViews({el,p,field,form,section,heading,api,render,notice,dateText}) {
   const {disclosure,searchableList,actionPanel}=createDesignHelpers({el,p});
@@ -10,11 +10,11 @@ export function createUsageViews({el,p,field,form,section,heading,api,render,not
     field('周期状态','enabled',{choices:period?.enabled===false?[['false','停用'],['true','启用']]:[['true','启用'],['false','停用']]})];
   return {async platform(main) {
     document.title='服务额度与账单 · 开口小伙伴';
-    const tenants=await api('/api/platform/tenants'),selected=new URLSearchParams(location.search).get('tenant'),tenant=tenants.find(t=>t.id===selected)??tenants[0];
+    const tenants=await api('/api/platform/tenants'),selected=new URLSearchParams(workspacePage().query).get('tenant'),tenant=tenants.find(t=>t.id===selected)??tenants[0];
     main.append(heading('平台管理','服务额度与账单','服务次数与供应商扣费分别记录。这里的估算和预留均不代表实际账单。'),el('a',{href:'/admin'},'← 机构与服务'));
     if(!tenant){main.append(p('先开通一家机构，再配置服务周期。'));return;}
     const selector=el('select',{'aria-label':'查看机构'},...tenants.map(t=>el('option',{value:t.id},t.name)));selector.value=tenant.id;
-    selector.addEventListener('change',()=>location.assign(`/admin?view=usage&tenant=${selector.value}`));main.append(el('label',{class:'field'},el('span',{},'机构'),selector));
+    selector.addEventListener('change',()=>navigateWorkspace(`/admin?view=usage&tenant=${selector.value}`));main.append(el('label',{class:'field'},el('span',{},'机构'),selector));
     const base=`/api/platform/tenants/${tenant.id}`,data=await api(`${base}/usage`);
     const save=async(input,period)=>{await api(`${base}/periods`,{method:'PUT',body:{...(period?{id:period.id}:{}),startsAt:period?.startsAt??new Date(input.startsAt).toISOString(),endsAt:period?.endsAt??new Date(input.endsAt).toISOString(),enabled:input.enabled==='true',practiceLimit:Number(input.practiceLimit),assessmentLimit:Number(input.assessmentLimit),callLimit:Number(input.callLimit)}});await render();notice('服务额度已保存。');};
     main.append(el('div',{class:'stats usage-stats'},...[[data.totals.calls,'累计调用'],[data.totals.unreconciled,'待核对调用'],[money(data.totals.knownActualCny),'已核对实扣']].map(([value,label])=>el('div',{class:'stat'},el('strong',{},String(value)),el('span',{},label)))),disclosure('服务次数如何计算',p('开始一场练习占用 1 次；一段录音的发音反馈占用 1 次。失败或中断暂不返还，重复请求不重复占用。'),p('每次模型或评测请求另占 1 次内部调用额度，覆盖识别、对话、语音合成和发音反馈；固定音频播放不计入。')));

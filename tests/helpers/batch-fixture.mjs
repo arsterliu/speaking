@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createContentMaterials } from '../../server/content-materials.mjs';
-import { createAuthoringModels } from '../../server/authoring-models.mjs';
+import {createFixtureModels as createAuthoringModels} from './model-certification.mjs';
 import { createCourseAuthoring } from '../../server/course-authoring.mjs';
 import { createAuthoringBatches } from '../../server/authoring-batches.mjs';
 import { createCoursePublication } from '../../server/course-publication.mjs';
@@ -17,7 +17,7 @@ export async function batchFixture(f,{pages=7,actor=f.owner,tenant=f.alpha.id,sh
     else{data=syntheticProposal(args.input.sources);if(args.input.requirements?.coursePlan)data.title=args.input.requirements.coursePlan.title;}
     return{data,tokens:{input:40,output:30}};
   }}),publication=createCoursePublication(f.database,{enabled:true}),authoring=createCourseAuthoring(f.database,{courseFormat:'task-package-v2',materials,models,publication,autoRun:false,previewOptions}),batches=createAuthoringBatches(f.database,{courseFormat:'task-package-v2',materials,models,authoring,autoRun:false});
-  const c=await models.save(f.platform.id,{name:'Synthetic batch fixture',protocol:'openai-compatible',baseURL:'https://example.com',model:'fixture',vision,apiKey:'fixture-batch-not-a-real-key'});for(const purpose of ['understand','generate','review']){await models.validate(f.platform.id,c.id,purpose,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await models.activate(f.platform.id,c.id,purpose);}
+  const c=await models.save(f.platform.id,{name:'Synthetic batch fixture',protocol:'openai-compatible',baseURL:'https://example.com',model:'fixture',vision,apiKey:'fixture-batch-not-a-real-key'});for(const purpose of ['understand','generate','review']){await models.certifyFixture(f.platform.id,c.id,purpose,{confirmed:true,requestId:randomUUID()},{input:{sources:[{id:'page-1'}]}},()=>{});await models.activate(f.platform.id,c.id,purpose);}
   const policy=(await models.list(f.platform.id)).policy;await models.updatePolicy(f.platform.id,{version:policy.version,enabled:true,defaultTokenBudget:500000});await materials.setAuthor(f.owner.id,f.alpha.id,{membershipId:f.teacherMember.id,enabled:true});
   const bytes=tinyPdf(pages);let source=await materials.create(actor.id,tenant,{requestId:randomUUID(),title:'自编多课材料',kind:'pdf',files:[{name:'lessons.pdf',mimeType:'application/pdf',size:bytes.length}],usageNote:'Self-authored synthetic batch fixture',allowAdapt:true,allowDownload:false});await materials.upload(actor.id,tenant,source.id,source.files[0].id,bytes);
   for(let start=1;start<=pages;start+=20){source=await materials.get(actor.id,tenant,source.id);await materials.start(actor.id,tenant,source.id,{requestId:randomUUID(),version:source.version,pages:Array.from({length:Math.min(20,pages-start+1)},(_,i)=>start+i)});await materials.runNext();}

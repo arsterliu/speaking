@@ -38,7 +38,7 @@ test('a second batch cannot silently restart a lesson that already has unfinishe
   assert.equal((await h.batches.getBatch(actor, tenant, batch.id)).courses[0].status, 'unknown');
   const calls = h.calls.length;
   for (const regenerateConfirmed of [false, true]) {
-    await assert.rejects(h.batches.createBatch(actor, tenant, plan.id, { ...input, requestId: randomUUID(), regenerateConfirmed }), e => e.code === 'BATCH_LESSON_IN_PROGRESS');
+    await assert.rejects(h.batches.createBatch(actor, tenant, plan.id, { ...input, requestId: randomUUID() }), e => e.code === 'BATCH_LESSON_IN_PROGRESS');
   }
   assert.equal(h.calls.length, calls);
   await h.batches.cancelBatch(actor, tenant, batch.id, { requestId: randomUUID(), confirmed: true });

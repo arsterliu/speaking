@@ -60,7 +60,7 @@ npm run db:bootstrap -- platform_admin
 npm start
 ```
 
-当前版本须显式执行到迁移 007；不修改已执行的 001—006。007 新增家长关联表，不改变既有录音授权。`ops:check` 为只读检查，不输出连接地址、密钥或录音；检查缺少必要配置时非零退出，`classroomApproved` 始终为 `false`，工具不会自动批准课堂试用。`NODE_ENV=production` 要求 HTTPS、认证密钥、数据库与期限，数据库或迁移不可用时启动失败。开发模式仍允许只显示“登录尚未启用”。2026-10-13 主应用 `speaking_local` 已先备份再升级 007；独立成人录音验收库未改动，重新运行新版验收服务前须单独备份并升级，不能重置原预算或样本次数。详见 [家庭学习运行记录](GUARDIAN_LINKS.md)。
+当前版本须显式执行到迁移 032，不修改已执行的迁移。032 新增作业录音留存设置和元数据。升级前停止应用并备份。`ops:check` 为只读检查，不输出连接地址、密钥或录音；检查缺少必要配置时非零退出，`classroomApproved` 始终为 `false`，工具不会自动批准课堂试用。`NODE_ENV=production` 要求 HTTPS、认证密钥、数据库与期限，数据库或迁移不可用时启动失败。开发模式仍允许只显示“登录尚未启用”。2026-10-13 主应用 `speaking_local` 已先备份再升级 007；独立成人录音验收库未改动，重新运行新版验收服务前须单独备份并升级，不能重置原预算或样本次数。详见 [家庭学习运行记录](GUARDIAN_LINKS.md)。
 
 - `/health/live`：进程可响应，不能证明数据库可用。
 - `/health/ready`：账号已配置且当前数据库连接与迁移版本正常；故障返回 503。匿名只返回布尔值，不披露机构或供应商信息，也不证明语音质量、账单和课堂授权。
@@ -69,6 +69,16 @@ npm start
 应用只监听 `127.0.0.1`。默认忽略转发 IP；`SPEAKING_TRUSTED_PROXY_IPS` 仅接受精确 IP，配置之前须确保该单跳代理覆盖 `X-Real-IP`，并禁止公网直接访问应用端口。应用不使用 `X-Forwarded-Host` 或 `X-Forwarded-Proto` 决定认证来源。否则课堂经代理后可能共用一个 IP 限流计数。
 
 [正式域名代理示例](../deploy/Caddyfile.example) 和 [本机手机 HTTPS 示例](../deploy/Caddyfile.local.example) 保留供后续配置。按用户最新决定，本轮临时 HTTPS 代理已停止，应用来源恢复 `http://127.0.0.1:4173`；证书信任导入被取消，当前用户证书列表核对为零个该项目 CA，未执行防火墙规则创建。HTTPS 部署、证书和安卓手机访问上线时再验收，不绕过证书告警。代理配置依据 [Caddy 反向代理文档](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)。
+
+## 作业录音部署
+
+先应用迁移 032。开发环境把作业原声存到项目的 `data/student-recordings/`，元数据进入 PostgreSQL。生产环境使用专用私有阿里云 OSS 桶。留空全部桶配置时，作业录音留存不可用，实时转写和评测仍可使用。在生产环境设置 `SPEAKING_RECORDINGS_OSS_BUCKET`、`SPEAKING_RECORDINGS_OSS_REGION`（默认 `oss-cn-guangzhou`）、`SPEAKING_RECORDINGS_OSS_ACCESS_KEY_ID` 和 `SPEAKING_RECORDINGS_OSS_ACCESS_KEY_SECRET`。
+
+专用桶设为私有、开启阻止公共访问，创建时保持版本控制关闭。部署时以限于该桶且具备 `oss:PutBucketLifecycle` 权限的 RAM 身份执行 `npm run recordings:configure-oss`。命令在没有生命周期规则时按期限前缀建立规则，发现不匹配的已有规则会停止。应用启动会核对桶 ACL、版本控制和生命周期规则。应用运行凭据在该桶使用 `oss:GetBucketAcl`、`oss:GetBucketVersioning`、`oss:GetBucketLifecycle`，并在 `student-recordings/*` 前缀使用 `oss:PutObject`、`oss:GetObject` 和 `oss:DeleteObject`。
+
+腾讯云广州服务器通过公网 HTTPS 访问广州 OSS，默认使用 `oss-cn-guangzhou.aliyuncs.com`。播放经应用鉴权转发，OSS 向应用服务器回传录音会产生公网下行流量。[阿里云地域和访问端点](https://help.aliyun.com/zh/oss/user-guide/regions-and-endpoints) · [OSS 流量费用](https://help.aliyun.com/zh/oss/traffic-fees)
+
+平台后台的「录音留存」可设置 1～30 天，默认 14 天。新作业勾选「留存作业录音供课后回听」后，使用新版语音授权的学生每次练习会保留最近一段成功提交的语音作答。已有录音按提交时的期限到期。应用每分钟检查过期、撤回和清除的记录，失败约两分钟后重试。OSS 对相应前缀在上传期限加两天后异步清理。学习记录备份只含录音元数据，录音专用桶随业务期限清理。
 
 ## Windows 电脑录音验证
 
@@ -111,7 +121,7 @@ npm run data:prune
 - 保留不含对话与分数的会话标记、机构/学生关联、用量预约和账单记录，维持幂等及账目；不返还已占用额度，不重发旧请求。标记仍含关联标识，不能宣称完全匿名化。
 - 审计只记录操作人或系统来源、机构、会话标识、原因及时间。自动清理只在明确的到期清理事件上允许空操作人。
 - 写入与删除使用同一机构锁。外部结果提交前重新校验会话，清除后的迟到结果不能恢复学习内容；调用结果和账单未知状态仍如实保留。
-- 原始学生录音未持久保存；本机处理与浏览器内存有短时副本，关闭/刷新或下一段表达会清理。机构删除接口不能远程销毁已到达其他设备的内容；客户端下次有效性检查后停止继续使用。
+- 普通练习的原声仅保存在本次处理和页面内存中。开启留存的作业按本页作业录音规则存储和清理。机构删除接口不能远程销毁已到达其他设备的内容；客户端下次有效性检查后停止继续使用。
 
 这是学习内容清除，不是注销账号或整机构销毁。账户、学生档案、授权材料编号、审计、账单的独立保留策略，以及已下载副本和供应商侧数据处理，仍须在实际运行方案中确认。课堂报告按现存记录统计，内容清除可能使历史完成数量下降，页面已说明统计范围。
 
@@ -160,3 +170,5 @@ npm run db:restore-drill -- backups/i6-20261012.dump --confirm-test-restore
 证据：`artifacts/private/i6-full-tests.log`、`artifacts/private/i6-postgres-run-eviAH5/acceptance.log`、`artifacts/private/i6-postgres-run-eviAH5/evidence.json`、`artifacts/browser/i6/retention-confirm.jpg` 与 `retention-mobile.jpg`。EDB 下载文件 SHA256：`80379b2c04d51c30225532e0ae04509899141e9957ed096fe749d7fd9df8f82f`（本地计算，用于复核该文件，不是发行方签名）。
 
 持续使用的应用数据库、认证密钥和 30 天期限已配置，并通过本机登录验证；本轮录音改动后再次验证 HTTP 登录、管理页与退出失效通过。Windows 当前设备基础录音与回放已获用户人工确认。当前机构三个成人样本的真实转写、两次句子评测成功和教师报告一致性已核对；另一次未知结果缺少具体失败诊断，错音/停顿的稳定效果尚未验收。HTTPS 按用户决定顺延上线处理，临时代理已撤回。设备异常场景的逐项真机确认、完整真实对话、课堂并发、课程/授权证据、实际备份周期与删除记录重放仍待验收。既有旧成人评测截图仅作历史观察，不能替代当前机构链路。I6 保持进行中，尚未放行学生试用。
+
+2026-11-18 本机已备份升级至 031：备份 `backups/pre-art-retirement-20261118.dump` 可读取（未做恢复演练）；迁移事务核对 91 张业务表，除删除的三个自动配图字段外内容一致，19 条成功配图任务保留。应用已重启，ready=true，登录页面 HTTP 200。迁移证据见 `output/art-retirement-evidence.json`。
