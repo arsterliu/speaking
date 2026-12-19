@@ -24,7 +24,7 @@ test('I7a 机构核验、家长接受与按关系授权（仅合成账号和内�
   let first;
 
   await t.test('新迁移可重复；机构核验和严格范围是必填，教师、学生与纯平台身份不能关联',async()=>{
-    assert.deepEqual(await migrateDatabase(db),{applied:[],version:32});
+    assert.deepEqual(await migrateDatabase(db),{applied:[],version:35});
     for(const actor of [f.teacher.id,f.student.id])await rejects(create({},actor),'GUARDIAN_MANAGEMENT_REQUIRED');
     await rejects(create({},f.platform.id),'TENANT_NOT_FOUND');
     await rejects(create({confirmed:false}),'GUARDIAN_VERIFICATION_REQUIRED');
@@ -160,6 +160,6 @@ test('I7a 从006增量升级保留既有账号、学生档案与录音授权',as
   assert.deepEqual(await migrateDatabase(db,{directory}),{applied:['007_guardian_links.sql'],version:7});
   assert.equal(await databaseReadiness(db),false);assert.deepEqual(await snapshot(),before);
   assert.deepEqual(await createGuardianLinks(db).listMine(f.student.id),[]);
-  assert.deepEqual(await migrateDatabase(db),{applied:['008_content_materials.sql','009_course_authoring.sql','010_course_publication.sql','011_learning_activities.sql','012_course_issues.sql','013_authoring_batches.sql','014_single_live_course.sql','015_authoring_tokens.sql','016_material_parse_progress.sql','017_material_course_preparation.sql','018_material_scope_review.sql','019_authoring_model_edits.sql','020_authoring_workflow.sql','021_authoring_curricula.sql','022_student_runtime_preview.sql','023_course_art.sql','024_course_art_styles.sql','025_curriculum_art.sql','026_authoring_model_services.sql','027_authoring_recovery.sql','028_course_voice_settings.sql','029_course_material_use.sql','030_account_profiles.sql','031_retire_automatic_art.sql','032_student_recordings.sql'],version:32});
+  assert.deepEqual(await migrateDatabase(db),{applied:['008_content_materials.sql','009_course_authoring.sql','010_course_publication.sql','011_learning_activities.sql','012_course_issues.sql','013_authoring_batches.sql','014_single_live_course.sql','015_authoring_tokens.sql','016_material_parse_progress.sql','017_material_course_preparation.sql','018_material_scope_review.sql','019_authoring_model_edits.sql','020_authoring_workflow.sql','021_authoring_curricula.sql','022_student_runtime_preview.sql','023_course_art.sql','024_course_art_styles.sql','025_curriculum_art.sql','026_authoring_model_services.sql','027_authoring_recovery.sql','028_course_voice_settings.sql','029_course_material_use.sql','030_account_profiles.sql','031_retire_automatic_art.sql','032_student_recordings.sql','033_goal_assignments.sql','034_course_packages.sql','035_course_resources.sql'],version:35});
   assert.equal(await databaseReadiness(db),true);const upgraded=await snapshot();for(const row of upgraded.student_profiles){assert.equal(row.nickname,'');delete row.nickname;}assert.deepEqual(upgraded,before);
 });

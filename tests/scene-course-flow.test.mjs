@@ -60,5 +60,16 @@ test('整课生成、全部角色预演、审核发布和学生角色选择使�
   assert.equal(reported.result.teachingActivities.length,scene.stages.length);assert.ok(reported.result.teachingActivities.flatMap(a=>a.goals).every(g=>g.completed));
   assert.equal(reported.course_definition,undefined);
   const history=view.conversation.filter(x=>x.role==='user');assert.ok(history.every(x=>x.dialogue.speakerRoleId==='guest'));
+  const goal=scene.turns.filter(t=>t.speakerRoleId==='guest')[2];
+  assert.ok(view.goalPractice.canStart);
+  const drill=await l.learning.start(l.principal,{taskId:task.id,activityId:'first',requestId:randomUUID(),retry:{sessionId:view.id,goalId:goal.id}});
+  assert.equal(drill.learnerRoleId,'guest');
+  assert.deepEqual(drill.teachingActivities.flatMap(a=>a.goals.map(g=>g.id)),[goal.id]);
+  const typed=await l.learning.action(l.principal,drill.id,'submit',{requestId:randomUUID(),revision:drill.revision,text:goal.text});
+  assert.equal(typed.learningReview.counts.typed,1);
+  assert.equal(typed.learningReview.counts.independent,0);
+  assert.equal(typed.taskComplete,false);
+  assert.equal(typed.taskProgress.completedActivities,1);
+  assert.equal(typed.taskProgress.activities[0].attempts,1);
   const again=await l.learning.start(l.principal,{taskId:task.id,activityId:'first',roleId:'host',requestId:randomUUID()});assert.notEqual(again.id,view.id);assert.equal(again.progress.current,0);assert.equal(again.roleCast.learner.id,'host');
 });

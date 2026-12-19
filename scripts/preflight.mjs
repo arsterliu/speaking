@@ -1,3 +1,4 @@
+import {courseBucket} from '../server/course-resources.mjs';
 import { createPostgresDatabase } from '../server/database.mjs';
 import { runtimeConfig, databaseReadiness } from '../server/runtime-operations.mjs';
 import { runTool } from './pg-operations.mjs';
@@ -19,6 +20,11 @@ try {
   if (process.env.SPEAKING_DATABASE_URL) {
     database = createPostgresDatabase({ connectionString: process.env.SPEAKING_DATABASE_URL });
     const ready = await databaseReadiness(database);
+    if (ready) {
+      const bucket=await courseBucket();
+      const needsBucket=(await database.query("SELECT 1 FROM speaking.course_resources WHERE state='ready' LIMIT 1")).rows.length>0;
+      check('课程资源',bucket?'pass':needsBucket?'fail':'disabled',bucket?'通过私有桶配置检查，读写仍需实测':needsBucket?'已有外部资源但未配置课程桶':'保留数据库教材与磁盘配图');
+    }
     check('PostgreSQL', ready ? 'pass' : 'pending', ready ? '连接与当前版本要求的迁移检查通过；多连接与恢复需单独测试' : '连接不可用或尚未完成当前版本要求的迁移');
   } else check('PostgreSQL', 'pending', '尚未配置专用数据库');
 } catch { check('运行配置', 'fail', '配置检查未通过，请核对示例文件；未输出密钥与连接地址'); }

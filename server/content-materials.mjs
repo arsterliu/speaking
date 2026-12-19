@@ -1,3 +1,4 @@
+import { materialBytes, claimResource, insertPreview } from './course-resources.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createTenantService } from './tenant-service.mjs';
 import { requireValue } from './errors.mjs';
@@ -72,7 +73,7 @@ export function createContentMaterials(database, { parser = parseMaterialFile, n
   }
   async function detail(tx, ctx, row) {
     const r = await revision(tx, row);
-    const files = (await tx.query('SELECT id,name,mime_type,expected_size,bytes IS NOT NULL AS uploaded FROM speaking.material_files WHERE material_id=$1 AND id=ANY($2::uuid[]) ORDER BY ordinal', [row.id, r.file_ids])).rows;
+    const files = (await tx.query('SELECT id,name,mime_type,expected_size,sha256 IS NOT NULL AS uploaded FROM speaking.material_files WHERE material_id=$1 AND id=ANY($2::uuid[]) ORDER BY ordinal', [row.id, r.file_ids])).rows;
     const job = row.permit.edit ? (await tx.query('SELECT id,revision,status,reason,selected_pages,target_pages,completed_pages,failed_pages,updated_at FROM speaking.material_jobs WHERE material_id=$1 ORDER BY created_at DESC LIMIT 1', [row.id])).rows[0] : null;
     const editors = row.permit.edit && ctx.canManage && ctx.tenant ? (await tx.query('SELECT membership_id FROM speaking.material_editors WHERE tenant_id=$1 AND material_id=$2', [ctx.tenant, row.id])).rows.map(x => x.membership_id) : undefined;
     const preparation = row.permit.edit ? (await tx.query(`SELECT p.id,p.status,p.reason,p.plan_id AS "planId",p.source_revision AS "sourceRevision",p.excluded_pages AS "excludedPages",p.review_pages AS "reviewPages"
@@ -159,7 +160,7 @@ export function createContentMaterials(database, { parser = parseMaterialFile, n
 
   async function upload(actor, tenant, id, fileId, bytes) {
     requireValue(Buffer.isBuffer(bytes) && bytes.length <= materialLimits.pdfBytes, 'FILE_TOO_LARGE', '文件超过允许大小。', 413);
-    return transaction(async tx => {
+    const commit = staged => transaction(async tx => {
       const ctx = await access(tx, actor, tenant, true), row = await material(tx, ctx, id, true);
       requireValue(row.state === 'active', 'MATERIAL_UNAVAILABLE', '请先恢复材料使用。', 409);
       const r = await revision(tx, row);
@@ -172,9 +173,17 @@ export function createContentMaterials(database, { parser = parseMaterialFile, n
       const png = bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
       const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
       requireValue(f.mime_type === 'application/pdf' ? bytes.subarray(0, 5).toString() === '%PDF-' : f.mime_type === 'image/png' ? png : jpeg, 'INVALID_FORMAT', '文件实际格式不符，请重新选择。');
-      await tx.query('UPDATE speaking.material_files SET bytes=$2,sha256=$3 WHERE id=$1', [fileId, bytes, digest]);
+
+      if (database.resources && !staged) return {mime:f.mime_type, owner:row.owner_tenant_id};
+      if (staged) {
+        await tx.query('UPDATE speaking.material_files SET resource_id=$2,sha256=$3 WHERE id=$1',
+          [fileId, await claimResource(tx,staged), digest]);
+      } else await tx.query('UPDATE speaking.material_files SET bytes=$2,sha256=$3 WHERE id=$1', [fileId, bytes, digest]);
       await audit(tx, actor, tenant, 'material.file_saved', id, { fileId }); return { ok: true };
     });
+    const checked = await commit();
+    if (checked.ok) return checked;
+    return commit(await database.resources.stage(checked.owner,'original',bytes,checked.mime));
   }
 
   async function start(actor, tenant, id, input) {
@@ -186,7 +195,7 @@ export function createContentMaterials(database, { parser = parseMaterialFile, n
       version(row, input.version); await assertIdle(tx, row);
       requireValue(row.state === 'active' && row.kind !== 'text', 'MATERIAL_UNAVAILABLE', '这份材料无需文件解析或已停止使用。', 409);
       const old = await revision(tx, row);
-      const missing = (await tx.query('SELECT id FROM speaking.material_files WHERE material_id=$1 AND id=ANY($2::uuid[]) AND bytes IS NULL', [id, old.file_ids])).rows;
+      const missing = (await tx.query('SELECT id FROM speaking.material_files WHERE material_id=$1 AND id=ANY($2::uuid[]) AND sha256 IS NULL', [id, old.file_ids])).rows;
       requireValue(old.file_ids.length && !missing.length, 'UPLOAD_INCOMPLETE', '还有文件未上传完成，请重新选择原文件补传。', 409);
       if (old.page_count) numbers(chosen, old.page_count, true,materialLimits.pagesPerJob);
       const next = row.latest_revision + 1, jobId = randomUUID();
@@ -261,12 +270,14 @@ export function createContentMaterials(database, { parser = parseMaterialFile, n
         });
       }
       async function persistPage(result, fileId) {
+        const preview = result.preview && Buffer.from(result.preview);
+        const staged = preview && await database.resources?.stage(job.owner_tenant_id,'preview',preview,'image/png');
         return transaction(async tx => {
           const ctx = await access(tx, job.actor_id, job.owner_tenant_id, true), row = await material(tx, ctx, job.material_id, true);
           const live = (await tx.query('SELECT status,lease_id FROM speaking.material_jobs WHERE id=$1 FOR UPDATE', [job.id])).rows[0];
           if (live.status !== 'running' || live.lease_id !== job.lease || row.state !== 'active') return false;
           let previewId = null;
-          if (result.preview) { previewId = randomUUID(); await tx.query('INSERT INTO speaking.material_previews(id,material_id,bytes) VALUES($1,$2,$3)', [previewId, row.id, Buffer.from(result.preview)]); }
+          if (preview) { previewId = randomUUID(); await insertPreview(tx,previewId,row.id,preview,staged); }
           const old = pages.find(p => p.number === result.number);
           const keepText=old&&(old.state==='ready'||old.reviewed);
           const next = { number: result.number, fileId, state: result.state, kind: result.kind ?? old?.kind ?? 'image',
@@ -283,8 +294,9 @@ export function createContentMaterials(database, { parser = parseMaterialFile, n
       }
       if(job.kind==='pdf') {
         const f=(await database.query('SELECT * FROM speaking.material_files WHERE id=$1',[r.file_ids[0]])).rows[0];
+        const sourceBytes=await materialBytes(database,f);
         async function parseChunk(chunk) {
-          const result=await parser({bytes:f.bytes,mimeType:f.mime_type,selectedPages:chunk},{signal:controller.signal});
+          const result=await parser({bytes:sourceBytes,mimeType:f.mime_type,selectedPages:chunk},{signal:controller.signal});
           if(!await persistTarget(result.pageCount))return false;
           const expected=chunk.length?chunk:target.slice(0,materialLimits.pagesPerBatch);
           requireValue(Array.isArray(result.pages)&&result.pages.length<=materialLimits.pagesPerBatch&&new Set(result.pages.map(p=>p.number)).size===result.pages.length&&result.pages.every(p=>expected.includes(p.number)&&['ready','failed'].includes(p.state)),'PARSE_FAILED','页面解析结果与本次范围不一致。',422);
@@ -305,7 +317,7 @@ export function createContentMaterials(database, { parser = parseMaterialFile, n
         for(const number of target){
           if(completed.has(number))continue;if(controller.signal.aborted)break;
           const f=(await database.query('SELECT * FROM speaking.material_files WHERE id=$1',[r.file_ids[number-1]])).rows[0];let result;
-          try{result=(await parser({bytes:f.bytes,mimeType:f.mime_type},{signal:controller.signal})).pages[0];}
+          try{result=(await parser({bytes:await materialBytes(database,f),mimeType:f.mime_type},{signal:controller.signal})).pages[0];}
           catch(error){if(controller.signal.aborted)break;result={state:'failed',text:'',note:error.status?error.message:'图片处理失败，可替换原件、补充文字或排除。'};}
           if(!await persistPage({...result,number},f.id))return true;
         }
@@ -321,6 +333,7 @@ export function createContentMaterials(database, { parser = parseMaterialFile, n
   if (autoRun) { timer = setInterval(wake, 2500); timer.unref(); wake(); }
 
   return {
+    accessInTransaction: access,
     access: (actor, tenant) => transaction(async tx => ({ ...await access(tx, actor, tenant), limits: materialLimits })),
     create, upload, start, resume, runNext,
     prepare: (actor,tenant,id,input) => transaction(async tx=>{
@@ -388,12 +401,12 @@ export function createContentMaterials(database, { parser = parseMaterialFile, n
       uuid(fileId);
       if (kind === 'preview') {
         requireValue(r.pages.some(p => p.previewId === fileId), 'MATERIAL_NOT_FOUND', '该页预览不可用。', 404);
-        const data = (await tx.query('SELECT bytes FROM speaking.material_previews WHERE material_id=$1 AND id=$2', [id, fileId])).rows[0];
-        requireValue(data, 'MATERIAL_NOT_FOUND', '该页预览不可用。', 404); return { bytes: Buffer.from(data.bytes), mimeType: 'image/png', name: 'page.png' };
+        const data = (await tx.query('SELECT * FROM speaking.material_previews WHERE material_id=$1 AND id=$2', [id, fileId])).rows[0];
+        requireValue(data, 'MATERIAL_NOT_FOUND', '该页预览不可用。', 404); return { bytes: await materialBytes(tx,data), mimeType: 'image/png', name: 'page.png' };
       }
       requireValue((row.permit.edit || row.allow_download) && r.file_ids.includes(fileId), 'MATERIAL_NOT_FOUND', '原件未开放下载。', 404);
-      const data = (await tx.query('SELECT name,bytes,mime_type FROM speaking.material_files WHERE material_id=$1 AND id=$2', [id, fileId])).rows[0];
-      requireValue(data?.bytes, 'MATERIAL_NOT_FOUND', '原件尚未上传完成。', 404); return { bytes: Buffer.from(data.bytes), mimeType: data.mime_type, name: data.name };
+      const data = (await tx.query('SELECT * FROM speaking.material_files WHERE material_id=$1 AND id=$2', [id, fileId])).rows[0];
+      requireValue(data?.bytes || data?.resource_id, 'MATERIAL_NOT_FOUND', '原件尚未上传完成。', 404); return { bytes: await materialBytes(tx,data), mimeType: data.mime_type, name: data.name };
     }),
     savePages: (actor, tenant, id, input) => transaction(async tx => {
       shape(input, ['version', 'pages']);
@@ -440,7 +453,7 @@ export function createContentMaterials(database, { parser = parseMaterialFile, n
         const used = (await tx.query('SELECT 1 FROM speaking.material_selections WHERE material_id=$1 LIMIT 1', [id])).rows.length;
         requireValue(!used && !row.public_revision, 'MATERIAL_REFERENCED', '材料已有使用记录或曾向机构开放，请停止新使用；不能直接删除。', 409);
         await tx.query("UPDATE speaking.materials SET state='deleted',version=version+1 WHERE id=$1", [id]);
-        await tx.query('UPDATE speaking.material_files SET bytes=NULL,sha256=NULL WHERE material_id=$1', [id]);
+        await tx.query('UPDATE speaking.material_files SET bytes=NULL,sha256=NULL,resource_id=NULL WHERE material_id=$1', [id]);
         await tx.query('DELETE FROM speaking.material_previews WHERE material_id=$1', [id]);
         await tx.query("UPDATE speaking.material_revisions SET pages='[]' WHERE material_id=$1", [id]);
       } else await tx.query('UPDATE speaking.materials SET state=$2,version=version+1,updated_at=now() WHERE id=$1', [id, { retire: 'retired', revoke: 'revoked', restore: 'active' }[action]]);

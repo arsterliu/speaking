@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { requireValue } from './errors.mjs';
 
 export function assertTeachingScope(proposal,activityId,stageId) {
@@ -22,15 +23,32 @@ export function mergeTeachingActivity(input,existing,activityId,stageId) {
   // Keep facts outside the selected activity, including their original sources.
   requireValue(Array.isArray(candidate.package.facts),'AUTHORING_INVALID','教学活动的材料事实不完整。');
   const facts=candidate.package.facts.filter(f=>f?.phase===stageId);
-  const factIndex=pkg.facts.findIndex(f=>f.phase===stageId),kept=pkg.facts.filter(f=>f.phase!==stageId);
-  kept.splice(factIndex<0?kept.length:factIndex,0,...structuredClone(facts));pkg.facts=kept;
-  const words=turns.flatMap(t=>[t.text,t.goal?.help?.keyword,t.goal?.help?.starter].flatMap(v=>String(v??'').match(/[A-Za-z]+(?:['’][A-Za-z]+)*/gu)??[]));
-  const known=new Set(pkg.outputVocabulary.map(v=>v.toLowerCase()));
-  for(const word of words)if(!known.has(word.toLowerCase())){known.add(word.toLowerCase());pkg.outputVocabulary.push(word);}
+  // Facts from different stages can be interleaved in source order.
+  if(!isDeepStrictEqual(facts,pkg.facts.filter(f=>f.phase===stageId))){
+    const factIndex=pkg.facts.findIndex(f=>f.phase===stageId),kept=pkg.facts.filter(f=>f.phase!==stageId);
+    kept.splice(factIndex<0?kept.length:factIndex,0,...structuredClone(facts));pkg.facts=kept;
+  }
+  // Vocabulary entries can be phrases. Never expand an existing lesson into
+  // individual words just because a teaching note or practice plan changed.
+  const tokens=v=>String(v??'').match(/[A-Za-z]+(?:['’][A-Za-z]+)*/gu)??[];
+  const turnWords=t=>[t.text,t.goal?.help?.keyword,t.goal?.help?.starter].flatMap(tokens);
+  const key=word=>word.toLowerCase().replaceAll('’',"'");
+  const known=new Set([...pkg.outputVocabulary.flatMap(tokens),
+    ...base.package.turns.filter(t=>t.stageId===stageId).flatMap(turnWords)].map(key));
+  for(const word of turns.flatMap(turnWords))if(!known.has(key(word))){known.add(key(word));pkg.outputVocabulary.push(word);}
   for(const sample of merged.samples.filter(s=>s.activityId===activityId&&s.kind==='normal')){
     const old=base.package.turns.filter(t=>t.speakerRoleId===sample.roleId),selected=old.filter(t=>t.stageId===stageId);
     const earlier=new Set(base.package.stages.slice(0,base.package.stages.findIndex(s=>s.id===stageId)).map(s=>s.id));
-    if(sample.inputs.length===old.length)sample.inputs.splice(old.filter(t=>earlier.has(t.stageId)).length,selected.length,...turns.filter(t=>t.speakerRoleId===sample.roleId).map(t=>t.text));
+    if(sample.inputs.length!==old.length)continue;
+    // Samples may intentionally paraphrase the script. Preserve them by role
+    // and turn ID through insertions, removals and reordering.
+    const start=old.filter(t=>earlier.has(t.stageId)).length;
+    const previous=new Map(selected.map((t,i)=>[t.id,{text:t.text,input:sample.inputs[start+i]}]));
+    const updated=turns.filter(t=>t.speakerRoleId===sample.roleId).map(t=>{
+      const prior=previous.get(t.id);
+      return prior&&prior.text===t.text?prior.input:t.text;
+    });
+    sample.inputs.splice(start,selected.length,...updated);
   }
   return merged;
 }

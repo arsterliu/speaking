@@ -1,0 +1,31 @@
+/* The same picker fits a narrow task card and the full-width review screen. */
+.learning-shell .learning-role-picker.practice-entry-roles {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr));
+}
+.learning-shell .practice-entry-roles button {
+  justify-content: flex-start;
+  min-height: 76px;
+  padding: 12px 14px 12px 10px;
+}
+.learning-shell .practice-entry-roles .art-role-option {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.learning-shell .practice-entry-facts {
+  display: block;
+  color: var(--green);
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 500;
+  text-wrap: balance;
+  margin-top: 2px;
+}
+.learning-shell .practice-device-notice {
+  padding: 12px 16px;
+  background: var(--surface-soft);
+  border-radius: 12px;
+}
+.learning-shell .practice-device-notice .learning-device-link { min-height: 44px; }

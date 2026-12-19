@@ -16,6 +16,11 @@ export async function publicationFixture(f,{enabled=true,vision=false,activities
     if(args.purpose==='generate'&&!args.input.existing&&activities>1){for(let i=1;i<activities;i++){data.activities.push({...structuredClone(data.activities[0]),id:`activity-${i+1}`,title:`教室对话 ${i+1}`,prerequisites:prerequisite?[data.activities[i-1].id]:[]});data.samples.push({...structuredClone(data.samples[0]),activityId:`activity-${i+1}`});}}
     if(args.purpose==='generate'&&args.input.existing){data=structuredClone(args.input.existing);data.activities[0].title='修订后的教室对话';}
     if(args.purpose==='generate'&&args.input.existing&&revise)data=revise(data,args.input);
+    // Keep these publication fixtures free of optional authored practice.
+    if(args.purpose==='generate'&&args.input.requirements?.practiceMode==='auto'){
+      data.practicePlan=data.activities.flatMap(a=>a.package.turns.filter(t=>t.goal&&!t.goal.practice)
+        .map(t=>({activityId:a.id,turnId:t.id,skipReason:'context'})));
+    }
     return{data,tokens:{input:100,output:200}};
   }}),authoring=createCourseAuthoring(db,{courseFormat:scene?'complete-scene-v1':'task-package-v2',materials,models,publication,previewOptions,autoRun:false,now});
   const c=await models.save(f.platform.id,{name:'Synthetic publication fixture',protocol:'openai-compatible',baseURL:'https://example.com',model:'fixture',vision,apiKey:'fixture-not-a-real-key'});

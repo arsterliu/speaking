@@ -12,12 +12,15 @@ import {projectTencentResult} from '../server/pronunciation-tencent.mjs';
 test('预演反馈覆盖所有录音：未送评测与服务无法评测独立展示，诊断保留且读取不重发',async t=>{
   const f=await accountFixture(t);let text='Hello there.',assessments=0,assessmentResult={status:'unassessable',segments:[],issues:['no-match']};
   const options=previewRuntimeOptions({pronunciation:true,asrText:()=>text});
-  options.assessorFactory=async()=>({assess:async()=>{assessments++;return assessmentResult;}});
+  let sent;
+  options.assessorFactory=async()=>({assess:async(pcm,params)=>{assessments++;sent=params;return assessmentResult;}});
   const h=await publicationFixture(f,{previewOptions:options});t.after(()=>h.close());const c=await h.make(),actor=c.actor.id,tenant=c.tenant,id=c.draft.id;await skipMissingArt(h.db,id);
   let p=await h.authoring.preview(actor,tenant,id,{revision:1,activityId:'first',confirmed:true,requestId:randomUUID()});
   const turn=()=>h.authoring.preview(actor,tenant,id,{revision:1,activityId:'first',previewId:p.id,turnRevision:p.turnRevision,requestId:randomUUID(),action:'submit',audio:syntheticAudio});
   p=await turn();assert.equal(p.practiceView.feedback[0].status,'not_requested');assert.equal(assessments,0);
   text='The robot is drawing.';p=await turn();await h.authoring.previewDrain();
+  assert.equal(sent.recorded,true);
+  assert.equal(sent.referenceText,text);
   p=await h.authoring.preview(actor,tenant,id,{previewId:p.id});assert.deepEqual(p.practiceView.feedback.map(f=>f.status),['not_requested','unassessable']);assert.equal(p.practiceView.feedback[1].reason,'no_match');
   const usage=(await h.db.query("SELECT metrics FROM speaking.authoring_preview_usage WHERE preview_id=$1 AND stage='pronunciation'",[p.id])).rows[0];assert.equal(usage.metrics.reason,'no_match');
   await h.authoring.preview(actor,tenant,id,{previewId:p.id});assert.equal(assessments,1);

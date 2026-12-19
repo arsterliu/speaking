@@ -1,0 +1,93 @@
+name: speaking-test
+x-logging: &bounded-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+services:
+  db:
+    image: postgres:17-bookworm
+    logging: *bounded-logs
+    mem_limit: 896m
+    cpus: 1.25
+    stop_grace_period: 60s
+    command: ["postgres", "-c", "shared_buffers=192MB", "-c", "max_connections=30", "-c", "work_mem=4MB", "-c", "maintenance_work_mem=64MB", "-c", "max_parallel_workers_per_gather=1"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?set PG_ADMIN_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-app.sql:/docker-entrypoint-initdb.d/10-speaking.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d speaking"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+  app:
+    image: ${SPEAKING_APP_IMAGE:-speaking-test-app:latest}
+    build:
+      context: ${SPEAKING_BUILD_CONTEXT:-..}
+      dockerfile: deploy/Dockerfile
+    logging: *bounded-logs
+    mem_limit: 1408m
+    cpus: 2.25
+    stop_grace_period: 30s
+    tmpfs:
+      - /tmp:size=192m,mode=1777
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env.app.local
+    environment:
+      PORT: "4173"
+      NODE_ENV: production
+      NODE_OPTIONS: "--max-old-space-size=768"
+      MALLOC_ARENA_MAX: "2"
+      SPEAKING_DATABASE_URL: postgresql://speaking_app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD}@db:5432/speaking
+      SPEAKING_APP_URL: ${SPEAKING_APP_URL:?set HTTPS origin}
+      SPEAKING_TRUSTED_PROXY_IPS: 127.0.0.1
+      SPEAKING_ASSETS_REQUIRED: "true"
+      SPEAKING_STORAGE_PROVIDER: ${SPEAKING_STORAGE_PROVIDER:-cos}
+      SPEAKING_COS_REQUIRE_INTERNAL: "${SPEAKING_COS_REQUIRE_INTERNAL:-true}"
+      SPEAKING_COURSE_ASSETS_DIR: /app/data/course-assets
+      SPEAKING_DAILY_STATUS_FILE: /run/speaking-monitor/daily.json
+    volumes:
+      - appdata:/app/data
+      - backups:/app/backups
+      - ./.state/monitor:/run/speaking-monitor:ro
+    # The proxy shares this container's network namespace. Node only
+    # listens on loopback. Neither PostgreSQL nor 4173 is published.
+    ports:
+      - "${SPEAKING_BIND_ADDRESS:-127.0.0.1}:443:443"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "require('http').get({host:'127.0.0.1',port:4173,path:'/health/ready',headers:{Host:new URL(process.env.SPEAKING_APP_URL).host}}, r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+  proxy:
+    image: caddy:2-alpine
+    logging: *bounded-logs
+    mem_limit: 160m
+    cpus: 0.5
+    restart: unless-stopped
+    network_mode: service:app
+    depends_on:
+      app:
+        condition: service_healthy
+        restart: true
+    environment:
+      SPEAKING_APP_URL: ${SPEAKING_APP_URL:?set HTTPS origin}
+    volumes:
+      - ./Caddyfile.test:/etc/caddy/Caddyfile:ro
+      - ./tls:/etc/speaking-tls:ro
+volumes:
+  pgdata:
+  appdata:
+  backups:

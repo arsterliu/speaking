@@ -101,3 +101,34 @@ test('浏览器仅接收当前请求原话，结束后忽略迟到响应，不�
   const late=deferred(),p=createTranscriptPreview({read:()=>late.promise,onChange:value=>changes.push(value),schedule:fn=>{queue.push(fn);return fn;},unschedule:()=>{}});
   p.start('r',2);const work=queue.shift()();p.stop();late.resolve(response);await work;assert.equal(changes.at(-1),null);
 });
+
+test('发送后尽早订阅，旧服务器或断网时按普通节奏重查，最终回复会取消未完成的等待',async()=>{
+  const queue=[],changes=[],reading=deferred();
+  let calls=0,waiting;
+  const preview=createTranscriptPreview({
+    initialDelay:200,onChange:item=>changes.push(item),
+    schedule:(run,ms)=>{queue.push({run,ms});return run;},unschedule:()=>{},
+    read:async signal=>{
+      calls++;
+      if(calls===1)return {ok:true};
+      if(calls===2)throw new Error('断网');
+      waiting=signal;
+      return reading.promise;
+    }
+  });
+  preview.start('turn',1);
+  for (const ms of [200,600]){
+    const next=queue.shift();
+    assert.equal(next.ms,ms);
+    await next.run();
+  }
+  assert.equal(queue[0].ms,600);
+  const pending=queue.shift().run();
+  assert.equal(waiting.aborted,false);
+  preview.stop();
+  assert.equal(waiting.aborted,true);
+  reading.resolve({pendingTranscript:{requestId:'turn',revision:1,text:'late'}});
+  await pending;
+  assert.deepEqual(changes,[null,null]);
+  assert.equal(queue.length,0);
+});

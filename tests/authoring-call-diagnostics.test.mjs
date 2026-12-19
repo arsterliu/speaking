@@ -23,6 +23,24 @@ test('复核格式失败定位固定字段，不把原文写入诊断；提示�
   const prompt=authoringPrompt('review');assert.match(prompt,/最多15条/u);assert.match(prompt,/500/u);assert.match(prompt,/2000/u);assert.match(prompt,/findings.*空数组/u);assert.match(prompt,/summary.*findings/u);assert.match(prompt,/不要输出ready、issues/u);assert.match(prompt,/本次proposal真实原文/u);
 });
 
+test('新版复核按意见序号和固定字段定位，诊断不保存模型内容或任意路径',()=>{
+  const item={category:'goal',severity:'blocking',path:'objectives.0',quote:'private source',problem:'问题',impact:'影响',suggestion:'建议'};
+  const valid={summary:'复核',findings:[item]};
+  assert.deepEqual(validateReview(valid),valid);
+  for(const [input,field] of [
+    [{...valid,ready:false},'review'],[{...valid,summary:''},'review.summary'],
+    [{...valid,findings:{}},'review.findings'],[{...valid,findings:[null]},'review.findings.0'],
+    ...Object.keys(item).map(k=>[{...valid,findings:[item,{...item,[k]:''}]},'review.findings.1.'+k])
+  ])assert.throws(()=>validateReview(input),error=>{
+    const d=callDiagnostic(error);
+    assert.equal(d.field,field);
+    assert.doesNotMatch(JSON.stringify(d),/private source/);
+    return true;
+  });
+  for(const validationPath of ['review.findings.15.path','review.findings.1.private','review.findings.1.quote.secret'])
+    assert.equal(callDiagnostic({code:'AUTHORING_INVALID',validationPath}).field,undefined);
+});
+
 test('供应商错误区分 HTTP、网络、截断、空文本与 JSON，保留用量且不重试、不泄露响应',async()=>{
   for(const item of [{http:401,kind:'auth'},{http:404,kind:'missing'},{http:429,kind:'limit'},{http:503,kind:'http'},{raw:'',kind:'empty'},{raw:'sensitive model content',kind:'json'},{raw:'{}',finish:'length',kind:'truncated'},{network:true,kind:'network'}]){
     let calls=0,error;

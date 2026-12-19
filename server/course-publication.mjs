@@ -1,3 +1,4 @@
+import {materialBytes} from './course-resources.mjs';
 import {courseRuntimeHash,isCourseRuntimeCompatible} from './course-runtime.mjs';
 import { previewVerified } from './course-preview.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -15,6 +16,9 @@ import {loadConfig} from './providers.mjs';
 import {freezeDraftArtSettings} from './curriculum-art-settings.mjs';
 import {readDraftReadiness} from './course-readiness.mjs';
 import {courseWorkflow} from '../public/course-workflow.js';
+import {createFixedSpeechCache} from './fixed-speech-cache.mjs';
+import {inspectPublishedSpeech} from './published-lines.mjs';
+import {courseExampleReview} from './course-example-review.mjs';
 
 const hash = value => createHash('sha256').update(stableJson(value)).digest('hex');
 export function restorePublishedActivities(snapshot) {
@@ -43,7 +47,7 @@ export async function invalidateDraftReview(tx, id) {
   await tx.query("UPDATE speaking.authoring_reviews SET state='invalidated' WHERE draft_id=$1 AND state='approved'", [id]);
 }
 
-export function createCoursePublication(database, { now = Date.now,config=loadConfig() } = {}) {
+export function createCoursePublication(database, { now = Date.now,config=loadConfig(),onPublished,speechCache,speechWorker } = {}) {
   async function access(tx, actor, tenant, write = false) {
     const service = createTenantService(within(tx), { now });
     let manager, membershipId, writable = true, canAuthor = false;
@@ -171,7 +175,8 @@ export function createCoursePublication(database, { now = Date.now,config=loadCo
   async function publish(actor, tenant, id, input) {
     shape(input, ['requestId','revision','reviewId','confirmed','visibility']);
     requireValue(input.confirmed === true && input.visibility === (tenant ? 'tenant_private' : 'platform_shared'), 'CONTENT_SCOPE_INVALID', '请确认当前允许的发布范围，机构课程不能直接转为公共课。');
-    return database.transaction(async tx => { const ctx = await access(tx, actor, tenant, true); requireValue(ctx.canPublish, 'CONTENT_FORBIDDEN', '需要课程发布权限。', 403); const d = await draft(tx, ctx, id);
+    let created=false;
+    const result=await database.transaction(async tx => { const ctx = await access(tx, actor, tenant, true); requireValue(ctx.canPublish, 'CONTENT_FORBIDDEN', '需要课程发布权限。', 403); const d = await draft(tx, ctx, id);
       return event(tx, ctx, 'content.published', input, id, null, async () => {
         const old = (await tx.query('SELECT id FROM speaking.course_publications WHERE draft_id=$1 AND revision=$2', [id, input.revision])).rows[0]; if (old) return { publicationId: old.id, revision: input.revision, published: true };
         const r = (await tx.query('SELECT * FROM speaking.authoring_reviews WHERE id=$1 AND draft_id=$2 FOR UPDATE', [uuid(input.reviewId), id])).rows[0];
@@ -188,9 +193,14 @@ export function createCoursePublication(database, { now = Date.now,config=loadCo
         await tx.query('INSERT INTO speaking.course_publication_state(publication_id,course_id) VALUES($1,$2)', [publicationId,id]);
         for (const old of prior) await learningAudit(tx, actor, tenant, 'course.publication_superseded', old.publication_id, { courseId: id, replacementPublicationId: publicationId, revision: d.revision });
         await tx.query("UPDATE speaking.authoring_drafts SET approval='published',updated_at=now() WHERE id=$1", [id]); await tx.query("UPDATE speaking.authoring_reviews SET state='published' WHERE id=$1", [r.id]);
+        created=true;
         return { publicationId, revision: d.revision, published: true };
       });
     });
+    // Replays must not incur more TTS charges. Start only after commit.
+    if(created&&onPublished)void Promise.resolve().then(()=>onPublished(result.publicationId))
+      .catch(()=>process.stderr.write('课时语音未能提前准备，练习时将按需合成。\n'));
+    return result;
   }
   async function createRevision(actor, tenant, id, input) {
     shape(input, ['requestId','revision']);
@@ -251,6 +261,65 @@ export function createCoursePublication(database, { now = Date.now,config=loadCo
     const row = (await tx.query('SELECT p.*,s.state,s.version,s.reason FROM speaking.course_publications p JOIN speaking.course_publication_state s ON s.publication_id=p.id WHERE p.id=$1 AND (p.owner_tenant_id IS NOT DISTINCT FROM $2::uuid OR ($2::uuid IS NOT NULL AND p.visibility=\'platform_shared\'))', [uuid(id), ctx.tenant])).rows[0];
     requireValue(row && (!manage || row.owner_tenant_id === ctx.tenant && ctx.canPublish), 'CONTENT_NOT_FOUND', '发布版本不存在或无权管理。', 404); return row;
   }
+  async function speechOffer(actor,tenant,id) {
+    const {row,enabled}=await database.transaction(async tx=>{
+      const ctx=await access(tx,actor,tenant),row=await publication(tx,ctx,id,true);
+      requireValue(row.state!=='revoked','CONTENT_UNAVAILABLE','该课程已撤销。',409);
+      const selected=await source(tx,row);
+      return {row,enabled:row.state==='active'&&ctx.writable&&selected.state==='active'};
+    });
+    const {snapshot}=row;
+    if(speechWorker)return {row,offer:await speechWorker.inspect(actor,row,enabled)};
+    const cache=await inspectPublishedSpeech(id,restorePublishedActivities(snapshot),snapshot.speech,config,speechCache??createFixedSpeechCache());
+    return {row,offer:{result:{cache}}};
+  }
+  async function inspectSpeech(actor,tenant,id) {
+    const {row,offer}=await speechOffer(actor,tenant,id);
+    return {...offer.result,examples:courseExampleReview(row.snapshot.proposal)};
+  }
+  async function refillSpeech(actor,tenant,id,input) {
+    shape(input,['requestId','token','confirmed']);
+    requireValue(input.confirmed===true&&typeof input.token==='string'&&/^[a-f0-9]{64}$/u.test(input.token),
+      'CONTENT_CONFIRM_REQUIRED','请先检查缺少的语音并确认本次用量。');
+    const {row,offer}=await speechOffer(actor,tenant,id);
+    const authorize=async(tx,ctx)=>{
+      const permitted=ctx.canPublish&&ctx.writable&&(await tx.query(`SELECT 1 FROM speaking.course_publications p
+        JOIN speaking.course_publication_state s ON s.publication_id=p.id
+        JOIN speaking.material_selections sel ON sel.id=p.selection_id
+        JOIN speaking.materials m ON m.id=sel.material_id
+        WHERE p.id=$1 AND p.owner_tenant_id IS NOT DISTINCT FROM $2::uuid AND s.version=$3
+          AND s.state='active' AND m.state='active' AND m.allow_adapt`,[id,tenant,row.version])).rows.length;
+      requireValue(permitted,'CONTENT_UNAVAILABLE','发布状态或权限已变化，无法继续补齐语音。',409);
+    };
+    const guard=()=>database.transaction(async tx=>authorize(tx,await access(tx,actor,tenant,true)));
+    let task;
+    try{
+      const response=await database.transaction(async tx=>{
+        const ctx=await access(tx,actor,tenant,true);
+        return event(tx,ctx,'content.speech_refill_requested',input,null,id,async()=>{
+          await authorize(tx,ctx);
+          requireValue(offer.reserve,'SPEECH_PLAN_CHANGED','请重新检查语音缺口和服务配置。',409);
+          task=offer.reserve(input.token,guard);
+          const {calls,characters,reusable}=offer.result.refill;
+          return {jobId:task.jobId,calls,characters,reusable};
+        });
+      });
+      task?.start();
+      return response;
+    }catch(error){task?.cancel();throw error;}
+  }
+  async function speechProgress(actor,tenant,id) {
+    return database.transaction(async tx=>{
+      // Polling must never load the publication's script or preview history.
+      const ctx=await access(tx,actor,tenant);
+      const row=(await tx.query(`SELECT s.state FROM speaking.course_publications p
+        JOIN speaking.course_publication_state s ON s.publication_id=p.id
+        WHERE p.id=$1 AND p.owner_tenant_id IS NOT DISTINCT FROM $2::uuid`,[uuid(id),tenant])).rows[0];
+      requireValue(row&&ctx.canPublish,'CONTENT_NOT_FOUND','发布版本不存在或无权管理。',404);
+      requireValue(row.state!=='revoked','CONTENT_UNAVAILABLE','该课程已撤销。',409);
+      return {progress:speechWorker?.progress(id)??null};
+    });
+  }
   async function publishedList(actor, tenant) {
     return database.transaction(async tx => { const ctx = await access(tx, actor, tenant);
       const rows = (await tx.query('SELECT p.id,p.draft_id AS "draftId",p.revision,p.visibility,p.snapshot->\'proposal\'->>\'title\' AS title,p.published_at AS "publishedAt",s.state,s.version,s.reason,m.state AS "sourceState",p.revision=(SELECT max(v.revision) FROM speaking.course_publications v WHERE v.draft_id=p.draft_id) AS "isLatest" FROM speaking.course_publications p JOIN speaking.course_publication_state s ON s.publication_id=p.id JOIN speaking.material_selections ms ON ms.id=p.selection_id JOIN speaking.materials m ON m.id=ms.material_id WHERE p.owner_tenant_id IS NOT DISTINCT FROM $1::uuid OR ($1::uuid IS NOT NULL AND p.visibility=\'platform_shared\') ORDER BY p.published_at DESC LIMIT 100', [tenant])).rows;
@@ -294,7 +363,7 @@ export function createCoursePublication(database, { now = Date.now,config=loadCo
       if (isPublished) { const p = await publication(tx, ctx, id); requireValue(p.state !== 'revoked', 'CONTENT_SOURCE_INVALID', '发布版已撤销。', 409); d = { selection_id: p.selection_id, owner_tenant_id: p.owner_tenant_id }; }
       else d = await draft(tx, ctx, id);
       const selected = await source(tx, d); requireValue(selected.pages.some(p => p.previewId === previewId), 'CONTENT_NOT_FOUND', '没有这个引用预览。', 404);
-      const item = (await tx.query('SELECT bytes FROM speaking.material_previews WHERE id=$1 AND material_id=$2', [uuid(previewId), selected.materialId])).rows[0]; requireValue(item, 'CONTENT_NOT_FOUND', '引用预览不存在。', 404); return { bytes: Buffer.from(item.bytes), mimeType: 'image/png' };
+      const item = (await tx.query('SELECT * FROM speaking.material_previews WHERE id=$1 AND material_id=$2', [uuid(previewId), selected.materialId])).rows[0]; requireValue(item, 'CONTENT_NOT_FOUND', '引用预览不存在。', 404); return { bytes: await materialBytes(tx,item), mimeType: 'image/png' };
     });
   }
   async function sourceForEditor(actor, tenant, id) {
@@ -306,5 +375,5 @@ export function createCoursePublication(database, { now = Date.now,config=loadCo
     const ctx=await access(tx,actor,tenant,write),d=await draft(tx,ctx,id,write?'edit':'read');
     await source(tx,d);if(write)assertDraftEditable(d);return{...d,canEdit:d.canEdit&&ctx.writable,artManager:ctx.manager};
   }
-  return { artAccess,access: (actor,tenant) => database.transaction(tx => access(tx,actor,tenant)), confirmUse, submit, withdraw, decide, publish, createRevision, detail, queue, permissions, setPermissions, editors, publishedList, published, changeState, previewAsset, sourceForEditor };
+  return { artAccess,access: (actor,tenant) => database.transaction(tx => access(tx,actor,tenant)), confirmUse, submit, withdraw, decide, publish, createRevision, detail, queue, permissions, setPermissions, editors, publishedList, published, inspectSpeech, refillSpeech, speechProgress, changeState, previewAsset, sourceForEditor };
 }

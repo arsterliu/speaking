@@ -69,7 +69,8 @@ export function createAuthoringBatches(database,{materials,models,authoring,auto
       }
       const allPages=Array.from({length:m.pageCount},(_,i)=>i+1),requested=pageNumbers(input.pages??allPages,allPages),ready=m.pages.filter(p=>requested.includes(p.number)&&p.state==='ready'&&!p.excluded&&!Object.hasOwn(p,'candidateText'));requireValue(ready.length,'BATCH_INVALID','请先准备至少一页可用材料。');
       if(preparation||input.confirmedTokenBudget!==undefined)requireValue(ready.length===requested.length,'MATERIAL_INCOMPLETE','所选页面尚未准备好或有待核对文字，请返回材料调整范围。',409);
-      const sizes=new Map((await tx.query('SELECT id,octet_length(bytes)::int AS size FROM speaking.material_previews WHERE material_id=$1',[m.id])).rows.map(r=>[r.id,r.size]));const chunks=[];let chunk=[];
+      const sizeSql=tx.resources ? 'SELECT p.id,coalesce(o.byte_length,octet_length(p.bytes)) AS size FROM speaking.material_previews p LEFT JOIN speaking.course_resources o ON o.id=p.resource_id WHERE p.material_id=$1' : 'SELECT id,octet_length(bytes)::int AS size FROM speaking.material_previews WHERE material_id=$1';
+      const sizes=new Map((await tx.query(sizeSql,[m.id])).rows.map(r=>[r.id,r.size]));const chunks=[];let chunk=[];
       for(const page of ready){const size=sizes.get(page.previewId)??0;requireValue((page.text?.length??0)<=30000&&size<=8*1024*1024,'BATCH_CAPACITY','单页超过模型容量，请先整理或分卷。');if(chunk.length&&(chunk.length===6||chunk.reduce((n,p)=>n+(p.text?.length??0),0)+(page.text?.length??0)>30000||chunk.reduce((n,p)=>n+(sizes.get(p.previewId)??0),0)+size>8*1024*1024)){chunks.push(chunk);chunk=[];}chunk.push(page);}if(chunk.length)chunks.push(chunk);
       const policy=(await tx.query('SELECT * FROM speaking.authoring_policy WHERE id=1 FOR SHARE')).rows[0];
       if(input.confirmedTokenBudget!==undefined)requireValue(Number.isSafeInteger(input.confirmedTokenBudget)&&input.confirmedTokenBudget===policy.default_token_budget,'BATCH_BUDGET_CHANGED','默认分析预算已变化，请重新核对本次分析。',409);

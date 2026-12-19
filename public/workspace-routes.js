@@ -1,7 +1,7 @@
 // Shared by the HTTP document handler and browser: paths identify pages;
 // query parameters carry filters, selections and workflow context.
 const areas=new Set(['/admin','/org','/teach']);
-const views=new Set(['authoring','review','published','issues','materials','usage','models','speech','recordings','members','classes','students','teachers','profile','courses']);
+const views=new Set(['authoring','review','published','issues','materials','usage','models','speech','recordings','operations','members','classes','students','teachers','profile','courses']);
 const resources={curricula:'curriculum',lessons:'course',drafts:'draft',jobs:'job',plans:'batchPlan',batches:'batch',new:'batchStart'};
 const selectors=Object.values(resources).concat('materialGroup');
 const idPattern=/^[a-zA-Z0-9_-]{1,150}$/u;
@@ -10,7 +10,7 @@ export function workspaceRoute(input) {
   if(!areas.has(area))return null;
   const query=new URLSearchParams(url.search);
   if(parts.length===1)return {area,query,hash:url.hash,deep:false};
-  const view=parts[1];if(!views.has(view))return null;
+  const view=parts[1];if(!views.has(view)||view==='operations'&&area!=='/admin')return null;
   query.set('view',view);
   if(view!=='authoring'){if(parts.length!==2)return null;return {area,query,hash:url.hash,deep:true};}
   if(parts.length===2){for(const key of selectors)query.delete(key);return {area,query,hash:url.hash,deep:true};}

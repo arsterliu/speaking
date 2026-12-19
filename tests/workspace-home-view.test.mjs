@@ -17,6 +17,10 @@ test('教师空闲首页直接提供班级入口，有待办或运行提醒时�
   assert.equal(quiet.querySelector('.home-metrics'),null);
   assert.equal(quiet.querySelector('a').getAttribute('href'),'/teach');
   assert.match(quiet.textContent,/没有待处理事项/);
+  const recent=await render({...base,recent:[{kind:'班级',title:'周六口语一班',href:'/teach?class=saturday'},{kind:'课程',title:'不重复展示的课程'}]});
+  assert.equal(recent.querySelector('.class-link').href,'/teach?class=saturday');
+  assert.equal(recent.querySelectorAll('a').filter(a=>a.href==='/teach').length,1);
+  assert.doesNotMatch(recent.textContent,/不重复展示的课程/);
   const course=await render({...base,courseTodos:[{title:'课时准备',lessonCount:1,items:[{kind:'lesson',title:'需要修改的课时',href:'/teach/authoring/lessons/example',status:'退回待修改',action:'继续修改'}]}]});
   assert.match(course.textContent,/需要修改的课时/);
   assert.equal(course.querySelector('.home-clear'),null);

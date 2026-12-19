@@ -7,7 +7,8 @@ import { createTeachingService } from './teaching-service.mjs';
 import { fruitAdapter } from './courses.mjs';
 import { createOralCourse } from './oral-course.mjs';
 import { requireValue } from './errors.mjs';
-import { feedbackDto } from './learning-feedback.mjs';
+import {feedbackDto,attachDelayedReviews} from './learning-feedback.mjs';
+import {goalAssignmentService} from './goal-assignments.mjs';
 import {lessonReview} from './lesson-review.mjs';
 import { assertPublicationUsable } from './course-publication.mjs';
 import { selectActivities,materializeActivities,assignmentHash,readTaskActivities,taskProgress,publicationAvailability } from './learning-activities.mjs';
@@ -15,6 +16,11 @@ import { readCourseUpdate } from './course-updates.mjs';
 import {courseDialogueIssues} from './course-dialogue-checks.mjs';
 import {teachingProgress} from '../public/course-structure.js';
 import {readyStudentRecordings,studentRecordingDto} from './student-recordings.mjs';
+
+function oralPreview(pkg,prefix=''){
+  return pkg.stages?pkg.stages.map(s=>({instruction:prefix+s.titleZh,opening:s.contextZh})):
+    pkg.tasks.map(t=>({instruction:prefix+t.instructionZh,opening:t.entryText}));
+}
 
 export function restoreCurriculum(version) {
   const pkg = version.definition.kind === 'oral' ? JSON.parse(version.definition.packageSource) : null;
@@ -28,6 +34,7 @@ export function restoreCurriculum(version) {
 }
 const versionDto = row => ({id:row.id,...row.metadata,publishedAt:row.published_at});
 export function createLearningCatalog(database,{now=Date.now}={}) {
+  const {attachGoalAssignments,assignGoals}=goalAssignmentService(restoreCurriculum);
   const transaction=work=>database.transaction(work);
   const tenantService=tx=>createTenantService(within(tx),{now});
   const teaching=tx=>createTeachingService(within(tx),{now});
@@ -55,13 +62,13 @@ export function createLearningCatalog(database,{now=Date.now}={}) {
     available: (actor,tenant)=>transaction(async tx=>{
       const ctx=await tenantService(tx).getAccess(actor,tenant);requireValue(ctx.membership.roles.some(x=>['org_owner','org_admin','teacher'].includes(x)),'FORBIDDEN','需要教学管理身份。',403);
       const legacy=(await tx.query(`SELECT v.* FROM speaking.course_versions v JOIN speaking.tenant_courses g ON g.version_id=v.id WHERE g.tenant_id=$1 AND g.status='active' AND (v.owner_tenant_id IS NULL OR v.owner_tenant_id=$1) AND NOT EXISTS(SELECT 1 FROM speaking.publication_activity_versions a WHERE a.version_id=v.id) ORDER BY v.published_at DESC`,[tenant])).rows.map(row=>({...versionDto(row),
-        preview:row.definition.kind==='oral'?JSON.parse(row.definition.packageSource).tasks.map(t=>({instruction:t.instructionZh,opening:t.entryText})):fruitAdapter.course.steps.map(key=>({instruction:row.definition.instructions[key]}))}));
+        preview:row.definition.kind==='oral'?oralPreview(JSON.parse(row.definition.packageSource)):fruitAdapter.course.steps.map(key=>({instruction:row.definition.instructions[key]}))}));
       const publications=(await tx.query(`SELECT p.* FROM speaking.course_publications p WHERE p.owner_tenant_id=$1 OR p.visibility='platform_shared' ORDER BY p.published_at DESC`,[tenant])).rows;
       const current=[];
       for(const p of publications){const availability=await publicationAvailability(tx,p.id,tenant);if(!availability.canStart)continue;
         current.push({id:p.id,publicationId:p.id,visibility:p.visibility,revision:p.revision,title:p.snapshot.proposal.title,description:p.snapshot.proposal.description,publishedAt:p.published_at,
           activities:p.snapshot.proposal.activities.map(a=>({id:a.id,title:a.title,minutes:a.minutes,prerequisites:a.prerequisites})),learnerNotes:p.snapshot.proposal.learnerNotes,
-          steps:p.snapshot.proposal.activities.length,preview:p.snapshot.proposal.activities.flatMap(a=>a.package.stages?a.package.stages.map(s=>({instruction:`${a.title}：${s.titleZh}`,opening:s.contextZh})):a.package.tasks.map(t=>({instruction:`${a.title}：${t.instructionZh}`,opening:t.entryText})))});}
+          steps:p.snapshot.proposal.activities.length,preview:p.snapshot.proposal.activities.flatMap(a=>oralPreview(a.package,`${a.title}：`))});}
       return [...current,...legacy];
     }),
     assign: (actor,tenant,input,scope='teach')=>transaction(async tx=>{
@@ -97,6 +104,13 @@ export function createLearningCatalog(database,{now=Date.now}={}) {
       await learningAudit(tx,actor,tenant,'task.assigned',id,{classId:roster.id,students:recipients.length,versionId:version.id}); return {id};
     }),
     tasks: (actor,tenant,classId,scope='teach')=>transaction(async tx=>{await group(tx,actor,tenant,learningId(classId),false,scope);const rows=(await tx.query(`SELECT t.id,t.title,t.note,t.status,t.publication_id AS "publicationId",t.source_task_id AS "sourceTaskId",t.due_at AS "dueAt",t.created_at AS "createdAt",COALESCE(t.assignment_snapshot->>'courseTitle',v.metadata->>'title') AS "courseTitle",t.version_id AS "versionId",(SELECT count(*)::int FROM speaking.task_recipients r WHERE r.tenant_id=t.tenant_id AND r.task_id=t.id AND r.active) AS recipients FROM speaking.learning_tasks t JOIN speaking.course_versions v ON v.id=t.version_id WHERE t.tenant_id=$1 AND t.class_id=$2 ORDER BY t.created_at DESC`,[tenant,classId])).rows;for(const row of rows){row.studentIds=(await tx.query('SELECT student_id FROM speaking.task_recipients WHERE tenant_id=$1 AND task_id=$2 AND active',[tenant,row.id])).rows.map(r=>r.student_id);row.activities=await readTaskActivities(tx,tenant,row.id);row.availability=await publicationAvailability(tx,row.publicationId,tenant);row.contentUpdate=await readCourseUpdate(tx,tenant,row.publicationId);if(row.publicationId)row.courseVisibility=(await tx.query('SELECT visibility FROM speaking.course_publications WHERE id=$1',[row.publicationId])).rows[0]?.visibility;}return rows;}),
+    assignGoals: (actor,tenant,taskId,input,scope='teach')=>transaction(async tx=>{
+      await tx.query('SELECT id FROM speaking.tenants WHERE id=$1 FOR UPDATE',[learningId(tenant)]);
+      const task=(await tx.query('SELECT * FROM speaking.learning_tasks WHERE tenant_id=$1 AND id=$2',[tenant,learningId(taskId)])).rows[0];
+      requireValue(task,'TASK_NOT_FOUND','任务不存在。',404);
+      const roster=await group(tx,actor,tenant,task.class_id,true,scope);
+      return assignGoals(tx,actor,tenant,task,input,now(),roster);
+    }),
     extend: (actor,tenant,taskId,input,scope='teach')=>transaction(async tx=>{
       await tx.query('SELECT id FROM speaking.tenants WHERE id=$1 FOR UPDATE',[learningId(tenant)]);
       const row=(await tx.query('SELECT * FROM speaking.learning_tasks WHERE tenant_id=$1 AND id=$2',[tenant,learningId(taskId)])).rows[0];requireValue(row,'TASK_NOT_FOUND','任务不存在。',404);await group(tx,actor,tenant,row.class_id,true,scope);
@@ -119,13 +133,16 @@ export function createLearningCatalog(database,{now=Date.now}={}) {
       await tx.query("UPDATE speaking.learning_tasks SET status='withdrawn' WHERE tenant_id=$1 AND id=$2",[tenant,taskId]);await learningAudit(tx,actor,tenant,'task.withdrawn',taskId);return {ok:true};
     }),
     results: (actor,tenant,taskId,scope='teach')=>transaction(async tx=>{
-      const task=(await tx.query('SELECT * FROM speaking.learning_tasks WHERE tenant_id=$1 AND id=$2',[tenant,learningId(taskId)])).rows[0];requireValue(task,'TASK_NOT_FOUND','任务不存在。',404);await group(tx,actor,tenant,task.class_id,false,scope);
+      const task=(await tx.query('SELECT * FROM speaking.learning_tasks WHERE tenant_id=$1 AND id=$2',[tenant,learningId(taskId)])).rows[0];requireValue(task,'TASK_NOT_FOUND','任务不存在。',404);
+      const roster=await group(tx,actor,tenant,task.class_id,false,scope);
       const feedback=(await tx.query('SELECT a.* FROM speaking.learning_assessments a JOIN speaking.learning_sessions s ON s.tenant_id=a.tenant_id AND s.id=a.session_id WHERE s.tenant_id=$1 AND s.task_id=$2 ORDER BY a.created_at',[tenant,taskId])).rows;
       const activities=await readTaskActivities(tx,tenant,taskId);
       const recordings=scope==='teach'&&task.retain_recordings?await readyStudentRecordings(tx,tenant,{taskId,now:now()}):[];
       const recordingBySession=new Map(recordings.map(recording=>[recording.session_id,studentRecordingDto(recording)]));
-      const rows=(await tx.query(`SELECT m.display_name AS "studentName",m.id AS "studentId",s.id,s.activity_id,s.status,s.started_at AS "startedAt",s.public_view AS result,s.state AS review_state,v.definition AS course_definition FROM speaking.task_recipients r JOIN speaking.memberships m ON m.tenant_id=r.tenant_id AND m.id=r.student_id LEFT JOIN speaking.learning_sessions s ON s.tenant_id=r.tenant_id AND s.task_id=r.task_id AND s.student_id=r.student_id AND s.content_deleted_at IS NULL LEFT JOIN speaking.course_versions v ON v.id=s.version_id WHERE r.tenant_id=$1 AND r.task_id=$2 ORDER BY m.display_name,s.started_at DESC`,[tenant,taskId])).rows;
-      return rows.map(({course_definition,review_state,...row})=>{
+      const rows=(await tx.query(`SELECT m.display_name AS "studentName",m.id AS "studentId",s.id,s.activity_id,s.status,s.started_at AS "startedAt",s.updated_at AS review_updated_at,s.public_view AS result,s.state AS review_state,v.definition AS course_definition FROM speaking.task_recipients r JOIN speaking.memberships m ON m.tenant_id=r.tenant_id AND m.id=r.student_id LEFT JOIN speaking.learning_sessions s ON s.tenant_id=r.tenant_id AND s.task_id=r.task_id AND s.student_id=r.student_id AND s.content_deleted_at IS NULL LEFT JOIN speaking.course_versions v ON v.id=s.version_id WHERE r.tenant_id=$1 AND r.task_id=$2 ORDER BY m.display_name,s.started_at DESC,s.id DESC`,[tenant,taskId])).rows;
+      attachDelayedReviews(rows,now());
+      await attachGoalAssignments(tx,tenant,task,rows,now(),roster);
+      const reportRows=rows.map(({course_definition,review_state,review_updated_at,...row})=>{
         if(row.result&&!row.result.rehearsal&&row.status==='completed')row.result.taskComplete=learningTaskComplete(row.result,row.status);
         if(row.result&&course_definition?.kind==='oral')Object.assign(row.result,teachingProgress(JSON.parse(course_definition.packageSource),row.result));
         if(row.status==='active'&&row.result?.expiresAt<=now()) {row.status='stopped';row.result.status='stopped';row.result.response.audioUrl=null;}
@@ -134,6 +151,7 @@ export function createLearningCatalog(database,{now=Date.now}={}) {
         const recording=recordingBySession.get(row.id);
         return {...row,activityTitle:activities.find(a=>a.id===row.activity_id)?.title,...(recording?{recording}:{}),...(task.publication_id?{taskProgress:taskProgress(activities,rows.filter(r=>r.studentId===row.studentId&&r.id),now())}:{}),feedback:scores};
       });
+      return reportRows;
     })
   };
 }

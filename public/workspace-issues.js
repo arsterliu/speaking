@@ -4,7 +4,7 @@ const states={open:'待处理',in_progress:'处理中',awaiting_verification:'�
 const categories={material:'材料与来源',goals:'任务目标',interaction:'互动逻辑',feedback:'反馈说明'};
 export function createIssueViews(ui){
   const {el,p,button,field,form,section,heading,api,current,render,notice,dateText}=ui;
-  const {disclosure,confirmAction,searchableList}=createDesignHelpers({el,p});
+  const {disclosure,confirmAction,searchableList,empty}=createDesignHelpers({el,p});
   const area=()=>workspacePage().area==='/admin'?'platform':workspacePage().area==='/org'?'org':'teach';
   const base=()=>area()==='platform'?'/api/platform/course-issues':`/api/${area()}/${current().tenant.id}/course-issues`;
   const content=()=>base().replace(/course-issues$/u,'content');
@@ -27,7 +27,9 @@ export function createIssueViews(ui){
     searchableList(list,{label:'查找课程问题',placeholder:'课程、问题或处理状态',rows:data.items.map(i=>({text:`${i.title} ${i.courseTitle} ${states[i.state]}`,tags:[i.state,i.updated?'updated':'read'],
       node:el('article',{class:'member'},el('div',{class:'member-head'},el('h2',{},i.title),el('span',{class:'badge'},states[i.state])),p(`${i.courseTitle} · 修订 ${i.courseRevision} · ${i.activityTitle}`),
         p(`${i.recipient==='platform'?'平台内容队列':'本机构内容队列'} · ${i.claimed?'已有负责人处理':'待负责人认领'} · ${dateText(i.updatedAt)}`,'form-note'),i.updated?p('有新的处理进度','step-note'):null,el('a',{href:route(i.id)},'查看进度与结果 →'))})),filters:[['all','全部'],['open','待处理'],['in_progress','处理中'],['awaiting_verification','待核对'],['updated','新进度'],['resolved','已解决']]});
-    if(!data.items.length)list.append(p('还没有课程问题。可从已发布课程预览或班级报告提交。'));if(data.items.length===200)list.append(p('显示最近 200 项。','form-note'));main.append(list);
+    if(!data.items.length)list.append(empty('还没有课程问题','可从已发布课程预览或班级报告提交。'));
+    if(data.items.length===200)list.append(p('显示最近 200 项。','form-note'));
+    main.append(list);
   }
   async function detail(main,id){
     const d=await api(`${base()}/${id}`);await api(`${base()}/${id}/read`,{method:'POST',body:{version:d.version}});

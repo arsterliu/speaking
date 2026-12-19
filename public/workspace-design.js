@@ -24,6 +24,7 @@ export function pageRecovery(error={}, {context={},path='/workspaces'}={}) {
 }
 
 export function createDesignHelpers({el,p}) {
+  const empty=(title,detail)=>el('div',{class:'empty'},el('h3',{},title),p(detail));
   const disclosure = (title,...children) => el('details',{class:'disclosure'},el('summary',{},title),el('div',{class:'disclosure-body'},...children));
   const icon = name => el('img',{class:'ui-icon',src:`/assets/icons/${name}.svg`,alt:'','aria-hidden':'true'});
   function confirmAction(title,detail,label='确认',danger=false) {
@@ -85,16 +86,29 @@ export function createDesignHelpers({el,p}) {
     if(autoOpen)queueMicrotask(()=>{if(dialog.isConnected)launch.click();});
     return el('div',{class:'panel-launcher'},launch,dialog);
   }
-  function searchableList(container,{label,rows,filters=[['all','全部']],placeholder='输入姓名或关键词'}) {
+  function searchableList(container,{label,rows,filters=[['all','全部']],placeholder='输入姓名或关键词',onFilter}) {
     const search=el('input',{type:'search','aria-label':label,placeholder});
     const filter=el('select',{'aria-label':`${label}范围`},...filters.map(([value,text])=>el('option',{value},text)));
     const count=p('', 'form-note');count.setAttribute('role','status');
     const none=p('没有匹配的结果，试试其他关键词或筛选条件。');none.hidden=true;
-    const update=()=>{let n=0;for(const row of rows){row.node.hidden=!(row.text.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())&&(filter.value==='all'||row.tags.includes(filter.value)));if(!row.node.hidden)n++;}count.textContent=`显示 ${n} / ${rows.length} 项`;none.hidden=n>0||rows.length===0;};
+    const update=()=>{
+      const keyword=search.value.trim().toLocaleLowerCase();
+      let n=0;
+      for(const row of rows){
+        row.node.hidden=!(row.text.toLocaleLowerCase().includes(keyword)&&(filter.value==='all'||row.tags.includes(filter.value)));
+        if(!row.node.hidden)n++;
+      }
+      count.textContent=`显示 ${n} / ${rows.length} 项`;none.hidden=n>0||rows.length===0;
+      onFilter?.(rows.filter(row=>!row.node.hidden),filter.value!=='all'||!!keyword);
+    };
     search.addEventListener('input',update);filter.addEventListener('change',update);
     container.append(el('div',{class:`list-tools${filters.length===1?' single-search':''}`},el('label',{},label,search),filters.length>1?el('label',{},'筛选',filter):null),count,...rows.map(r=>r.node),none);update();
+    return {
+      append(items){rows.push(...items);for(const item of items)container.insertBefore(item.node,none);update();},
+      show(value){search.value='';filter.value=value;update();filter.focus({preventScroll:true});container.scrollIntoView({block:'start'});}
+    };
   }
-  return {disclosure,icon,searchableList,confirmAction,actionPanel};
+  return {disclosure,icon,empty,searchableList,confirmAction,actionPanel};
 }
 
 export const adminLinks=[
@@ -102,11 +116,11 @@ export const adminLinks=[
   ['/admin?view=review','审核发布'],['/admin?view=published','课程库'],
   ['/admin?view=issues','问题反馈'],['/admin?view=materials','材料库'],
   ['/admin','机构与服务','机构运营'],['/admin?view=usage','服务额度'],
-  ['/admin?view=models','模型与制作预算','系统设置'],['/admin?view=speech','音色设置'],['/admin?view=recordings','录音留存']
+  ['/admin?view=models','模型与制作预算','系统设置'],['/admin?view=speech','音色设置'],['/admin?view=recordings','录音留存'],['/admin?view=operations','系统运维']
 ];
 export function adminDestination(query){
   const view=query.get('intent')==='create-course'?'authoring':query.get('view')??'tenants';
-  if(['review','published','speech','recordings','issues','models','usage','materials'].includes(view))return `/admin?view=${view}`;
+  if(['review','published','speech','recordings','issues','models','usage','materials','operations'].includes(view))return `/admin?view=${view}`;
   if(view==='legacy')return '/admin?view=published';
   if(['authoring','courses'].includes(view))return '/admin?view=authoring';
   return '/admin';

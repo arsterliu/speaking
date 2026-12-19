@@ -1,3 +1,5 @@
+import {partnerQuestion} from './scene-follow-up.mjs';
+
 const words = text => String(text).replaceAll('’', "'").toLowerCase().match(/[a-z]+(?:'[a-z]+)?/g) ?? [];
 const recoveryVocabulary = words("I'm listening. Could you say that another way? Sorry, hello hi okay thanks thank you yes no let's keep talking tell me more about it sounds good nice great please can we and or the a an is are at in to your our my now together");
 
@@ -25,7 +27,14 @@ export function recoveryFor({ technicalError, stage, understanding = {}, action 
   if(inputMode==='audio'&&practiceLanguage==='English'&&/[\u3400-\u9fff]/u.test(transcript??'')&&!/[a-z]/iu.test(transcript??''))return {kind:'recognition_language',speaker:'system',text:recoveryTexts.recognition_language};
   if(context?.sceneMode){
     const goal=context.goals.find(g=>!context.completedGoalIds?.includes(g.id));
-    if(goal)return {kind:'goal_unconfirmed',speaker:'system',text:`这句话尚未确认完成当前沟通目标：${goal.meaningZh}。可以换一种说法，或查看提示后继续。`};
+    if(goal){
+      const partial = understanding.followUp;
+      const question = partnerQuestion(partial);
+      if (!context.followUp && question && partial.goalId === goal.id && !understanding.goalIds?.length)
+        return {kind:'scene_follow_up', speaker:'partner', text:question};
+      const meaning=goal.meaningZh.trim();
+      return {kind:'goal_unconfirmed',speaker:'system',text:`这句话尚未确认完成当前沟通目标：${meaning}${/[。！？.!?]$/u.test(meaning)?'':'。'}可以换一种说法，或查看提示后继续。`};
+    }
   }
   const understood = understanding.meaningUnderstood === true || ['answer', 'question', 'out_of_scope'].includes(understanding.intent);
   const kind = understood ? 'conversation' : 'meaning_unclear';

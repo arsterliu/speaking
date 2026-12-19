@@ -18,10 +18,15 @@
     "test:ui-roles": "node --test tests/workspace-role-ui.test.mjs tests/workspace-home.test.mjs tests/workspace-design.test.mjs",
     "test:teaching": "node --test tests/teaching-organization.test.mjs",
     "test:learning": "node --test tests/institution-learning.test.mjs tests/institution-feedback.test.mjs",
+    "check:practice-latency": "node scripts/check-practice-latency.mjs",
+    "check:practice-realtime": "node scripts/check-practice-realtime.mjs",
     "test:operations": "node --test tests/runtime-operations.test.mjs tests/learning-retention.test.mjs",
     "test:postgres": "node --env-file-if-exists=.env.i6.local --test tests/integration/postgres.test.mjs",
     "test:postgres:local": "node scripts/local-postgres-qa.mjs",
     "ops:check": "node --env-file-if-exists=.env.local scripts/preflight.mjs",
+    "deploy:package": "node scripts/package-deploy.mjs",
+    "backup:daily": "node scripts/scheduled-backup.mjs",
+    "resources": "node --env-file-if-exists=.env.local scripts/course-storage.mjs",
     "db:backup": "node --env-file-if-exists=.env.local scripts/backup.mjs backup",
     "db:restore-drill": "node --env-file-if-exists=.env.local scripts/backup.mjs restore-drill",
     "data:preview": "node --env-file-if-exists=.env.local scripts/retention.mjs preview",
@@ -33,9 +38,14 @@
     "evaluate": "node --env-file-if-exists=.env.local scripts/evaluate.mjs",
     "prepare-audio": "node --env-file-if-exists=.env.local scripts/prepare-audio.mjs",
     "check": "node scripts/check.mjs",
+    "check:scene-practice": "node --env-file-if-exists=.env.local scripts/check-scene-practice.mjs",
+    "check:scene-meaning": "node scripts/check-scene-meaning.mjs",
+    "check:scene-stability": "node scripts/check-scene-stability.mjs",
     "pronunciation": "node --env-file-if-exists=.env.local scripts/pronunciation-pilot.mjs",
     "speech:initialize": "node --env-file-if-exists=.env.local scripts/speech-settings.mjs initialize",
-    "recordings:configure-oss": "node --env-file-if-exists=.env.local scripts/configure-recording-oss.mjs"
+    "cos:check": "node --env-file-if-exists=.env.local scripts/check-cos.mjs",
+    "recordings:configure-cos": "node --env-file-if-exists=.env.local scripts/configure-recording-oss.mjs cos",
+    "recordings:configure-oss": "node --env-file-if-exists=.env.local scripts/configure-recording-oss.mjs oss"
   },
   "optionalDependencies": {
     "microsoft-cognitiveservices-speech-sdk": "1.52.0"
@@ -43,6 +53,7 @@
   "dependencies": {
     "ali-oss": "6.23.0",
     "better-auth": "1.7.7",
+    "cos-nodejs-sdk-v5": "3.0.0",
     "kysely": "0.29.6",
     "pdfjs-dist": "6.4.299",
     "pg": "8.23.1",

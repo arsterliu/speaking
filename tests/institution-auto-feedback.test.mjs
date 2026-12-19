@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { accountFixture } from './helpers/accounts.mjs';
 import { seedLearning } from './helpers/learning.mjs';
-import { syntheticAudio, syntheticConfig, syntheticResult } from './helpers/feedback.mjs';
+import { insertSyntheticAttempt, syntheticAudio, syntheticConfig, syntheticResult } from './helpers/feedback.mjs';
 import { createProvider } from '../server/providers.mjs';
 import { createServiceUsage } from '../server/service-usage.mjs';
 import { automaticAssessmentReference } from '../server/institution-pronunciation.mjs';
+import { pcmFromWave, waveFromPcm } from '../server/pronunciation-assessment.mjs';
 
 test('自动评测准入：只有正常继续的语音，澄清即使已有部分目标证据也跳过',()=>{
   const valid={inputMode:'audio',transcript:'Yes, I likes apples.',technicalError:null,informationComplete:true,understanding:{intent:'answer'},response:{source:'fixed',fallbackReason:null}};
@@ -73,4 +74,88 @@ test('自动评测额度不足不影响对话保存，不生成零分或重试',
   assert.equal(after.step,'bananas');assert.equal(after.outcome.spoken,1);assert.deepEqual(after.feedback,[]);
   await l.learning.action(l.principal,before.id,'submit',input);await l.learning.drainFeedback();
   assert.equal(calls,0);assert.equal((await usage.read(f.platform.id,f.alpha.id)).periods[0].assessmentsUsed,0);
+});
+
+test('自动评测只复用当轮识别音频，独立评测仍校验并解码原始录音，成功和失败都记录耗时',async t=>{
+  const f=await accountFixture(t),waves=[],graded=[];
+  let decoded=0;
+  const provider={...createProvider({mode:'demo'}),transcribe:async audio=>{
+    waves.push(audio.base64);
+    return {text:waves.length===1?'Yes, I like apples.':"No, I don't like bananas."};
+  }};
+  const l=await seedLearning(f,{providerFactory:()=>provider,pronunciation:{
+    config:syntheticConfig,normalize:async audio=>{decoded++;return audio;},
+    assessorFactory:async()=>({assess:async pcm=>{
+      graded.push(pcm);
+      if(graded.length===2)throw Error('synthetic assessment failure');
+      return syntheticResult();
+    }})
+  }});
+  const {principal,learning}=l;
+  t.after(()=>learning.close());
+  let view=await learning.start(principal,{taskId:l.task.id,requestId:randomUUID()});
+  for(const fill of [12,34]){
+    const audio={mimeType:'audio/wav',base64:waveFromPcm(Buffer.alloc(3200,fill)).toString('base64')};
+    const input={requestId:randomUUID(),revision:view.revision,audio};
+    view=await learning.action(principal,view.id,'submit',input);
+    await learning.drainFeedback();
+    await learning.action(principal,view.id,'submit',input);
+  }
+  assert.equal(decoded,0);
+  assert.equal(waves.length,2);
+  assert.notEqual(waves[0],waves[1]);
+  assert.deepEqual(graded,waves.map(wave=>pcmFromWave(Buffer.from(wave,'base64'))));
+  const persisted=await f.database.query('SELECT state,public_view FROM speaking.learning_sessions WHERE id=$1',[view.id]);
+  for(const wave of waves)assert.ok(!JSON.stringify([view,persisted.rows]).includes(wave));
+  const usage=await createServiceUsage(f.database).read(f.platform.id,f.alpha.id);
+  const rows=usage.rows.filter(r=>r.stage==='pronunciation');
+  assert.deepEqual(rows.map(r=>r.status).sort(),['responded','unknown']);
+  for(const {metrics} of rows){
+    assert.equal(metrics.inputSeconds,0.1);
+    assert.ok(Number.isInteger(metrics.latencyMs)&&metrics.latencyMs>=0);
+  }
+  const manual=await insertSyntheticAttempt(f.database,f.alpha.id,view.id);
+  await assert.rejects(learning.assess(principal,view.id,{...manual,normalizedWaveBase64:waves[0]}),{code:'INVALID_FEEDBACK_INPUT'});
+  await assert.rejects(learning.assess(principal,view.id,{...manual,audio:{mimeType:'audio/wav',base64:waves[1]}}),{code:'RECORDING_MISMATCH'});
+  assert.equal(decoded,0);
+  assert.equal((await learning.assess(principal,view.id,manual)).status,'succeeded');
+  assert.equal(decoded,1);
+  assert.deepEqual(graded.at(-1),pcmFromWave(Buffer.from(manual.audio.base64,'base64')));
+});
+
+test('保存录音期间可启动测评，提交返回时已有测评记录，无需等待出分',async t=>{
+  const f=await accountFixture(t),started=Promise.withResolvers(),release=Promise.withResolvers();
+  let saving=false,overlap=false,timer;
+  const l=await seedLearning(f,{preview:false,providerFactory:()=>({
+    ...createProvider({mode:'demo'}),capabilities:{text:true,speech:true},transcribe:async()=>({text:'I like apples.'})
+  }),recordings:{enabled:true,async save(){
+    saving=true;
+    await started.promise;
+    saving=false;
+  }},pronunciation:{config:syntheticConfig,assessorFactory:async()=>({async assess(){
+    overlap=saving;
+    started.resolve();
+    await release.promise;
+    return syntheticResult();
+  }})}});
+  const task=await l.catalog.assign(f.teacher.id,f.alpha.id,{classId:l.group.id,versionId:l.version.id,
+    title:'口语练习',studentIds:null,retainRecordings:true});
+  const before=await l.learning.start(l.principal,{taskId:task.id,requestId:randomUUID()});
+  const submit=l.learning.action(l.principal,before.id,'submit',{revision:before.revision,requestId:randomUUID(),audio:syntheticAudio});
+  try{
+    const after=await Promise.race([submit,new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error('录音保存和评测未并行启动，或提交仍在等待出分')),5000);
+    })]);
+    assert.equal(overlap,true);
+    assert.equal(saving,false);
+    assert.equal(after.feedback[0].attemptId,after.latestRecording.attemptId);
+    assert.equal(after.feedback[0].status,'pending');
+    release.resolve();
+    await l.learning.drainFeedback();
+    assert.equal((await l.learning.get(l.principal,before.id)).feedback[0].status,'succeeded');
+  } finally {
+    clearTimeout(timer);started.resolve();release.resolve();
+    await Promise.allSettled([submit]);
+    await l.learning.close();
+  }
 });

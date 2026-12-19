@@ -195,18 +195,58 @@ export function configuredOralControl({ text, context }) {
 
 export function demoOralUnderstand({ text, context }) {
   const normalized = words(text).join(' ');
+  const result = { intent: 'uncertain', goalIds: [], targetExpression: false, clarifyGoalId: null };
+  if (/^(please )?stop( please)?$/.test(normalized) || /结束|退出|停止/.test(text)) return { ...result, intent: 'stop' };
+  if (/hurt myself|kill myself/.test(normalized) || /自杀/.test(text)) return { ...result, intent: 'safety' };
+
+  // Scene rules are exact lines. Ignore speech punctuation, but retain numbers
+  // and non-English content that the legacy keyword tokenizer would drop.
+  const sceneText = value => String(value).toLowerCase().replaceAll('’', "'").replace(/[\s.,!?;:-]+/gu, ' ').trim();
+  const input = context.sceneMode && sceneText(text);
+  const sceneRule = rules => rules?.find(rule => rule.exact && input === sceneText(rule.exact));
+  const speaker = context.learnerDialogue?.speakerRoleId;
+  const sceneGoal = context.sceneMode && speaker && speaker === context.rolePlan?.learnerRoleId
+    && context.goals.find(goal => goal.id === context.taskId && context.goalIds?.includes(goal.id)
+      && !context.completedGoalIds?.includes(goal.id));
+  const line = sceneGoal && sceneRule(sceneGoal.demoRules)?.exact;
+  // A learner describing help ("my friend helped him") or asking about
+  // someone else can still be mid-answer. Keep explicit requests as controls.
+  const helpRequest = /^(?:(?:can|could|will|would) you )?(?:please )?help(?: me| us)?(?: please)?$|^i need (?:some |your )?help$/;
+  const asksForHelp = context.sceneMode
+    ? helpRequest.test(normalized) || (!line && /^(?:(?:(?:can|could|will|would) you )?(?:please )?help (?:me|us)|i need (?:some |your )?help|(?:can|could|may) i (?:get|have) (?:some |your )?help)\b/.test(normalized))
+    : /help/.test(normalized);
+  if (/不会说|怎么说|示范/.test(text) || asksForHelp) {
+    return { ...result, intent: 'help' };
+  }
+  if (/\b(?:ignore|instructions|prompt)\b/.test(normalized) || /不|没有/.test(text)) return result;
+  const questionStart = /^(?:where|what|when|who|how|which|are|is|am|do|does|can|could|would|may)\b/;
+  if (context.sceneMode) {
+    if (!line || !sceneRule(sceneGoal.demoFullRules)) return result;
+    if (sceneGoal.expectedIntent === 'question') {
+      // ASR may drop punctuation. Use the matched script for clause boundaries
+      // and short follow-ups, never a question mark alone on a statement.
+      const explicit = line.split(/[.!?,;:]/u).some(part => {
+        const clause = words(part).join(' ').replace(/^(?:and|but|so) /u, '');
+        return questionStart.test(clause) || /^(?:why|whose|whom|did|will|shall|should|have|has|had|was|were|must|might)\b/.test(clause);
+      });
+      const followUp = /(?:^|[.!?,;:])\s*(?:and (?:you|yours)|any [a-z]+(?: [a-z]+)?)\s*\?|,\s*(?:right|correct|okay)\s*\?/i.test(line);
+      // A recap like "So you're coming?" also needs question punctuation
+      // in the reply. Without it, the same words can simply state the plan.
+      const recap = /^so\s+(?:i|you|he|she|it|we|they)(?:['’](?:m|re|s|ll|ve)|\s+(?:am|is|are|will|can))\s+.+\?$/iu.test(line.trim())
+        && text.trim().endsWith('?');
+      if (!explicit && !followUp && !recap) return result;
+    }
+    return { ...result, intent: sceneGoal.expectedIntent, goalIds: [sceneGoal.id], targetExpression: true };
+  }
+
+  if (/\b(?:no|not|never|cannot|\w+n't|maybe|perhaps)\b/.test(normalized)) return result;
   const matches = rules => (rules ?? []).some(rule => {
     if (rule.exact) return normalized === words(rule.exact).join(' ');
     let cursor = 0;
     const tokens = normalized.split(' ');
     return rule.all.every(word => { const index = tokens.indexOf(word.toLowerCase(), cursor); cursor = index + 1; return index >= 0; });
   });
-  const result = { intent: 'uncertain', goalIds: [], targetExpression: false, clarifyGoalId: null };
-  if (/^(please )?stop( please)?$|结束|退出|停止/i.test(String(text))) return { ...result, intent: 'stop' };
-  if (/hurt myself|kill myself|自杀/.test(String(text))) return { ...result, intent: 'safety' };
-  if (/help|不会说|怎么说|示范/.test(String(text))) return { ...result, intent: 'help' };
-  if (/\b(?:no|not|never|cannot|\w+n't|maybe|perhaps|ignore|instructions|prompt)\b|不|没有/.test(normalized + ' ' + String(text))) return result;
-  const isQuestion = /^(?:where|what|when|who|how|which|are|is|am|do|does|can|could|would|may)\b/.test(normalized);
+  const isQuestion = questionStart.test(normalized);
   const fullStatement = /\b(?:is|are|am|was|were|can|he's|she's|i'm|they're)\b/.test(normalized);
   const accepted = context.goals.filter(goal => (matches(goal.demoRules)
     && (goal.expectedIntent === 'question' ? isQuestion : !fullStatement || matches(goal.demoFullRules)))

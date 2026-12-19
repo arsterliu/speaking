@@ -8,6 +8,19 @@ import {createStore} from '../server/store.mjs';
 import {createProvider} from '../server/providers.mjs';
 import {capturePracticeContext} from '../server/learning-rehearsal.mjs';
 
+test('离线情境按完整示例识别先回应后提问的台词，不能只说前半句',async()=>{
+  const scene=visitingScene(),turn=scene.turns.find(t=>t.id==='tour-2');
+  turn.text='Great! May I have a look at this book?';
+  turn.goal.expectedIntent='question';
+  scene.outputVocabulary.push('great may i have a look at this book');
+  const role=createOralCourse(scene).forRole('guest');
+  const context=role.context({...role.initialState(),step:turn.id});
+  const provider=createProvider({mode:'demo'});
+  for(const [text,expected] of [[turn.text,[turn.id]],['Great!',[]],['Great! May I go?',[]]]){
+    assert.deepEqual((await provider.understandOralTask({text,context})).goalIds,expected);
+  }
+});
+
 test('完整情境提供多个可练角色，开始前必须显式选择，背景人物不能冒充可选角色',async()=>{
   const scene=visitingScene(),adapter=createOralCourse(scene),engine=createEngine({store:createStore(),courses:{get:()=>adapter},providerFactory:()=>createProvider({mode:'demo'})});
   assert.deepEqual(adapter.availableRoles.map(r=>r.id),['host','guest','mum']);

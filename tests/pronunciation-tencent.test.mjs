@@ -165,6 +165,50 @@ test('静音、异常分数、部分时间和标点不生成虚假零分', () =>
   assert.throws(() => validateAssessmentResult({ status: 'assessed', issues: [], segments: [{ text: 'Hello', offset: 0, duration: 1, accuracy: 90, fluency: 90, words: [word] }] }));
 });
 
+test('课堂录音模式签名包含录音标记，握手后整段发送 30 秒原声，结束控制消息不受流式背压限制', async () => {
+  const pcm=Buffer.alloc(30*32000,5);
+  const fixture=socketFixture({acknowledge:false,behavior(socket,state,stage){
+    if(stage==='frame'){
+      socket.bufferedAmount=pcm.length;
+      socket.message({code:0,result:{...raw,SentenceId:0,PronAccuracy:12}});
+    }else socket.message({code:0,final:1,result:{...raw,SentenceId:0}});
+  }});
+  const assessor=await createTencentAssessor(config,fixture);
+  const pending=assessor.assess(pcm,{durationSeconds:30,referenceText:'Hello!',recorded:true,timeoutMs:1000});
+  const {state}=fixture;
+  assert.deepEqual(state.frames,[]);
+  const url=new URL(state.url);
+  assert.equal(url.searchParams.get('rec_mode'),'1');
+  assert.equal(url.searchParams.get('eval_mode'),'1');
+  assert.equal(url.searchParams.get('ref_text'),'Hello!');
+  const query=[...url.searchParams.keys()].filter(key=>key!=='signature').sort().map(key=>key+'='+url.searchParams.get(key)).join('&');
+  assert.equal(url.searchParams.get('signature'),createHmac('sha1',config.secretKey).update(url.host+url.pathname+'?'+query).digest('base64'));
+  state.socket.message({code:0});
+  assert.equal((await pending).segments[0].accuracy,80);
+  assert.deepEqual(state.frames,[pcm]);
+  assert.equal(state.end,1);
+  assert.equal(state.closed,1);
+  assert.equal(state.connections,1);
+});
+
+test('课堂整段录音遇到拒绝、取消或断线，不会切换到流式重新发送',async()=>{
+  const options={durationSeconds:4,referenceText:'Hello!',recorded:true,timeoutMs:1000};
+  const pcm=Buffer.alloc(4*32000);
+  for(const kind of ['denied','cancel','disconnect']){
+    const controller=new AbortController();
+    const fixture=socketFixture(kind==='denied'?{handshake:{code:4002}}:{behavior(socket,state,stage){
+      if(stage==='frame'&&kind==='cancel')controller.abort();
+      if(stage==='end')socket.dispatchEvent(new Event('close'));
+    }});
+    const assessor=await createTencentAssessor(config,fixture);
+    await assert.rejects(assessor.assess(pcm,{...options,signal:controller.signal}));
+    assert.equal(fixture.state.connections,1);
+    assert.equal(fixture.state.frames.length,kind==='denied'?0:1);
+    assert.equal(fixture.state.end,kind==='disconnect'?1:0);
+    assert.equal(fixture.state.closed,1);
+  }
+});
+
 test('等待握手，实时率传输 40ms PCM 分片，只使用完整最终结果', async () => {
   const fixture = socketFixture();
   const assessor = await createAssessor(config, fixture);

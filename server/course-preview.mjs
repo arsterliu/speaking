@@ -154,7 +154,8 @@ export function createCoursePreview(database,{access,config=loadConfig(),provide
         const current=await owned(actor,tenant,draftId,id,{write:true});
         usageId=await recordUsage(current.row,'pronunciation');
         phase='provider';
-        const assessor=await assessorFactory(settings),raw=await assessor.assess(pcm,{durationSeconds:seconds,referenceText:reference,signal,timeoutMs:38000});
+        // Like a student submission, this is an already completed recording.
+        const assessor=await assessorFactory(settings),raw=await assessor.assess(pcm,{durationSeconds:seconds,referenceText:reference,signal,timeoutMs:38000,recorded:true});
         phase='validation';
         const validated=validateAssessmentResult(raw);phase='authorization';await allowed();signal.throwIfAborted();phase='validation';
         if(validated.status==='assessed'&&validated.segments.length===1){const s=validated.segments[0];result={accuracy:s.accuracy,fluency:s.fluency,words:s.words.map(w=>({word:w.word,accuracy:w.accuracy,review:w.accuracy!==null&&w.accuracy<60}))};status='succeeded';}else{status='unassessable';result={reason:validated.issues?.includes('no-match')?'no_match':validated.issues?.includes('incomplete-stream')?'incomplete_stream':'invalid_assessment'};}

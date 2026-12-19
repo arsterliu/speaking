@@ -1,3 +1,5 @@
+import {createCoursePackages} from './course-packages.mjs';
+import {createPlatformOperations} from './platform-operations.mjs';
 import {createAccountProfiles} from './account-profiles.mjs';
 import {createStudentFamily} from './student-family.mjs';
 import {accountProfilesHttp} from './account-profiles-http.mjs';
@@ -40,13 +42,22 @@ const pages = ['/login', '/join', '/workspaces', '/account', '/admin', '/org', '
 const pageRoles = { '/org': ['org_owner', 'org_admin'], '/teach': ['teacher'], '/learn': ['student'] };
 const publicFiles = { '/workspace.js': ['workspace.js', 'text/javascript; charset=utf-8'], '/workspace.css': ['workspace.css', 'text/css; charset=utf-8'] };
 publicFiles['/workspace-teaching.js'] = ['workspace-teaching.js', 'text/javascript; charset=utf-8'];
+publicFiles['/workspace-organization.js'] = ['workspace-organization.js', 'text/javascript; charset=utf-8'];
+publicFiles['/workspace-platform.js'] = ['workspace-platform.js', 'text/javascript; charset=utf-8'];
+publicFiles['/workspace-operations.js'] = ['workspace-operations.js', 'text/javascript; charset=utf-8'];
+publicFiles['/workspace-operations.css'] = ['workspace-operations.css', 'text/css; charset=utf-8'];
 publicFiles['/workspace-family.js'] = ['workspace-family.js', 'text/javascript; charset=utf-8'];
 publicFiles['/student-recording.js'] = ['student-recording.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-learning.js'] = ['workspace-learning.js', 'text/javascript; charset=utf-8'];
+publicFiles['/goal-progress-report.js'] = ['goal-progress-report.js', 'text/javascript; charset=utf-8'];
+publicFiles['/practice-entry.js'] = ['practice-entry.js', 'text/javascript; charset=utf-8'];
+publicFiles['/practice-entry.css'] = ['practice-entry.css', 'text/css; charset=utf-8'];
 for(const name of ['lesson-review-view','learning-review','workspace-learning-history','workspace-help','practice-results','practice-errors','authoring-navigation','workspace-routes'])publicFiles[`/${name}.js`]=[`${name}.js`,'text/javascript; charset=utf-8'];
 publicFiles['/workspace-preview-report.js'] = ['workspace-preview-report.js', 'text/javascript; charset=utf-8'];
 publicFiles['/practice-conversation.js'] = ['practice-conversation.js', 'text/javascript; charset=utf-8'];
 publicFiles['/transcript-preview.js'] = ['transcript-preview.js', 'text/javascript; charset=utf-8'];
+for(const name of ['realtime-capture','realtime-worklet'])publicFiles[`/${name}.js`]=[`${name}.js`,'text/javascript; charset=utf-8'];
+publicFiles['/practice-timing.js'] = ['practice-timing.js', 'text/javascript; charset=utf-8'];
 publicFiles['/preview-notes.js'] = ['preview-notes.js', 'text/javascript; charset=utf-8'];
 publicFiles['/dialogue-label.js'] = ['dialogue-label.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-design.js'] = ['workspace-design.js', 'text/javascript; charset=utf-8'];
@@ -55,6 +66,7 @@ publicFiles['/theme.css'] = ['theme.css', 'text/css; charset=utf-8'];
 publicFiles['/learning-ui.css'] = ['learning-ui.css', 'text/css; charset=utf-8'];
 publicFiles['/workspace-course-state.js'] = ['workspace-course-state.js', 'text/javascript; charset=utf-8'];
 publicFiles['/course-workflow.js'] = ['course-workflow.js', 'text/javascript; charset=utf-8'];
+publicFiles['/workspace-course-packages.js'] = ['workspace-course-packages.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-curricula.js'] = ['workspace-curricula.js', 'text/javascript; charset=utf-8'];
 publicFiles['/workspace-review-actions.js'] = ['workspace-review-actions.js', 'text/javascript; charset=utf-8'];
 for (const name of ['microphone','lightbulb','play']) publicFiles[`/assets/icons/${name}.svg`] = [`assets/icons/${name}.svg`, 'image/svg+xml'];
@@ -94,7 +106,7 @@ async function bodyOf(req, limit = 16384) {
   try { const data = JSON.parse(Buffer.concat(chunks).toString()); requireValue(data && typeof data === 'object' && !Array.isArray(data)); return data; }
   catch { throw fault('INVALID_JSON', '请求内容无效。'); }
 }
-export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, catalog, learning, retention, recordings, materials, authoring, authoringModels, publication, art, issues, batches, speechSettings, speechPreview:providedSpeechPreview, trustedProxyIps = [] } = {}) {
+export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, catalog, learning, retention, recordings, operations, materials, authoring, authoringModels, publication, art, packages, issues, batches, speechSettings, speechPreview:providedSpeechPreview, trustedProxyIps = [] } = {}) {
   appOrigin(baseURL);
   const tenants = database && createTenantService(database);
   const invites = database && createInvitationService(database);
@@ -103,12 +115,14 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
   const workspaceHome=database&&createWorkspaceHome(database);
   catalog ??= database && createLearningCatalog(database);
   recordings ??= database && createStudentRecordings(database);
+  operations ??= database && createPlatformOperations(database,{recordings});
   learning ??= database && createInstitutionLearning(database,{recordings});
   retention ??= database && createLearningRetention(database);
   materials ??= database && createContentMaterials(database);
   authoringModels ??= database && createAuthoringModels(database, { secret });
   publication ??= database && createCoursePublication(database);
   art ??= database && createCourseArt(database,{publication,models:authoringModels});
+  packages ??= database&&createCoursePackages(database,{materials});
   authoring ??= database && createCourseAuthoring(database, { materials, models: authoringModels, publication });
   issues ??= database && createCourseIssues(database,{publication,materials,models:authoringModels});
   batches ??= database&&createAuthoringBatches(database,{materials,models:authoringModels,authoring});
@@ -191,7 +205,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
     return json(res, { ok: true });
   }
   async function learningRoute(req,res,principal,suffix) {
-    const route=/^(tasks|sessions)(?:\/([^/]+))?(?:\/(submit|help|skip|decide|stop|access|media|images)(?:\/([^/]+))?)?$/u.exec(suffix);
+    const route=/^(tasks|sessions)(?:\/([^/]+))?(?:\/(submit|realtime|help|skip|decide|stop|access|media|images)(?:\/([^/]+))?)?$/u.exec(suffix);
     requireValue(route,'NOT_FOUND','页面不存在。',404);
     const [,resource,id,operation,mediaId]=route;if(id)validId(id);if(mediaId)validId(mediaId);
     const controller=new AbortController();res.once('close',()=>{if(!res.writableEnded)controller.abort();});
@@ -202,11 +216,50 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
     if(resource==='tasks'&&!id&&req.method==='GET')return json(res,await learning.list(principal));
     if(resource==='sessions'&&!id&&req.method==='POST')return json(res,await learning.start(principal,await bodyOf(req),controller.signal),201);
     if(resource==='sessions'&&id) {
-      if(!operation&&req.method==='GET')return json(res,await learning.get(principal,id));
-      if(operation==='access'&&req.method==='GET')return json(res,await learning.access(principal,id));
+      if(!operation&&req.method==='GET'){
+        const feedbackAttempt=req.headers['x-feedback-attempt'];
+        if(req.headers.prefer!=='wait=2'||!uuid.test(feedbackAttempt))return json(res,await learning.get(principal,id));
+        let applied=false;
+        try{
+          const result=await learning.get(principal,id,{feedbackAttempt,signal:controller.signal,onWait:()=>{applied=true;}});
+          if(controller.signal.aborted)return;
+          if(applied)res.setHeader('Preference-Applied','wait=2');
+          return json(res,result);
+        }catch(error){if(!controller.signal.aborted)throw error;}
+        return;
+      }
+      if(operation==='access'&&req.method==='GET'){
+        const wait=req.headers.prefer==='wait=1';
+        try{
+          const result=await learning.access(principal,id,{wait,signal:controller.signal});
+          if(!controller.signal.aborted)return json(res,result);
+        } catch(error){if(!controller.signal.aborted)throw error;}
+        return;
+      }
       if(operation==='media'&&mediaId&&req.method==='GET') {const audio=await learning.media(principal,id,mediaId);res.writeHead(200,{'Content-Type':audio.mimeType});return res.end(audio.bytes);}
       if(operation==='stop'&&req.method==='POST')return json(res,await learning.stop(principal,id));
-      if(['submit','help','skip','decide'].includes(operation)&&req.method==='POST')return json(res,await learning.action(principal,id,operation,await bodyOf(req,['submit','help'].includes(operation)?12*1024*1024:16384),controller.signal));
+      if(operation==='realtime'&&!mediaId&&req.method==='POST'){
+        const input=await bodyOf(req,48*1024);
+        const value=await learning.realtime(principal,id,input,controller.signal);
+        if(!controller.signal.aborted)return json(res,value);
+        return;
+      }
+      if(operation==='submit'&&req.method==='POST'){
+        // DevTools / PerformanceResourceTiming only. No user or course identifiers.
+        const metrics=[];
+        const measure=async(name,work)=>{
+          const start=performance.now();
+          try{return await work();}
+          finally{metrics.push(`${name};dur=${(performance.now()-start).toFixed(1)}`);}
+        };
+        const result=await measure('submit',async()=>{
+          const input=await measure('receive',()=>bodyOf(req,12*1024*1024));
+          return learning.action(principal,id,operation,input,controller.signal,measure);
+        });
+        res.setHeader('Server-Timing',metrics.join(', '));
+        return json(res,result);
+      }
+      if(['help','skip','decide'].includes(operation)&&req.method==='POST')return json(res,await learning.action(principal,id,operation,await bodyOf(req,operation==='help'?12*1024*1024:16384),controller.signal));
     }
     throw fault('NOT_FOUND','操作不存在。',404);
   }
@@ -313,7 +366,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
       if (await publicationHttp({ req,res,path,login,service:publication,art,tenants,selected,json,bodyOf,rate })) return;
       if (await courseIssuesHttp({req,res,path,login,service:issues,tenants,selected,json,bodyOf,rate})) return;
       if (await authoringBatchesHttp({req,res,path,login,service:batches,tenants,selected,json,bodyOf,rate}))return;
-      if (await authoringHttp({ req,res,path,login,service:authoring,art,models:authoringModels,tenants,selected,json,bodyOf,rate })) return;
+      if (await authoringHttp({ req,res,path,login,service:authoring,art,packages,models:authoringModels,tenants,selected,json,bodyOf,rate })) return;
       if(req.method==='POST'&&['/api/guardian-invitations/preview','/api/guardian-invitations/accept'].includes(path)) {
         await rate(req,'guardian-accept',30);const input=await bodyOf(req);
         return json(res,path.endsWith('/preview')?await guardians.preview(login.actorId,input.token):await guardians.accept(login.actorId,input.token,{confirmed:input.confirmed}));
@@ -391,12 +444,16 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
       }
       if (path.startsWith('/api/platform/')) {
         await platform(login);
+        if(path==='/api/platform/operations'&&req.method==='GET')return json(res,await operations.read());
         if(path==='/api/platform/recordings'&&req.method==='GET')return json(res,await recordings.policy());
         if(path==='/api/platform/recordings'&&req.method==='PUT')return json(res,await recordings.setPolicy(await bodyOf(req,2048)));
         const usageRoute=/^\/api\/platform\/tenants\/([^/]+)\/(usage|periods)(?:\/([^/]+))?$/u.exec(path);
         if(usageRoute) {
           const [,tenant,kind,id]=usageRoute;validId(tenant);if(id)validId(id);
-          if(kind==='usage'&&!id&&req.method==='GET')return json(res,await usage.read(login.actorId,tenant));
+          if(kind==='usage'&&!id&&req.method==='GET'){
+            const query=new URL(req.url,baseURL).searchParams;
+            return json(res,await usage.read(login.actorId,tenant,{scope:query.get('scope')??'all',before:query.get('before')}));
+          }
           if(kind==='periods'&&!id&&req.method==='PUT')return json(res,await usage.savePeriod(login.actorId,tenant,await bodyOf(req)));
           if(kind==='usage'&&id&&req.method==='PATCH')return json(res,await usage.reconcile(login.actorId,tenant,id,await bodyOf(req)));
         }
@@ -412,7 +469,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
         const revokeRoute = /^\/api\/platform\/invitations\/([^/]+)$/u.exec(path);
         if (revokeRoute && req.method === 'DELETE') return json(res, await invites.revoke(login.actorId, validId(revokeRoute[1])));
       }
-      const curriculumRoute=/^\/api\/(org|teach)\/([^/]+)\/(courses|assignments)(?:\/([^/]+))?(?:\/(results|report))?$/u.exec(path);
+      const curriculumRoute=/^\/api\/(org|teach)\/([^/]+)\/(courses|assignments)(?:\/([^/]+))?(?:\/(results|report|goals))?$/u.exec(path);
       if(curriculumRoute) {
         const [,area,tenantId,resource,itemId,operation]=curriculumRoute;validId(tenantId);if(itemId)validId(itemId);
         requireValue(await selected(login)===tenantId && req.headers['x-tenant-id']===tenantId,'TENANT_SELECTION_CHANGED','当前机构已切换，请刷新页面。',409);
@@ -427,6 +484,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
             requireValue(!input.retainRecordings||recordings.enabled,'RECORDING_STORAGE_UNAVAILABLE','作业录音留存尚未配置。',503);
             return json(res,await catalog.assign(login.actorId,tenantId,input,scope),201);
           }
+          if(itemId&&operation==='goals'&&req.method==='POST')return json(res,await catalog.assignGoals(login.actorId,tenantId,itemId,await bodyOf(req),scope),201);
           if(itemId&&operation==='results'&&req.method==='GET')return json(res,await catalog.results(login.actorId,tenantId,itemId,scope));
           if(itemId&&operation==='report'&&req.method==='GET')return json(res,summarizeLearningReport(await catalog.results(login.actorId,tenantId,itemId,scope)));
           if(itemId&&!operation&&req.method==='DELETE')return json(res,await catalog.withdraw(login.actorId,tenantId,itemId,scope));
@@ -461,10 +519,11 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
 
         }
       }
-      const orgRoute = /^\/api\/org\/([^/]+)\/(members|invitations|ownership|audit)(?:\/([^/]+))?$/u.exec(path);
+      const orgRoute = /^\/api\/org\/([^/]+)\/(members|invitations|ownership|audit|classroom-balance)(?:\/([^/]+))?$/u.exec(path);
       if (orgRoute) {
         const [, tenantId, resource, itemId] = orgRoute; validId(tenantId); if (itemId) validId(itemId);
         requireValue(await selected(login) === tenantId && req.headers['x-tenant-id'] === tenantId, 'TENANT_SELECTION_CHANGED', '当前机构已切换，请刷新页面后再操作。', 409);
+        if (resource === 'classroom-balance' && req.method === 'GET' && !itemId) return json(res, await usage.classroomBalance(login.actorId, tenantId));
         if (resource === 'members' && req.method === 'GET' && !itemId) return json(res, await tenants.listMembers(login.actorId, tenantId));
         if (resource === 'audit' && req.method === 'GET' && !itemId) return json(res, await tenants.listAudit(login.actorId, tenantId));
         if (resource === 'invitations' && req.method === 'GET' && !itemId) return json(res, await invites.list(login.actorId, tenantId));
@@ -480,6 +539,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
       }
       throw fault('NOT_FOUND', '没有这个页面或接口。', 404);
     } catch (error) {
+      if((error.status||500)>=500)operations?.record('request');
       if (res.headersSent) return res.end();
       if (req.method === 'GET' && !path.startsWith('/api/') && ['LOGIN_REQUIRED', 'SERVICE_NOT_CONFIGURED'].includes(error.code)) return redirect(res, '/login');
       if (req.method === 'GET' && !path.startsWith('/api/')) {

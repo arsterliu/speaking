@@ -10,7 +10,7 @@ export function createPostgresDatabase({ connectionString, max = 5, Pool = pg.Po
     statement_timeout: 15000, application_name: 'speaking-tenants' });
   // Do not expose connection strings, server detail or credentials in logs.
   pool.on('error', () => process.stderr.write('机构数据库空闲连接异常，请检查数据库运行状态。\n'));
-  return {
+  const database = {
     pool,
     query: (sql, values) => pool.query(sql, values),
     async transaction(work) {
@@ -18,7 +18,7 @@ export function createPostgresDatabase({ connectionString, max = 5, Pool = pg.Po
       let releaseError;
       try {
         await client.query('BEGIN');
-        const result = await work({ query: (sql, values) => client.query(sql, values), exec: sql => client.query(sql) });
+        const result = await work({ resources: database.resources, query: (sql, values) => client.query(sql, values), exec: sql => client.query(sql) });
         await client.query('COMMIT');
         return result;
       } catch (error) {
@@ -29,4 +29,5 @@ export function createPostgresDatabase({ connectionString, max = 5, Pool = pg.Po
     },
     close: () => pool.end(),
   };
+  return database;
 }

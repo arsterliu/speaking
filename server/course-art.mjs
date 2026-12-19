@@ -1,3 +1,4 @@
+import {artBytes,claimResource} from './course-resources.mjs';
 import {randomUUID} from 'node:crypto';
 import {requireValue} from './errors.mjs';
 import {uuid,shape} from './authoring-contract.mjs';
@@ -22,7 +23,7 @@ export function createCourseArt(database,{publication,models,store=createCourseA
   async function view(tx,d){
     const manifest=await courseArtManifest(tx,d),slots=courseArtSlots(d.proposal,d.artStyleId),{prompt,...style}=resolveArtStyle(d.artStyleId);
     const rows=(await tx.query('SELECT * FROM speaking.course_art_slots WHERE draft_id=$1',[d.id])).rows;
-    const assets=(await tx.query('SELECT id,slot_key,fingerprint,bytes,width,height,origin FROM speaking.course_art_assets WHERE draft_id=$1 ORDER BY created_at DESC LIMIT 300',[d.id])).rows;
+    const assets=(await tx.query('SELECT id,slot_key,fingerprint,bytes,width,height,origin FROM speaking.course_art_assets WHERE draft_id=$1 AND NOT archived ORDER BY created_at DESC,id DESC LIMIT 300',[d.id])).rows;
     const jobs=(await tx.query('SELECT id,slot_key,fingerprint,status,message,asset_id FROM speaking.course_art_jobs WHERE draft_id=$1 ORDER BY created_at DESC LIMIT 100',[d.id])).rows;
     return{revision:d.revision,preparation:await courseArtPreparation(tx,d,{manifest}),editable:d.canEdit&&!(d.artCurriculum?frozenArtStates:['pending','published']).includes(d.approval),curriculum:d.artCurriculum,style,styles:courseArtStyles.map(({prompt,...style})=>style),limits:manifest.limits,manifest,slots:slots.map(({description,generationContext,legacyFingerprint,styleFingerprints,...s})=>{
       const original=slots.find(slot=>slot.key===s.key);
@@ -32,8 +33,31 @@ export function createCourseArt(database,{publication,models,store=createCourseA
     })};
   }
   async function dirty(tx,d){await tx.query("UPDATE speaking.authoring_reviews SET state='invalidated' WHERE draft_id=$1 AND state='approved'",[d.id]);await tx.query("UPDATE speaking.authoring_drafts SET approval='unreviewed',updated_at=now() WHERE id=$1",[d.id]);}
-  async function persist(tx,d,slot,image,origin){
-    const key=await store.put(image.bytes),id=randomUUID();
+
+  async function stageImage(actor,tenant,id,key,bytes,revision,expectedStyle) {
+    const {slot,limits}=await database.transaction(async tx=>{
+      const d=await access(tx,actor,tenant,id,true);
+      if(revision!==undefined)current(d,{revision});
+      if(expectedStyle!==undefined)requireValue(d.artStyleId===expectedStyle,'ART_CHANGED','课程画风已变化。',409);
+      return {slot:slotFor(d,key),limits:(await courseArtManifest(tx,d)).limits};
+    });
+    const image=await compressCourseArt(bytes,slot.kind,limits);
+    const staged=await database.resources.stage(tenant,slot.kind,image.bytes,image.mimeType);
+    return {image,staged,fingerprint:slot.fingerprint};
+  }
+
+  async function persist(tx,d,slot,image,origin,prepared){
+    const id=randomUUID();
+    if(prepared){
+      const {limits}=await courseArtManifest(tx,d);
+      requireValue(prepared.fingerprint===slot.fingerprint && image.bytes.length<=limits[slot.kind==='avatar'?'avatarKB':'backgroundKB']*1024,
+        'ART_CHANGED','配图位置或大小限制已变化，请重新提交。',409);
+      const ref=await claimResource(tx,prepared.staged);
+      await tx.query('INSERT INTO speaking.course_art_assets(id,draft_id,slot_key,fingerprint,storage_key,bytes,width,height,kind,origin,resource_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+        [id,d.id,slot.key,slot.fingerprint,id+'.webp',image.bytes.length,image.width,image.height,slot.kind,origin,ref]);
+      return id;
+    }
+    const key=await store.put(image.bytes);
     try{await tx.query('INSERT INTO speaking.course_art_assets(id,draft_id,slot_key,fingerprint,storage_key,bytes,width,height,kind,origin) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[id,d.id,slot.key,slot.fingerprint,key,image.bytes.length,image.width,image.height,slot.kind,origin]);}catch(e){await store.remove(key);throw e;}
     return id;
   }
@@ -41,6 +65,11 @@ export function createCourseArt(database,{publication,models,store=createCourseA
   async function action(actor,tenant,id,input){
     const fields={style:['styleId'],settings:['limits'],generate:['slotKey','requestId'],upload:['slotKey','base64'],adopt:['slotKey','assetId','expectedAssetId','groupState'],skip:['slotKey','expectedAssetId','groupState'],cancel:['slotKey'],confirm:['decisions']}[input?.action];
     requireValue(fields,'ART_INVALID','图片操作无效。');shape(input,['action','revision','expectedStyleId',...fields]);
+    let prepared;
+    if (input.action==='upload' && database.resources) {
+      requireValue(typeof input.base64==='string'&&input.base64.length<=28_000_000&&/^[A-Za-z0-9+/]+={0,2}$/.test(input.base64),'ART_FILE_INVALID','上传图片无效或过大。');
+      prepared=await stageImage(actor,tenant,id,input.slotKey,Buffer.from(input.base64,'base64'),input.revision,input.expectedStyleId);
+    }
     const result=await database.transaction(async tx=>{
       const d=await access(tx,actor,tenant,id,true);current(d,input);
       if(['style','settings'].includes(input.action))requireValue(!d.artCurriculum,'ART_INHERITED','本小节继承整门课程的图片设置，请到课程设置统一调整。',409);
@@ -59,7 +88,7 @@ export function createCourseArt(database,{publication,models,store=createCourseA
           requireValue((row?.asset_id??null)===(decision.expectedAssetId??null),'ART_CHANGED','已采用图片发生变化，请刷新后重新确认。',409);
           let asset=null;
           if(decision.assetId!==null){
-            asset=(await tx.query('SELECT * FROM speaking.course_art_assets WHERE id=$1 AND draft_id=$2',[uuid(decision.assetId),id])).rows[0];
+            asset=(await tx.query('SELECT * FROM speaking.course_art_assets WHERE id=$1 AND draft_id=$2 AND NOT archived',[uuid(decision.assetId),id])).rows[0];
             // Current adopted art may deliberately retain an older course style.
             const retained=asset&&row?.asset_id===asset.id&&artBindingStyle(slot,row);
             requireValue(asset&&asset.kind===slot.kind&&(retained||matchesArtSlot(slot,asset,slots))&&asset.bytes<=limits[slot.kind==='avatar'?'avatarKB':'backgroundKB']*1024,'ART_CHANGED','所选图片已失效或超出大小限制，请重新选择。',409);
@@ -92,8 +121,8 @@ export function createCourseArt(database,{publication,models,store=createCourseA
           await tx.query("INSERT INTO speaking.course_art_jobs(id,draft_id,actor_id,tenant_id,revision,slot_key,fingerprint,status,connection_id) VALUES($1,$2,$3,$4,$5,$6,$7,'queued',$8)",[jobId,id,actor,tenant,d.revision,slot.key,slot.fingerprint,service?.id??null]);
         }else if(input.action==='upload'){
           requireValue(typeof input.base64==='string'&&input.base64.length<=28_000_000&&/^[A-Za-z0-9+/]+={0,2}$/u.test(input.base64),'ART_FILE_INVALID','上传图片无效或过大。');
-          const {limits}=await courseArtManifest(tx,d),image=await compressCourseArt(Buffer.from(input.base64,'base64'),slot.kind,limits);
-          await persist(tx,d,slot,image,'upload');
+          const {limits}=await courseArtManifest(tx,d),image=prepared?.image??await compressCourseArt(Buffer.from(input.base64,'base64'),slot.kind,limits);
+          await persist(tx,d,slot,image,'upload',prepared);
         }else if(input.action==='adopt'||input.action==='skip'){
           const slots=courseArtSlots(d.proposal,d.artStyleId),rows=(await tx.query('SELECT * FROM speaking.course_art_slots WHERE draft_id=$1',[id])).rows;
           const row=rows.find(r=>r.slot_key===slot.key),adopted=row&&artBindingStyle(slot,row)?row.asset_id:null;
@@ -101,7 +130,7 @@ export function createCourseArt(database,{publication,models,store=createCourseA
           if(slot.reuseCount>1)requireValue(input.groupState===artGroupState(slot,rows),'ART_CHANGED','共用图片已变化，请刷新后再确认。',409);
           let asset=null;
           if(input.action==='adopt'){
-            asset=(await tx.query('SELECT * FROM speaking.course_art_assets WHERE id=$1 AND draft_id=$2',[uuid(input.assetId),id])).rows[0];
+            asset=(await tx.query('SELECT * FROM speaking.course_art_assets WHERE id=$1 AND draft_id=$2 AND NOT archived',[uuid(input.assetId),id])).rows[0];
             const {limits}=await courseArtManifest(tx,d);
             requireValue(asset&&asset.kind===slot.kind&&matchesArtSlot(slot,asset,slots)&&asset.bytes<=limits[slot.kind==='avatar'?'avatarKB':'backgroundKB']*1024,'ART_LIMIT_CONFLICT','图片不存在、内容已变化或超出当前大小限制，请重新准备。',409);
           }
@@ -130,12 +159,13 @@ export function createCourseArt(database,{publication,models,store=createCourseA
       requireValue(sending.rows.length&&!control.signal.aborted,'ART_INTERRUPTED','图片生成已停止。',409);
       const bytes=job.connection_id?await models.imageBytes(job.connection_id,slot,{signal:control.signal}):await generate(slot,{signal:control.signal});
       if(job.connection_id)await models.connection(job.connection_id);
+      const prepared=database.resources && await stageImage(job.actor_id,job.tenant_id,job.draft_id,job.slot_key,bytes,job.revision);
       await database.transaction(async tx=>{
         const d=await access(tx,job.actor_id,job.tenant_id,job.draft_id,true);
         const s=slotFor(d,job.slot_key);requireValue(s.fingerprint===job.fingerprint,'ART_CHANGED','课程已变化。',409);
         const live=(await tx.query('SELECT status FROM speaking.course_art_jobs WHERE id=$1 FOR UPDATE',[job.id])).rows[0];
         requireValue(live.status==='running'&&!control.signal.aborted,'ART_INTERRUPTED','生成已停止。',409);
-        const {limits}=await courseArtManifest(tx,d),image=await compressCourseArt(bytes,slot.kind,limits),assetId=await persist(tx,d,s,image,'codex');
+        const {limits}=await courseArtManifest(tx,d),image=prepared?.image??await compressCourseArt(bytes,slot.kind,limits),assetId=await persist(tx,d,s,image,'codex',prepared);
         await tx.query("UPDATE speaking.course_art_jobs SET status='ready',asset_id=$2,message=NULL,updated_at=now() WHERE id=$1",[job.id,assetId]);
       });
     }catch(e){
@@ -147,7 +177,7 @@ export function createCourseArt(database,{publication,models,store=createCourseA
   }
   function tick(){if(closed)return Promise.resolve();if(!working)working=run().catch(()=>{}).finally(()=>{working=null;});return working;}
   const timer=autoRun?setInterval(()=>void tick(),3000):null;timer?.unref();
-  async function readStoredAsset(id){const a=(await database.query('SELECT storage_key FROM speaking.course_art_assets WHERE id=$1',[uuid(id)])).rows[0];requireValue(a,'ART_NOT_FOUND','图片不存在。',404);return{bytes:await store.read(a.storage_key),mimeType:'image/webp'};}
+  async function readStoredAsset(id){const a=(await database.query('SELECT storage_key,resource_id FROM speaking.course_art_assets WHERE id=$1',[uuid(id)])).rows[0];requireValue(a,'ART_NOT_FOUND','图片不存在。',404);return{bytes:await artBytes(database,store,a),mimeType:'image/webp'};}
   return{get,action,tick,readStoredAsset,
     async asset(actor,tenant,draftId,id){await database.transaction(async tx=>{await access(tx,actor,tenant,draftId);requireValue((await tx.query('SELECT id FROM speaking.course_art_assets WHERE id=$1 AND draft_id=$2',[uuid(id),draftId])).rows.length,'ART_NOT_FOUND','图片不存在。',404);});return readStoredAsset(id);},
     async close(){closed=true;clearInterval(timer);for(const c of controls.values())c.abort();await working;},

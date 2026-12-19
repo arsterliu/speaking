@@ -10,7 +10,7 @@ import {createPlanProgress} from '../public/workspace-plan-progress.js';
 import {syntheticProposal} from './helpers/authoring-fixture.mjs';
 import {adminDestination,adminLinks} from '../public/workspace-design.js';
 import {createCurriculumArtFields} from '../public/curriculum-art-settings.js';
-import {createPublicationPreparation,publicationMaterialMessage} from '../public/workspace-curricula.js';
+import {createPublicationPreparation,publicationMaterialMessage,createCurriculumLessons} from '../public/workspace-curricula.js';
 
 // Render the production views with in-memory element and HTTP boundaries.
 // No browser session, persistent database, or external model is involved.
@@ -20,15 +20,94 @@ const text=node=>node instanceof Node?node.textContent:String(node??'');
 const controls=(root,tag='button')=>walk(root).filter(n=>n.tagName===tag.toUpperCase()).map(text);
 const originalEnvironment={document:globalThis.document,window:globalThis.window,location:globalThis.location};
 
+test('正式版语音补齐显示本批上限，取消不提交，确认只提交本次检查凭据',async t=>{
+  const d={id:'release',revision:4,state:'active',canManage:true,title:'家访',proposal:syntheticProposal(),source:{pages:[]}};
+  const posted=[];
+  const f=fixture(t,{path:'/admin',search:'?view=published&publication=release',respond:(url,options)=>{
+    if(url.endsWith('/speech-refill')){posted.push(options.body);return {jobId:'job'};}
+    if(!url.endsWith('/speech-check'))return d;
+    return {cache:{status:'checked',ready:posted.length?5:1,total:5},examples:{checked:5,issues:[],references:[]},
+      refill:{token:'estimate',reusable:1,calls:2,characters:36,available:true,deferred:1}};
+  }});
+  document.body=f.root;
+  const click=label=>walk(f.root).find(n=>n.tagName==='BUTTON'&&text(n)===label).click();
+  await createPublicationViews(f.ui).view(f.root);
+  await click('检查语音');
+  assert.match(text(f.root),/可复用.*1 条.*最多合成.*2 条.*输入字符.*36/);
+  assert.match(text(f.root),/另有 1 条需分批处理/);
+  const canceled=click('补齐缺失语音');
+  assert.match(text(f.root.querySelector('dialog')),/家访 · 修订 4.*可能产生费用/);
+  click('取消');
+  await canceled;
+  assert.deepEqual(posted,[]);
+  const accepted=click('补齐缺失语音');
+  click('确认补齐语音');
+  await accepted;
+  assert.equal(posted.length,1);
+  assert.deepEqual(posted[0],{requestId:posted[0].requestId,confirmed:true,token:'estimate'});
+  assert.match(text(f.root),/已排队/);
+  await click('检查语音');
+  assert.ok(!controls(f.root).includes('补齐缺失语音'));
+});
+
+test('正式版语音检查只在点击时读取，显示发布版缺口、示范风险和重新检查结果',async t=>{
+  const d={id:'release',state:'active',canManage:true,title:'家访',proposal:syntheticProposal(),source:{pages:[]}};
+  let ready=0;
+  const f=fixture(t,{path:'/admin',search:'?view=published&publication=release',respond:url=>
+    url.endsWith('/speech-check')?{cache:{status:'checked',ready,total:3},examples:{checked:3,issues:[],
+      references:[{label:'主人',text:'Hello at 5.',problem:'含数字'}]}}:d});
+  await createPublicationViews(f.ui).view(f.root);
+  const run=walk(f.root).find(n=>n.tagName==='BUTTON'&&text(n)==='检查语音');
+  assert.equal(f.calls.length,1);
+  await run.work();
+  assert.match(text(f.root),/还有 3 条未就绪/);
+  assert.match(text(f.root),/含数字/);
+  ready=3;
+  await run.work();
+  assert.doesNotMatch(text(f.root),/还有 3 条未就绪/);
+  assert.match(text(f.root),/已就绪 3 \/ 3/);
+  assert.deepEqual(f.calls.at(-1),['/api/platform/content/publications/release/speech-check','GET']);
+});
+
 test('分析核对显示实际范围和独立预算，取消不写入，网络重试复用同一任务编号',async t=>{
   const source={id:'m',title:'材料',revision:1,pageCount:4,writable:true,state:'active',allowAdapt:true,pages:[{number:1,state:'ready'},{number:2,state:'ready',excluded:true},{number:3,state:'failed'},{number:4,state:'ready'}]};
   const f=fixture(t,{path:'/admin',search:'?view=authoring&batchStart=m',respond:()=>source}),view=createBatchViews(f.ui);t.after(()=>view.clear());await view.view(f.root);location.assign=()=>{};
   const setup=f.root.querySelector('form'),input={title:'自编课程',pageScope:'all',pages:'2',minutes:'10'};
+  setup.elements.pageScope.value='custom';setup.elements.pageScope.dispatchEvent(new Event('change'));
+  setup.elements.pages.value='1, 2, 4';setup.elements.pages.dispatchEvent(new Event('input'));
+  assert.match(text(setup.querySelector('.analysis-range')),/已选 3 页.*可分析 2 页.*1、4/);
+  setup.elements.pages.value='1-5';setup.elements.pages.dispatchEvent(new Event('input'));
+  assert.equal(setup.elements.pages.getAttribute('aria-invalid'),'true');
+  setup.elements.pageScope.value='all';setup.elements.pageScope.dispatchEvent(new Event('change'));
+  assert.equal(setup.elements.pages.getAttribute('aria-invalid'),null);
   await setup.work(input);assert.equal(setup.hidden,true);const summary=f.root.querySelector('.analysis-confirmation');assert.equal(summary.hidden,false);assert.match(text(summary),/实际分析 2 页.*第 1、4 页/);assert.match(text(summary),/500,000 token/);assert.match(text(summary),/不分析第 2—3 页/);assert.ok(f.calls.every(([,method])=>method==='GET'));
   await walk(summary).find(n=>n.tagName==='BUTTON'&&text(n)==='返回修改').click();assert.equal(setup.hidden,false);assert.equal(summary.hidden,true);
   view.clear();const writes=[];let fail=true;
   const g=fixture(t,{path:'/admin',search:'?view=authoring&batchStart=m',respond:(url,options)=>{if(options.method==='POST'){writes.push(options.body);if(fail){fail=false;throw Error('network');}return{id:'saved'};}return source;}}),retryView=createBatchViews(g.ui);t.after(()=>retryView.clear());location.assign=()=>{};await retryView.view(g.root);await g.root.querySelector('form').work(input);
   const confirm=g.root.querySelector('.analysis-confirmation form');await assert.rejects(confirm.work(),/network/);await confirm.work();assert.equal(writes.length,2);assert.equal(writes[0].requestId,writes[1].requestId);assert.deepEqual(writes[0].pages,[1,4]);assert.equal(writes[0].confirmedTokenBudget,500000);
+});
+
+test('制作完成后默认跟随待办，手动筛选时保留教师选中的状态',t=>{
+  const f=fixture(t,{respond:()=>({})});
+  for(const manual of [false,true]){
+    const state={},course={id:'c',lessonId:'one',status:'running'};
+    const show=()=>createCurriculumLessons(f.ui,{plan:{proposal:{lessons:[{id:'one',title:'问候'}]},courseProgress:[course]},state,route:x=>x});
+    const running=show();assert.equal(state.filter,'working');
+    if(manual)walk(running).find(n=>n.tagName==='BUTTON'&&text(n)==='制作中 1').click();
+    course.status='reviewable';const done=show();
+    assert.equal(state.filter,manual?'working':'todo');
+    assert.match(text(done),manual?/请切换至.*待处理/:/待预演确认/);
+  }
+});
+
+test('审核页定位教学内容、预演和决定仅移动焦点，不替用户作出决定',async t=>{
+  const draft={id:'d',state:'pending',revision:1,writable:true,proposal:syntheticProposal(),source:{title:'合成材料',revision:1,pages:[]},reviews:[],history:[],publications:[],latestReview:{id:'r'},capabilities:{review:true}};
+  const f=fixture(t,{search:'?view=review&draft=d',respond:()=>draft});
+  await createPublicationViews(f.ui).view(f.root);
+  const jump=label=>walk(f.root.querySelector('.review-jumps')).find(n=>n.tagName==='BUTTON'&&text(n)===label).click();
+  jump('预演记录');assert.equal(document.activeElement.tagName,'SUMMARY');assert.equal(document.activeElement.closest('details').open,true);
+  jump('审核决定');assert.equal(document.activeElement,f.root.querySelector('.review-decision'));
+  assert.ok(f.calls.every(([,method])=>method==='GET'));
 });
 
 test('发布准备说明区分公共旧修订与本机构范围，不提供自动共享入口',t=>{
@@ -307,6 +386,7 @@ test('班级归档或机构服务停止后不可调整截止时间，报告和�
     const f=fixture(t,{serviceAvailable,respond:url=>url.endsWith('/courses')?[]:[{id:'task',title:'合成任务',status:'active',recipients:1}]});
     await createLearningViews(f.ui).assignments(f.root,{id:'class',status,students:[]},'org');
     assert.equal(text(f.root).includes('调整截止时间'),serviceAvailable&&status==='active');
+    assert.equal(text(f.root).includes('调整参加学生'),serviceAvailable&&status==='active');
     assert.ok(controls(f.root).includes('查看班级报告'));assert.ok(controls(f.root).includes('收回任务'));
   }
 });

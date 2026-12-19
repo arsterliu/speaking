@@ -1,3 +1,4 @@
+import {exportPanel,importPanel} from './workspace-course-packages.js';
 import {workspacePage,navigateWorkspace} from './workspace-routes.js';
 import {safeAuthoringReturn} from './authoring-navigation.js';
 import {createRevisionView} from './workspace-revision.js';
@@ -12,7 +13,7 @@ import {createArtImages} from './course-art-images.js';
 import {createArtConfirmation} from './workspace-art-confirmation.js';
 import {createCurriculumArtSettings} from './curriculum-art-settings.js';
 import {createPreviewNotes} from './preview-notes.js';
-import { courseStatus, courseAction, attentionStatuses, courseSteps, recoverySummary, productionHint,courseWaitingState } from './workspace-course-state.js';
+import { courseStatus, courseAction, attentionStatuses, courseSteps, recoverySummary, courseWaitingState } from './workspace-course-state.js';
 import { createTokenBudgetPanel,tokenText,budgetRecoveryMessage } from './workspace-token-budget.js';
 import { createDesignHelpers } from './workspace-design.js';
 import { createBatchViews } from './workspace-batches.js';
@@ -86,9 +87,11 @@ export function createAuthoringViews(ui) {
     const entries=list.courses.filter(c=>!materialGroup||(c.curriculumId??c.materialId??c.id)===materialGroup).map(c=>({...c,href:route(`&course=${c.id}`)}));
     if(!entries.length){main.append(el('a',{href:route()},'← 返回课程管理'),heading('课程管理','课程记录已不存在','请从当前材料新建课程。'),list.writable?el('a',{class:'button-link',href:`${workspacePage().area}?view=materials&intent=create-course`},'新建课程'):null);return;}
     main.append(el('a',{href:route()},'← 返回课程管理'),heading('课程详情',entries[0]?.curriculumTitle??entries[0]?.sourceTitle??'准备课程课时','选择课时继续制作，或使用关联材料准备新的课时。'),el('a',{class:'button-link secondary',href:route(`&curriculum=${encodeURIComponent(materialGroup)}&section=production`)},'课程制作信息'));
+    entries.sort((a,b)=>(a.packageOrder??Infinity)-(b.packageOrder??Infinity));
+    if(list.writable&&entries[0].curriculumId)main.append(exportPanel(ui,base(),entries[0].curriculumId,entries[0].curriculumTitle));
     const drafts=section('课程课时'),filter=el('select',{'aria-label':'课时状态'},...['全部','待处理','制作中','待确认配图','待预演确认','待提交审核','待审核','待发布','已发布'].map(x=>el('option',{value:x},x))),search=el('input',{type:'search','aria-label':'查找课时',placeholder:'搜索课时名称'}),listHost=el('div',{class:'course-list'}),count=p('','form-note');count.setAttribute('role','status');
     const group=d=>attentionStatuses.includes(d.state)?'待处理':['queued','running'].includes(d.state)?'制作中':d.label??courseStatus[d.state]??'待预演确认';
-    const paint=()=>{const selected=entries.filter(d=>(!filter.value||filter.value==='全部'||group(d)===filter.value)&&`${d.title} ${d.sourceTitle??''}`.toLowerCase().includes((search.value??'').trim().toLowerCase()));count.textContent=`显示 ${selected.length} / ${entries.length} 个课时`;listHost.replaceChildren(...selected.map(d=>el('article',{class:'course-row',id:`lesson-${d.id}`},el('div',{},el('h3',{},d.title),p([d.sourceTitle&&d.sourceTitle!==d.title?`材料：${d.sourceTitle}`:null,d.revision?`工作稿修订 ${d.revision}`:null,dateText(d.updatedAt)].filter(Boolean).join(' · '),'form-note')),el('span',{class:`status-chip${attentionStatuses.includes(d.state)?' needs-attention':''}`},d.label??courseStatus[d.state]??'已保存'),el('a',{class:'button-link secondary',href:d.href},d.action??courseAction(d.state)))));if(!selected.length)listHost.append(p(entries.length?'没有符合条件的课程，请调整筛选。':'还没有开始制作的课程。上传材料后，系统会先提供课程建议。'));};
+    const paint=()=>{const selected=entries.filter(d=>(!filter.value||filter.value==='全部'||group(d)===filter.value)&&`${d.title} ${d.sourceTitle??''}`.toLowerCase().includes((search.value??'').trim().toLowerCase()));count.textContent=`显示 ${selected.length} / ${entries.length} 个课时`;listHost.replaceChildren(...selected.map(d=>el('article',{class:'course-row',id:`lesson-${d.id}`},el('div',{},el('h3',{},d.title),p([d.packageUnit,d.sourceTitle&&d.sourceTitle!==d.title?`材料：${d.sourceTitle}`:null,d.revision?`工作稿修订 ${d.revision}`:null,dateText(d.updatedAt)].filter(Boolean).join(' · '),'form-note')),el('span',{class:`status-chip${attentionStatuses.includes(d.state)?' needs-attention':''}`},d.label??courseStatus[d.state]??'已保存'),el('a',{class:'button-link secondary',href:d.href},d.action??courseAction(d.state)))));if(!selected.length)listHost.append(p(entries.length?'没有符合条件的课程，请调整筛选。':'还没有开始制作的课程。上传材料后，系统会先提供课程建议。'));};
     search.addEventListener('input',paint);filter.addEventListener('change',paint);drafts.append(el('div',{class:'list-tools'},search,filter),count,listHost);paint();main.append(drafts);
     if(list.writable)main.append(el('a',{class:'button-link',href:`${workspacePage().area}?view=materials&intent=create-course`},'从材料新建课程'));
   }
@@ -98,6 +101,7 @@ export function createAuthoringViews(ui) {
     main.append(el('a',{href:`${workspacePage().area}?${back}`},'← 返回刚才的页面'),heading('使用帮助','课程制作帮助','按课程管理设置，按课时准备内容与预演，再交接审核和发布。'),p('如果从制作页打开，关闭本页即可回到原来的编辑内容。','form-note'),el('a',{href:`/account?view=help&returnTo=${encodeURIComponent(workspacePage().area+'?'+back)}`},'全部帮助：开始使用、制作、教学与常见问题'),
       section('课程和课时分别管理什么',p('课程页集中查看关联材料、规划分析、统一配图设置和各课时制作明细。每个课时分别编辑正文、确认配图与人物声音、完成角色预演。'),p('材料分析预算与课时制作预算分别记录；不是一份可在所有课时之间共享的课程总额度。','form-note')),
       section('课时制作的四步',el('ol',{},...['课程内容：逐个教学活动核对，也可以切换查看整课。需要调整时，选择修改范围后生成候选，确认采用才生效。','配图与声音：确认采用图片或明确暂不配图；声音默认沿用已保存设置。调整声音会创建新修订，需要重新预演。','正式预演：每个开放角色分别完成学生流程，验证语音与帮助。先试对话和旧修订记录不能替代当前修订的正式预演。','审核与发布：预演齐备后提交。审核通过后仍需有发布权限的人员单独确认发布。'].map(text=>el('li',{},text)))),
+      section('表达要点如何生成',p('新制情境课时会逐项分析学生要表达的意思。核对要点时，请展开台词下的“这个角色的目标与帮助”，确认说法自然、提示恰当，没有增加原目标以外的要求。'),p('旧课时可用“一键完善表达要点”生成候选。已有配置保持不变。部分寒暄或开放回答会保留原判断，可展开查看原因。确认采用后，还需预演、审核和发布。')),
       section('检查、记录和修改',p('检查详情展示机器检查及尚未运行的样例，仍需要人工判断。实际预演和审核记录在课时底部“版本与操作记录”中查看。'),p('审核中的课时只读；已上线版本保持原内容，修改工作稿后需重新预演、审核和发布。')),courseContent.platformNote());
   }
   async function courseProductionView(main,id){
@@ -127,13 +131,13 @@ export function createAuthoringViews(ui) {
   async function curriculumIndex(main){
     const [list,plans]=await Promise.all([api(base()),api(base().replace(/authoring$/u,'authoring-batches'))]);
     const entries=curriculumSummaries(plans.groups,list.courses);
-    if(!entries.length&&!list.courses.length){main.append(heading('课程制作','还没有课程','从材料新建课程，填写课程名称和教学要求后开始分析。'),list.writable?el('a',{class:'button-link',href:`${workspacePage().area}?view=materials&intent=create-course`},'新建课程'):p('当前仅可查看，请联系课程负责人。','step-note'));return;}
+    if(!entries.length&&!list.courses.length){main.append(heading('课程制作','还没有课程','从材料新建课程，填写课程名称和教学要求后开始分析。'),list.writable?el('a',{class:'button-link',href:`${workspacePage().area}?view=materials&intent=create-course`},'新建课程'):p('当前仅可查看，请联系课程负责人。','step-note'));if(list.writable)main.append(importPanel(ui,base(),route));return;}
     const active=section('最近处理的课时'),search=el('input',{type:'search','aria-label':'搜索制作中的课时',placeholder:'搜索课时、教材或单元'}),host=el('div',{class:'course-list'});
     const paint=()=>{const rows=list.courses.filter(c=>`${c.title} ${c.sourceTitle??''}`.toLowerCase().includes(search.value.trim().toLowerCase()));host.replaceChildren(...rows.map(c=>el('article',{class:'course-row',id:`lesson-${c.id}`},el('div',{},el('h3',{},c.title),p(c.sourceTitle??'','form-note')),el('span',{class:'status-chip'},c.label??courseStatus[c.state]??'已保存'),el('a',{class:'button-link',href:route(`&course=${c.id}`)},c.action??'进入工作台'))));if(!rows.length)host.append(p('暂无匹配课时，可以从材料新建课程。'));};search.addEventListener('input',paint);paint();active.append(search,host);
-    main.append(heading('课程制作','继续制作课程','管理整门课程的课时与配图设置，也可以直接进入课时工作台。'));
-
-
-    if(list.writable)main.append(el('div',{class:'config-toolbar'},p('从上传或选用材料开始，系统会为课程整理课时建议。','form-note'),el('a',{class:'button-link',href:`${workspacePage().area}?view=materials&intent=create-course`},'新建课程')));
+    const header=heading(null,'课程制作','按课程管理课时与配图，或从最近处理的课时继续。');
+    if(list.writable)header.append(el('a',{class:'button-link home-primary',href:`${workspacePage().area}?view=materials&intent=create-course`},'新建课程'));
+    main.append(header);
+    if(list.writable)main.append(importPanel(ui,base(),route));
     const groupSearch=el('input',{type:'search','aria-label':'搜索课程',placeholder:'搜索课程名称'}),count=p('','form-note'),groupHost=el('div',{class:'course-list'});count.setAttribute('role','status');
     const paintGroups=()=>{
       const selected=entries.filter(c=>c.title.toLowerCase().includes((groupSearch.value??'').trim().toLowerCase()));
@@ -141,16 +145,36 @@ export function createAuthoringViews(ui) {
       groupHost.replaceChildren(...selected.map(c=>el('article',{class:'course-row'},el('div',{},el('h3',{},el('a',{href:route(`&curriculum=${c.id}`)},c.title)),p(c.summary,'form-note')),el('span',{class:'status-chip'},c.status),el('div',{class:'actions curriculum-row-actions'},el('a',{class:'button-link secondary',href:route(`&curriculum=${c.id}`)},'查看课时'),el('a',{class:'button-link secondary',href:route(`&curriculum=${c.id}&section=production`)},'课程制作信息'),c.plan?.id?curriculumSettings.launcher({endpoint:`${base().replace(/authoring$/u,'authoring-batches')}/plans/${c.plan.id}`,label:'配图设置',courseTitle:c.title}):null))));
       if(!selected.length)groupHost.append(p(entries.length?'没有找到匹配的课程。':'还没有课程。从材料新建课程后，会在这里集中展示。'));
     };
-    groupSearch.addEventListener('input',paintGroups);paintGroups();main.append(section('整门课程',p('查看课程下的全部课时，或直接调整整课配图设置。','form-note'),groupSearch,count,groupHost),active);
+    groupSearch.addEventListener('input',paintGroups);paintGroups();
+    const courses=section('整门课程',groupSearch,count,groupHost);
+    courses.classList.add('course-directory');
+    active.classList.add('course-directory');
+    main.append(courses,active);
   }
-  async function jobView(main,id) {
-    const mark=viewGeneration,j=await api(`${base()}/${id}`);if(mark!==viewGeneration)return;if(j.operation==='create'&&j.draftId&&['reviewable','needs_revision'].includes(j.status))return draftView(main,j.draftId);const batchId=new URLSearchParams(workspacePage().query).get('batch')??j.batchId;
+  async function jobView(main,id,observedJob) {
+    const mark=viewGeneration,j=observedJob??await api(`${base()}/${id}`);if(mark!==viewGeneration)return;if(j.requirements?.reviewOnly&&j.status==='adopted')return draftView(main,j.draftId);if(j.operation==='create'&&j.draftId&&['reviewable','needs_revision'].includes(j.status))return draftView(main,j.draftId);const batchId=new URLSearchParams(workspacePage().query).get('batch')??j.batchId;
     main.append(el('a',{href:currentCourse?.overviewHref??(batchId?`${workspacePage().area}?view=authoring&batch=${batchId}`:route())},currentCourse?.overviewHref?'← 返回课程课时':batchId?'← 返回本批课程':'← 返回课程管理'),heading('课时制作',j.title,j.sourceTitle&&j.sourceTitle!==j.title?`材料：${j.sourceTitle}`:'查看当前阶段并继续完成这节课。'),courseSteps(el,j.status));
     const info=recoverySummary(j),status=p(`${jobStatus(j)} · ${phaseLabel(j)}`,`status-chip${attentionStatuses.includes(j.status)?' needs-attention':''}`);status.setAttribute('role','status');
     const actionHost=section(attentionStatuses.includes(j.status)?info.title:'当前进度',status,attentionStatuses.includes(j.status)?p(info.detail):null);actionHost.classList.add('course-next-step');if(attentionStatuses.includes(j.status))actionHost.classList.add('needs-attention');if(info.saved)actionHost.append(p(info.saved));if(info.nextStep)actionHost.append(p(`下一步：${info.nextStep}`));if(info.notice)actionHost.append(p(info.notice,'muted'));main.append(actionHost);
     const progressView=createAuthoringProgress({el,p},j);
-    const revisionView=j.operation==='revise'?createRevisionView({el,p,button},j,{activityCard}):null;
-    const progressHint=p(revisionView?`本次修改范围：${revisionView.scope.label}`:productionHint(j));if(['queued','running'].includes(j.status))actionHost.append(progressHint);
+    const revisionView=j.operation==='revise'?createRevisionView({el,p,button},j,{activityCard,practiceDetails:courseContent.practiceDetails}):null;
+    const filling=j.requirements?.practiceMode==='fill';
+    const reviewPoints=filling&&j.candidate&&j.status==='reviewable';
+    if(revisionView&&j.candidate&&(filling||j.practiceSummary)){
+      const overview=courseContent.practiceOverview(j.candidate,j.practiceSummary);
+      if(overview){
+        revisionView.root.querySelector('.revision-result-header').after(overview.root);
+        if(reviewPoints&&revisionView.total>3){
+          actionHost.setAttribute('tabindex','-1');
+          overview.root.querySelector('.practice-overview-line').append(button('前往确认区',()=>{
+            actionHost.scrollIntoView({block:'start'});
+            actionHost.focus({preventScroll:true});
+          },'quiet-button'));
+        }
+      }
+    }
+    const active=['queued','running'].includes(j.status);
+    if(active)actionHost.classList.add('job-in-flight');
     const budgetReady=!j.budget||(j.budget.charged??j.budget.used)<j.budget.limit;
     const writable=j.writable!==false,resumable=['needs_input','waiting_service','interrupted','failed','unknown'].includes(j.status),canUseCurrent=writable&&budgetReady&&j.models?.currentAvailable&&j.models.changed;
     if(!writable)actionHost.append(p('机构服务暂不可用，制作记录仍可查看；服务恢复后可继续。','step-note'));
@@ -168,7 +192,26 @@ export function createAuthoringViews(ui) {
     if(['queued','running'].includes(j.status)){
       actionHost.append(button('停止制作',async()=>{if(!await confirmAction('停止这次制作？','已完成阶段保留，已发出的制作请求可能仍在处理中。','停止制作'))return;await api(`${base()}/${id}/cancel`,{method:'POST',body:{}});await render();},'secondary'));
       let checking=false;
-      poll=setInterval(async()=>{if(checking||mark!==viewGeneration)return;checking=true;try{const next=await api(`${base()}/${id}`);if(mark!==viewGeneration)return;status.textContent=`${jobStatus(next)} · ${phaseLabel(next)}`;progressHint.textContent=revisionView?`本次修改范围：${next.revisionScope?.label??revisionView.scope.label}`:productionHint(next);progressView.update(next);if(!['queued','running'].includes(next.status)){clearInterval(poll);poll=null;main.replaceChildren();await jobView(main,id);}}catch{if(mark===viewGeneration){progressHint.textContent='暂时无法获取进度，正在重新检查；已保存内容保留。';progressView.disconnected();}}finally{checking=false;}},2500);
+      poll=setInterval(async()=>{
+        if(checking||mark!==viewGeneration)return;
+        checking=true;
+        try{
+          const next=await api(`${base()}/${id}`);
+          if(mark!==viewGeneration)return;
+          const label=`${jobStatus(next)} · ${phaseLabel(next)}`;
+          if(status.textContent!==label)status.textContent=label;
+          progressView.update(next);
+          if(!['queued','running'].includes(next.status)){
+            clearInterval(poll);poll=null;
+            main.replaceChildren();await jobView(main,id,next);
+          }
+        }catch(error){
+          if(mark===viewGeneration){
+            if(poll)progressView.disconnected();
+            else main.append(section('进度已更新，详情暂时未能载入',p('请重新读取已保存的结果，无需重新生成。'),button('重新加载详情',()=>render(),'secondary')));
+          }
+        }finally{checking=false;}
+      },2500);
     }
 
     if(j.status==='needs_input')actionHost.append(section('待补充信息',el('ul',{},...j.understanding.questions.map(q=>el('li',{},q))),writable?form('保存补充并继续',[words('你的补充','answers',3000),...(canUseCurrent?[check('使用当前启用的模型继续，保留已完成内容与用量','currentModels')]:[])],async data=>{await api(`${base()}/${id}/resume`,{method:'POST',body:{answers:data.answers,useCurrentModels:data.currentModels==='on'}});await render();}):null));
@@ -200,25 +243,36 @@ export function createAuthoringViews(ui) {
     if(j.draftId&&j.operation==='create')actionHost.append(el('a',{class:'button-link',href:route(`&draft=${j.draftId}${j.status==='needs_revision'&&writable?'&handoff=review':''}`)},j.status==='needs_revision'?(writable?'处理意见并修改':'查看课程与复核意见'):'预演并确认课程'));
     if(j.operation==='revise'&&j.status==='needs_revision'){
       const content=el('div',{},p('以下意见针对本页最新修改方案，可能包含误判。请说明希望保留、修改或排除的内容；系统将沿用这个方案继续修改，不从旧工作稿重做。'),j.review?reviewPanel(j.review):null);
-      const savedScope=field('修改范围','targetActivity',{choices:revisionScopes(j.candidate,j)});
-      savedScope.querySelector('select').value=revisionScopeValue(j.targetActivity,j.targetStage);
+      const savedScope=filling?p('本次仅完善表达要点。可在意见中说明需要核对的具体目标。','form-note'):field('修改范围','targetActivity',{choices:revisionScopes(j.candidate,j)});
+      if(!filling)savedScope.querySelector('select').value=revisionScopeValue(j.targetActivity,j.targetStage);
       if(canResumeSaved)content.append(form('生成修改候选',[savedScope,...reviewHandlingFields(),p('提交后按所选方式核实或修改，使用本课制作额度，当前工作稿保持不变。','form-note')],async data=>{
         const feedback=reviewHandlingFeedback(data);
         if(!await confirmAction('提交这些处理意见？','系统将按所选方式核实或修改当前方案，使用本课制作额度。原工作稿保留，不会直接发布。','提交意见并继续'))return;
-        await api(`${base()}/${id}/resume`,{method:'POST',body:{feedback,...revisionScopeRequest(data.targetActivity),retryConfirmed:true}});await render();
+        await api(`${base()}/${id}/resume`,{method:'POST',body:{feedback,...(!filling&&revisionScopeRequest(data.targetActivity)),retryConfirmed:true}});await render();
       }));
       content.append(disclosure('对照当前方案',...(j.candidate?.activities??[]).map(activityCard)));
       actionHost.append(actionPanel({label:'处理意见并修改',title:'处理意见并修改',description:'先核对最新内容，再告诉系统如何修改。无需逐条裁决全部机器意见。',content,primary:true}));
     }
     if(j.operation==='revise'&&j.candidate){
-      if(writable&&j.status==='reviewable'){const adoptButton=button('确认采用这次修改',async()=>{if(!await confirmAction('采用修改候选？','将形成新修订，原稿保留。已有人工审核失效，需要重新预演和审阅。','采用修改'))return;const result=await api(`${base()}/${id}/adopt`,{method:'POST',body:{revision:j.baseRevision}});navigateWorkspace(route((currentCourse?`&course=${currentCourse.id}`:`&draft=${result.draftId}`)+`&changes=${id}`));});adoptButton.disabled=revisionView.known&&revisionView.total===0;actionHost.append(adoptButton);
-        if(adoptButton.disabled)actionHost.append(button('结束本次修改，返回原稿',async()=>{await api(`${base()}/${id}/cancel`,{method:'POST',body:{}});navigateWorkspace(route(currentCourse?`&course=${currentCourse.id}`:`&draft=${j.draftId}`));},'secondary'));}
+      if(writable&&j.status==='reviewable'){const adoptButton=button('确认采用这次修改',async()=>{if(!await confirmAction('采用修改候选？',filling?'采用后生成新修订，须重新预演和审核。现有正式版及学生记录保持不变。':'将形成新修订，原稿保留。已有人工审核失效，需要重新预演和审阅。','采用修改'))return;const result=await api(`${base()}/${id}/adopt`,{method:'POST',body:{revision:j.baseRevision}});navigateWorkspace(route((currentCourse?`&course=${currentCourse.id}`:`&draft=${result.draftId}`)+`&changes=${id}`));});adoptButton.disabled=revisionView.known&&revisionView.total===0;actionHost.append(adoptButton);}
+    }
+    const unchanged=j.status==='reviewable'&&revisionView?.known&&!revisionView.total;
+    if(writable&&(unchanged||filling&&['reviewable','needs_revision','needs_input','failed','unknown','interrupted','waiting_service'].includes(j.status))){
+      actionHost.append(button(unchanged?'结束本次修改，返回原稿':'放弃这次完善',async()=>{
+        if(!unchanged&&!await confirmAction('放弃这次完善？','将结束这次修改，候选不会写入工作稿。原有课程和学习记录保持不变。已发出的制作请求仍可能计费。','确认放弃'))return;
+        await api(`${base()}/${id}/cancel`,{method:'POST',body:{}});
+        navigateWorkspace(route(currentCourse?`&course=${currentCourse.id}`:`&draft=${j.draftId}`));
+      },'secondary'));
     }
     const jobChildren=[...main.children],cards=revisionView?[revisionView.root]:(j.candidate?.activities??[]).map(activityCard);
     const context=cards.length?cards:[progressView.root];
     if(revisionView&&!j.candidate)revisionView.root.append(progressView.root);
+    else if(reviewPoints){
+      actionHost.append(disclosure('查看制作进度',progressView.root));
+      revisionView.root.append(actionHost);
+    }
     else if(cards.length)actionHost.append(progressView.root);
-    studio.mount(main,{key:id,title:j.title,subtitle:[jobStatus(j)??'制作中',revisionView?.scope.label].filter(Boolean).join(' · '),context:{curriculumId:j.curriculumId},activities:revisionView?[]:j.candidate?.activities??[],cards:context,revisionIndex:revisionView?.index(),assistant:[actionHost],information:jobBudget?[jobBudget]:[],records:jobChildren.filter(n=>n!==actionHost&&n!==jobBudget&&!n.matches('a,.page-heading,.course-steps')),backHref:currentCourse?.overviewHref??(j.curriculumId?route(`&curriculum=${j.curriculumId}`):route()),sourceURL:j.draftId?`${base().replace(/authoring$/u,'content')}/drafts/${j.draftId}`:j.selectionId?`${materialBase()}/selections/${j.selectionId}`:null});
+    studio.mount(main,{key:id,title:j.title,subtitle:[jobStatus(j)??'制作中',revisionView?.scope.label].filter(Boolean).join(' · '),context:{curriculumId:j.curriculumId},activities:revisionView?[]:j.candidate?.activities??[],cards:context,revisionIndex:revisionView?.index(),assistant:reviewPoints?[]:[actionHost],information:jobBudget?[jobBudget]:[],records:jobChildren.filter(n=>n!==actionHost&&n!==jobBudget&&!n.matches('a,.page-heading,.course-steps')),backHref:currentCourse?.overviewHref??(j.curriculumId?route(`&curriculum=${j.curriculumId}`):route()),sourceURL:j.draftId?`${base().replace(/authoring$/u,'content')}/drafts/${j.draftId}`:j.selectionId?`${materialBase()}/selections/${j.selectionId}`:null});
   }
   function reviewPanel(review,approval){
     const reviewed=['approved','published'].includes(approval);
@@ -231,6 +285,19 @@ export function createAuthoringViews(ui) {
       display.issues.length?disclosure('查看教学意见',...display.issues.map(x=>p(x))):null);
   }
   function activityCard(a){return courseContent.activity(a);}
+  function practicePanel(d,id,canFill){
+    const panel=courseContent.practiceOverview(d.proposal,d.practiceSummary);
+    if(!panel)return null;
+    if(!canFill||!panel.remaining||d.budget?.remaining<=0)return panel.root;
+    const bind=requestBody();
+    const fill=button('一键完善表达要点',async()=>{
+      if(!await confirmAction('完善本课时的表达要点？',`将使用本课制作额度，检查 ${panel.remaining} 个未配置的目标，为适合的目标生成表达要点、参考说法和提示。已有要点、台词和教学要求保留。只生成待确认的候选，不会自动采用或发布。`,'生成要点候选'))return;
+      const job=await api(base(),{method:'POST',body:bind({selectionId:d.selectionId,draftId:id,revision:d.revision,practiceMode:'fill'})});
+      navigateWorkspace(route(`&job=${job.id}`));
+    },'secondary');
+    panel.root.querySelector('.practice-overview-line').append(fill);
+    return panel.root;
+  }
   async function draftView(main,id){
     const d=await api(`${base()}/drafts/${id}`);let revisionCandidate=null,revisionAvailable=true;
     let previewOverview,publicationTask;
@@ -240,12 +307,21 @@ export function createAuthoringViews(ui) {
     const directoryState=['todo','working','new','published','all'].includes(directoryFilter)?`&overview=lessons&lessonStatus=${directoryFilter}`:'';
     const backHref=context.curriculumId?route(`&curriculum=${context.curriculumId}${directoryState}${context.courseId||currentCourse?.id?`#lesson-${context.courseId??currentCourse.id}`:''}`):currentCourse?.overviewHref??(batchId?route(`&batch=${batchId}`):route());
     main.append(el('a',{href:backHref},'← 返回课程'),heading('课时工作稿',d.proposal.title,'查看当前任务并继续制作。'),courseSteps(el,d.review.ready?d.approval:'needs_revision'));
-    if(d.editable??d.writable){
+    if((d.editable??d.writable)||d.approval==='published'&&d.revisionTask){
         const latest=Object.hasOwn(d,'revisionTask')?d.revisionTask:((await api(base())).jobs??[]).find(j=>j.operation==='revise'&&j.draftId===id&&(j.baseRevision===undefined||j.baseRevision===d.revision)&&!['adopted','canceled'].includes(j.status));
-        const candidate=latest?await api(`${base()}/${latest.id}`):null;revisionCandidate=candidate;revisionAvailable=!candidate||candidate.status==='needs_revision';
-        if(candidate&&candidate.status!=='needs_revision'){
-          addTask(section(candidate.status==='reviewable'?'最新方案待人工确认':'最新方案正在处理',p(candidate.status==='reviewable'?'最新修改方案已通过机器复核，但尚未采用。下方仍是原工作稿，请先查看最新方案，确认满意后采用。':'请先打开最新方案查看进度，避免重复修改旧工作稿。'),el('a',{class:'button-link',href:route('&job='+candidate.id)},candidate.status==='reviewable'?'查看最新方案并人工确认':'打开最新修改方案')));
+        const candidate=latest?await api(`${base()}/${latest.id}`):null;revisionCandidate=candidate;
+        revisionAvailable=!candidate||candidate.status==='needs_revision'&&candidate.requirements?.practiceMode!=='fill';
+        if(!revisionAvailable){
+          addTask(section(candidate.status==='reviewable'?'最新方案待人工确认':candidate.status==='needs_revision'?'要点候选需要核对':'最新方案正在处理',p(candidate.status==='reviewable'?'最新修改方案已通过机器复核，但尚未采用。下方仍是原工作稿，请先查看最新方案，确认满意后采用。':'请先打开最新方案查看进度，避免重复修改旧工作稿。'),el('a',{class:'button-link',href:route('&job='+candidate.id)},candidate.status==='reviewable'?'查看最新方案并人工确认':'打开最新修改方案')));
           main.querySelector('.course-steps')?.replaceWith(courseSteps(el,candidate.status));
+        }else if(d.importPending&&!candidate){
+          const bind=requestBody();
+          addTask(section('导入原稿待复核',p('课稿和配图已保存。复核只检查当前内容，不会自动改写台词。'),
+            button('机器复核原稿',async()=>{
+              if(!await confirmAction('复核导入的原稿？','将使用本课制作额度，向当前复核模型发送课稿和选用的教材内容。','开始复核'))return;
+              const job=await api(base(),{method:'POST',body:bind({selectionId:d.selectionId,draftId:id,revision:d.revision,reviewOnly:true})});
+              navigateWorkspace(route('&job='+job.id));
+            },'primary')));
         }else if(!d.review.ready||candidate?.status==='needs_revision'){
         const review=candidate?.review??d.review,issues=reviewPresentation(review).issues;
         addTask(section('需要人工核对',p(candidate?'以下疑点针对最新修改方案；原工作稿保持不变。请在下方统一处理意见并修改。':'课程已保存。以下是机器提出的疑点，尚不代表全部成立。请在下方选择处理方式并提交。'),
@@ -256,17 +332,21 @@ export function createAuthoringViews(ui) {
       else if(d.approval!=='returned')addTask(previewOverview=previewNextStep(main,id,d));
     }
     if(d.approval==='pending')addTask(section('等待审核',p(`工作稿修订 ${d.revision} 已提交，当前只读。等待有审核权限的人员核对内容与预演记录。`),button('查看审核进度',()=>d.openReview?.(),'secondary')));
-    if(d.approval==='published')addTask(el('section',{class:'studio-publication-status','aria-label':'发布状态'},p(`修订 ${d.revision} 已发布`,'publication-label'),button('查看发布记录',()=>d.openReview?.(),'quiet-button'),p('需要更新时，可从标题区“编辑工作稿”开始；新版审核发布后才替换正式版。','form-note publication-explanation')));
+    if(d.approval==='published')addTask(el('section',{class:'studio-publication-status','aria-label':'发布状态'},p(`修订 ${d.revision} 已发布`,'publication-label'),button('查看发布记录',()=>d.openReview?.(),'quiet-button'),p(revisionCandidate?'请先处理最新修改方案。新版审核发布后才替换正式版。':'需要更新时，可从标题区“编辑工作稿”开始。新版审核发布后才替换正式版。','form-note publication-explanation')));
     if(d.writable===false)addTask(section('当前仅可查看',p('机构服务或编辑权限暂不可用，已有内容和记录保留。请联系课程负责人处理。')));
     const workflow=d.workflow??courseWorkflow({...d,revisionStatus:revisionCandidate?.status,baseRevision:revisionCandidate?.baseRevision??(revisionCandidate?d.revision:undefined)});
     const overview=section('课程内容',p(d.proposal.description),p(`修订 ${d.revision} · ${workflow.label}`,'step-note'),el('ul',{},...d.proposal.objectives.map(x=>el('li',{},x))),p(d.proposal.learnerNotes),...d.proposal.assumptions.map(x=>p(`教学假设：${x}`)));main.append(overview);
     const voiceSettings=speechViews.draft(main,{base:base().replace(/authoring$/u,'speech'),draftId:id,voiceChange:d.voiceChange,compact:true});
-    const checks=[reviewPanel(d.review,d.approval)];
+    const checks=[d.importPending?p('原稿待本地复核。'):reviewPanel(d.review,d.approval)];
+    if(d.exampleReview)checks.push(courseContent.exampleReview(d.exampleReview));
     const budget=budgetPanel(d.budget,{url:`${base()}/${d.budgetJobId}/budget`,canManage:d.canManageBudget&&d.writable,title:'课时制作预算'});
 
     if(d.returnFeedback||d.approval==='returned')addTask(section('审核退回意见',p(d.returnFeedback?.note??'本修订已退回，请核对审核记录中的意见。'),p((d.editable??d.writable)?'修改表单已带入本次意见。可以补充要求，再生成修改候选；采用后须重新预演并提交审核。':'退回意见已保留；当前工作稿只读。','form-note'),
       (d.editable??d.writable)?button('去修改课程',()=>{main.querySelector('#authoring-revision-panel>button')?.click();}):null));
     const publicationPanels=publication?await publication.authoringControls(d,{workspace:true}):null;
+    const canFill=d.writable&&publicationPanels?.canEdit!==false&&!revisionCandidate&&d.approval!=='pending'&&((d.editable??d.writable)||d.approval==='published');
+    const practice=practicePanel(d,id,canFill);
+    if(practice)addTask(practice);
     if(publicationPanels?.publicationTask){if(publicationTask)publicationTask.replaceChildren(...publicationPanels.publicationTask.children);else addTask(publicationPanels.publicationTask);}
     const online=publicationPanels?.publications?.find(p=>p.state==='active');
     const reviewControls=publicationPanels?.controls??publicationPanels;
@@ -288,17 +368,19 @@ export function createAuthoringViews(ui) {
     if((d.editable??d.writable)&&revisionAvailable){
       const proposal=revisionCandidate?.candidate??d.proposal,budget=revisionCandidate?.budget??d.budget;
       const canSubmit=()=>!((budget?.charged??budget?.used)>=budget?.limit)&&revisionCandidate?.models?.savedAvailable!==false;
-      const scope=field('修改范围','targetActivity',{choices:revisionScopes(proposal,revisionCandidate??{})});
+      const scopeChoices=revisionScopes(proposal,revisionCandidate??{});
+      const scope=field('修改范围','targetActivity',{choices:scopeChoices});
       scope.querySelector('select').value=revisionScopeValue(revisionCandidate?.targetActivity,revisionCandidate?.targetStage);
-      const hasReview=revisionCandidate?.status==='needs_revision'||!d.review.ready,feedback=d.returnFeedback?`请根据以下审核退回意见修改本课：\n${d.returnFeedback.note}`:'';
+      const hasReview=revisionCandidate?.status==='needs_revision'||!d.review.ready&&!d.importPending,feedback=d.returnFeedback?`请根据以下审核退回意见修改本课：\n${d.returnFeedback.note}`:'';
       const revisionForm=form('生成修改候选',[
         revisionCandidate?p('将沿用最新修改方案继续处理，保留原工作稿。','form-note'):null,
-        scope,p('本课时指当前这一课，包含下方全部教学活动，不包含课程中的其他课时。活动修改只调整该环节的情境、对话与目标；人物和整课设置请选本课时全部内容。','form-note revision-scope-note'),...(hasReview?reviewHandlingFields({selected:feedback?'custom':undefined,feedback}):[words('希望怎样调整？','feedback',2000,feedback)]),
+        scope,p('本课时包含全部教学活动，不包含课程中的其他课时。只改某个活动的情境、对话或目标时，选择对应活动。修改人物或整课设置时，选择本课时全部内容。','form-note revision-scope-note'),...(hasReview?reviewHandlingFields({selected:feedback?'custom':undefined,feedback}):[words('希望怎样调整？','feedback',2000,feedback)]),
         p('只在所选范围内核实或修改；其他活动保持当前方案。生成后需要你确认采用，不会直接发布。','form-note'),
         revisionCandidate?.models?.savedAvailable===false?p('原模型不可用，请打开最新修改方案选择可用模型后继续。','form-note'):canSubmit()?p('提交会使用本课制作额度。','form-note'):p('请先调整课程预算，再提交修改。','form-note')
       ],async data=>{
         const feedback=hasReview?reviewHandlingFeedback(data):data.feedback;
-        if(!await confirmAction('按这些要求处理课程？','将按所选范围核实或修改，使用本课制作额度。原工作稿保留，结果需要确认采用。','生成修改候选'))return;
+        const scopeName=scopeChoices.find(([value])=>value===(data.targetActivity??''))?.[1]??'所选范围';
+        if(!await confirmAction('按这些要求处理课程？',`本次修改范围为「${scopeName}」。提交将使用本课制作额度，原工作稿保留，结果需要确认采用。`,'生成修改候选'))return;
         if(revisionCandidate){await api(`${base()}/${revisionCandidate.id}/resume`,{method:'POST',body:{feedback,...revisionScopeRequest(data.targetActivity),retryConfirmed:true}});navigateWorkspace(route(`&job=${revisionCandidate.id}`));}
         else{const j=await api(base(),{method:'POST',body:bindRequest({selectionId:d.selectionId,draftId:id,revision:d.revision,...revisionScopeRequest(data.targetActivity),feedback})});navigateWorkspace(route(currentCourse?`&course=${currentCourse.id}`:`&job=${j.id}`));}
       },{canSubmit});
@@ -588,8 +670,23 @@ export function createAuthoringViews(ui) {
     return add;}
     document.title='模型服务 · 平台管理';
     main.append(heading('平台模型管理','课程制作模型','统一管理网关与 Codex 模型服务。文字制作与图片生成分别选择服务，测试通过后启用。'));
-    const ready=config.policy.enabled&&['understand','generate','review'].every(purpose=>config.bindings.some(b=>b.purpose===purpose&&config.connections.some(c=>c.id===b.connection_id&&!c.revoked)));
-    main.append(section(ready?'课程制作已就绪':'完成设置后即可制作课程',p(ready?'材料理解、课程生成和内容复核已启用，可以回到课程管理继续。':'添加模型服务，完成流程测试并启用三个环节，再开放课程制作。'),el('a',{class:'button-link secondary',href:'/admin?view=authoring'},'返回课程管理')));
+    const bound=purpose=>config.bindings.some(b=>b.purpose===purpose&&config.connections.some(c=>c.id===b.connection_id&&!c.revoked));
+    const missing=Object.keys(purposeNames).filter(use=>!bound(use));
+    const textService=config.connections.some(c=>!c.revoked&&!c.replacedBy&&c.capability!=='image');
+    const missingLabel=missing.map(use=>purposeNames[use]).join('、');
+    const status=missing.length?`文字制作已配置 ${3-missing.length} / 3 个环节`:
+      config.policy.enabled?'文字制作已开放':'三个文字环节已配置，待开放制作';
+    const firstStep=missing.length?(textService?`配置${purposeNames[missing[0]]}`:'添加文字服务'):'核对并开放制作';
+    let policyPanel;
+    const purposeLaunchers={};
+    const summary=el('section',{class:'platform-model-summary'},
+      el('div',{},el('h2',{},status),
+        p(missing.length?`待启用：${missingLabel}。${config.policy.enabled?'':'配置完成后，请打开课程制作开关。'}`:
+          config.policy.enabled?'材料理解、课程生成、内容复核均已启用。':'在课程制作设置中打开开关，并核对每课预算。'),
+        config.policy.image_model_required&&!bound('image')?p('图片服务尚未启用，需要配图时请另行配置。','org-warning'):null),
+      !missing.length&&config.policy.enabled?el('a',{class:'button-link',href:'/admin/authoring'},'返回课程管理'):
+        button(firstStep,()=>{const panel=missing.length?(textService?purposeLaunchers[missing[0]]:addPanel):policyPanel;panel.querySelector('button').click();},''));
+    main.append(summary);
     const policy=config.policy,modelActions=el('div',{class:'actions'}),toolbar=el('div',{class:'config-toolbar'},p('先查看运行状态，需要调整时再打开对应设置。','form-note'),modelActions);
     main.append(toolbar);
     const policyForm=form('保存制作设置',[
@@ -599,14 +696,19 @@ export function createAuthoringViews(ui) {
       p('预算在每次调用前检查，最后一次可能超出。未返回用量的请求会暂占预算，无需手工填写用量即可继续。拆课分析和模型测试单独记录。','form-note'),
       disclosure('批量制作运行设置',field('每批最多课程数','batchMaxCourses',{type:'number',min:'1',max:'20',value:String(policy.batch_max_courses)}),field('同时处理请求数','batchConcurrency',{type:'number',min:'1',max:'4',value:String(policy.batch_concurrency)}),p('用于控制单批规模和运行负载，不限制累计模型调用次数。','form-note'))
     ],async data=>{await api(`${modelBase}/policy`,{method:'PUT',body:{version:policy.version,enabled:data.enabled==='on',defaultTokenBudget:Math.round(Number(data.defaultTokenBudget)*10000),batchMaxCourses:Number(data.batchMaxCourses),batchConcurrency:Number(data.batchConcurrency)}});await render();notice('制作设置已保存，已有课程预算保持原值。');});
-    main.append(el('article',{class:'config-summary'},el('div',{},el('h2',{},'课程制作开关与预算'),p(`${policy.enabled?'已开放制作':'未开放制作'} · 默认每课 ${tokenText(policy.default_token_budget)}`),p('在课程制作设置中开启制作，并调整默认 token 预算。','form-note')),actionPanel({label:'课程制作设置',title:'课程制作设置',description:'开启或关闭课程制作，设置 token 预算。',content:policyForm})));
+    policyPanel=actionPanel({label:'课程制作设置',title:'课程制作设置',description:'开启或关闭课程制作，设置 token 预算。',content:policyForm});
+    main.append(el('article',{class:'config-summary'},el('div',{},el('h2',{},'课程制作开关与预算'),p(`${policy.enabled?'已开放制作':'未开放制作'} · 默认每课 ${tokenText(policy.default_token_budget)}`)),policyPanel));
     main.append(p('推荐先接入一个同时支持文本和图片的多模态模型，材料理解、课程生成和内容复核可复用同一模型服务。纯文本模型仅读取提取出的文字；扫描页需图像能力或先补充文字 / OCR。','form-note'));
     const purposePanel=section('各环节使用的模型',el('div',{class:'config-purpose-list'},...Object.entries(modelPurposes).map(([use,label])=>{
       const binding=config.bindings.find(b=>b.purpose===use),c=config.connections.find(c=>!c.revoked&&c.id===binding?.connection_id),available=config.connections.filter(c=>!c.revoked&&!c.replacedBy&&(c.capability??'text')===(use==='image'?'image':'text'));
       const passed=available.filter(service=>use==='image'?service.imageTest?.status==='passed':service.validations.some(v=>v.purpose===use&&v.passed)),pending=!c&&passed.length>0,display=c??(passed.length===1?passed[0]:null);
       const actionLabel=c?'查看模型':pending?'选择并启用':'选择模型';
       const choices=available.length?available.map(service=>el('article',{class:'model-connection'},el('h3',{},service.name),p(`${service.model}${service.vision?' · 支持图像输入':''}`,'form-note'),purposeActions(service,use,label,true))):[p('尚无相应用途的模型服务，请先添加网关或 Codex 服务。'),button('添加模型服务',()=>{main.querySelector('dialog[open]')?.close();addPanel.querySelector('button').click();},'secondary')];
-      return el('div',{class:'config-purpose'},el('strong',{},label),p(display?display.name:pending?'多个模型可启用':use==='image'?(config.policy.image_model_required?'未启用图片服务':'原内置 Codex 配图（首次配置前）'):'未启用模型'),display?p(display.model,'form-note'):null,pending?p('测试通过 · 待启用','step-note'):null,actionPanel({label:actionLabel,ariaLabel:`${label}：${actionLabel}`,title:`${label}模型`,description:c?'查看当前模型及可用服务。修改配置或停用服务，请在“已添加的模型服务”中管理。':pending?'测试已通过，启用后才会用于本环节的课程制作。':'选择模型服务，测试通过后启用。',content:choices,autoOpen:openPurpose===use}));
+      const launcher=actionPanel({label:actionLabel,ariaLabel:`${label}：${actionLabel}`,title:`${label}模型`,description:c?'查看当前模型及可用服务。修改配置或停用服务，请在“已添加的模型服务”中管理。':pending?'测试已通过，启用后才会用于本环节的课程制作。':'选择模型服务，测试通过后启用。',content:choices,autoOpen:openPurpose===use});
+      purposeLaunchers[use]=launcher;
+      return el('div',{class:'config-purpose'},el('strong',{},label),
+        p(display?display.name:pending?'多个模型可启用':use==='image'?(config.policy.image_model_required?'未启用图片服务':'原内置 Codex 配图（首次配置前）'):'未启用模型'),
+        display?p(display.model,'form-note'):null,c?p(c.replacedBy?'已启用 · 仍用原配置':'已启用','form-note'):pending?p('测试通过 · 待启用','step-note'):null,launcher);
     })),p(`学生对话当前使用 ${config.studentDialogue.model}，由部署维护人员设置。已有课程制作默认保留原模型设置，可在制作进度页选择使用当前模型继续。`,'form-note'));
     main.append(purposePanel);
     const latest=config.connections.filter(c=>!c.replacedBy),connections=section(`已添加的模型服务 · ${latest.length}`);
@@ -639,7 +741,12 @@ export function createAuthoringViews(ui) {
     if(activeTests.length||imageTests.length){let checking=false;poll=setInterval(async()=>{if(checking)return;checking=true;try{const states=await Promise.all([...activeTests.map(c=>api(`${modelBase}/workflow-tests/${c.workflowTest.id}`)),...imageTests.map(c=>api(`${modelBase}/image-tests/${c.imageTest.id}`))]);if(states.some(s=>s.passed!==null)){clear();await render();notice(states.every(s=>s.passed===true)?'模型测试通过。':'模型测试未通过。');}}catch{clear();notice('暂时无法获取测试结果，请刷新查看。');}finally{checking=false;}},2500);}
     const add=modelForm();
     addPanel=actionPanel({label:'添加模型服务',title:'添加模型服务',description:'选择服务用途和接入方式，按所选方式填写配置。保存不会发起模型调用。',content:add,primary:true});modelActions.append(addPanel);
-    const usage=await api(`${modelBase}/usage`);
+    let usage;
+    try{usage=await api(`${modelBase}/usage`);}
+    catch{
+      modelActions.append(p('暂时无法读取制作用量，模型配置仍可查看。','form-note'),button('重新读取用量',render,'secondary small'));
+      return;
+    }
     const usageRows=usage.map(c=>{
       const row=el('article',{class:'member'},p(`${dateText(c.created_at)} · ${{course:'课程制作',plan:'拆课分析',test:'模型测试'}[c.budget_kind]} · ${purposeNames[c.purpose]} · ${(c.budget_kind==='test'?{running:'测试中',succeeded:'测试通过',invalid:'测试未通过',unknown:'测试未通过'}:{running:'处理中',succeeded:'已完成',invalid:'内容需检查',unknown:'调用已中断'})[c.status]}`),
         p(c.token_total===null?(c.status==='running'?'token 用量等待返回':'用量未返回，系统已保留记录，无需手工填写'):`输入 ${Number(c.tokens.input).toLocaleString('zh-CN')} + 输出 ${Number(c.tokens.output).toLocaleString('zh-CN')} = ${tokenText(Number(c.token_total))}${c.token_source==='reconciled'?' · 人工核实':' · 模型服务返回'}`,'form-note'));

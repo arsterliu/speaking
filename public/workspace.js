@@ -1,6 +1,7 @@
 import {createProfileViews} from './workspace-profiles.js';
 import {workspacePage,navigateWorkspace,replaceWorkspace,canonicalWorkspaceHref} from './workspace-routes.js';
 import { createTeachingViews } from './workspace-teaching.js';
+import {createOrganizationViews} from './workspace-organization.js';
 import { createLearningViews } from './workspace-learning.js';
 import { createIssueViews } from './workspace-issues.js';
 import { createUsageViews } from './workspace-usage.js';
@@ -48,7 +49,25 @@ const badge = value => el('span', { class: `badge ${['suspended', 'closed', 'rem
 const rolesText = roles => roles.map(role => roleNames[role]).join(' · ');
 const dateText = value => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '长期有效';
 const noticeTarget=()=>document.querySelector('.config-panel[open] .panel-feedback')??document.querySelector('.authoring-simulation[open] .simulation-feedback')??document.querySelector('#notice');
-function notice(message) { const target=noticeTarget();target.textContent=message;target.hidden=false; }
+let noticeTimer;
+function notice(message,{transient=false}={}) {
+  const target=noticeTarget();
+  if(target.id==='notice'){
+    clearTimeout(noticeTimer);
+    const focus=document.activeElement;
+    const close=el('button',{type:'button','aria-label':'关闭提示',onclick:()=>{
+      target.hidden=true;
+      if(focus?.isConnected&&focus!==document.body)focus.focus({preventScroll:true});
+    }},'关闭');
+    target.replaceChildren(el('span',{},message),close);
+    if(transient)noticeTimer=setTimeout(function dismiss(){
+      if(target.hidden)return;
+      if(target.matches(':hover,:focus-within'))noticeTimer=setTimeout(dismiss,2000);
+      else target.hidden=true;
+    },6000);
+  }else target.textContent=message;
+  target.hidden=false;
+}
 function restoreActionFocus(control, hadFocus) {
   if (!hadFocus || document.activeElement !== document.body) return;
   const target = control?.isConnected ? control : document.querySelector('#main h1');
@@ -62,13 +81,18 @@ async function run(control, work) {
   try { await work(); } catch (error) { notice(error.message); }
   finally { if (control) {control.disabled = false;control.removeAttribute('aria-busy');restoreActionFocus(control,hadFocus);} }
 }
-async function api(url, { method = 'GET', body, rawBody, anonymous = false, csrfToken, signal, binary = false } = {}) {
+async function api(url, { method = 'GET', body, rawBody, anonymous = false, csrfToken, signal, binary = false, waitForTranscript = false, waitForFeedback, keepalive = false } = {}) {
   const headers = { 'Content-Type': rawBody === undefined ? 'application/json' : 'application/octet-stream' };
+  if (waitForTranscript && method==='GET') headers.Prefer = 'wait=1';
+  if (waitForFeedback && method==='GET') {
+    headers.Prefer = 'wait=2';
+    headers['X-Feedback-Attempt'] = waitForFeedback;
+  }
   if (ctx?.csrf) headers['X-CSRF-Token'] = ctx.csrf;
   if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
   if (ctx?.selectedTenantId) headers['X-Tenant-Id'] = ctx.selectedTenantId;
   let response;
-  try { response = await fetch(url, { method, headers, signal, credentials: 'same-origin', body: rawBody ?? (body === undefined ? undefined : JSON.stringify(body)) }); }
+  try { response = await fetch(url, { method, headers, signal, keepalive, credentials: 'same-origin', body: rawBody ?? (body === undefined ? undefined : JSON.stringify(body)) }); }
   catch { throw new Error('网络暂时无法连接，请稍后重试。'); }
   if(binary && response.ok)return response.blob();
   let result;
@@ -103,7 +127,7 @@ function form(submitLabel, fields, action, {canSubmit=()=>true}={}) {
   const submit = el('button', { type: 'submit' }, label());submit.disabled=!canSubmit();
   const node = el('form', {}, ...fields, error, submit);
   node.addEventListener('submit', async event => {
-    const previousFocus=document.activeElement,hadFocus=node.contains(previousFocus);
+    const previousFocus=document.activeElement,hadFocus=node.contains(previousFocus)||previousFocus===submit;
     event.preventDefault(); if (submit.disabled) return; error.hidden = true; document.querySelector('#notice').hidden = true; submit.disabled = true; submit.textContent='正在处理…';node.setAttribute('aria-busy', 'true');
     try { await action(Object.fromEntries(new FormData(node)), node); }
     catch (err) { error.textContent = err.message; error.hidden = false;error.focus(); }
@@ -111,10 +135,9 @@ function form(submitLabel, fields, action, {canSubmit=()=>true}={}) {
   });
   return node;
 }
-function empty(title, detail) { return el('div', { class: 'empty' }, el('h3', {}, title), p(detail)); }
 function section(title, ...children) { return el('section', { class: 'section' }, el('div', { class: 'section-header' }, el('h2', {}, title)), ...children); }
-function heading(label, title, detail) { return el('header', { class: 'page-heading' }, el('div', {}, p(label, 'eyebrow'), el('h1', {}, title), p(detail))); }
-const {disclosure,searchableList,confirmAction,actionPanel}=createDesignHelpers({el,p});
+function heading(label, title, detail) { return el('header', { class: 'page-heading' }, el('div', {}, label?p(label, 'eyebrow'):null, el('h1', {}, title), detail?p(detail):null)); }
+const {disclosure,actionPanel,empty}=createDesignHelpers({el,p});
 function authLayout(title, detail, ...contents) {
   document.title = `${title} · 开口小伙伴`;
   const updating=Boolean(app.querySelector('.auth-card'));
@@ -208,10 +231,43 @@ function identityPicker(){
     navigateWorkspace(choice.href);
   },'secondary')))});
 }
-function isCourseWorkflow(query){
-  const view=query.get('view');
-  return view==='materials'&&query.get('intent')==='create-course'||view==='authoring'&&['batchStart','batchPlan','curriculum'].some(key=>query.has(key));
+function mountAreaLinks(main,links){
+  // The full-screen lesson editor has its own navigation.
+  const area=main.closest('.shell')?.querySelector('.workspace-area');
+  if(!area)return;
+  const focused=area.contains(document.activeElement)?document.activeElement:null;
+  const title=area.querySelector('.workspace-area-title');
+  area.replaceChildren(title,links);
+  if(focused){
+    const match=[...links.querySelectorAll('a,button')].find(item=>item.href===focused.href);
+    (match??title).focus({preventScroll:true});
+  }
 }
+async function mountTeacherLinks(main,view){
+  if(!main.closest('.shell')||!current())return;
+  const base=`/api/teach/${current().tenant.id}`;
+  // Optional course permissions should not block the class list or a profile.
+  if(!main.closest('.shell').querySelector('.workspace-area .nav-group-links')){
+    mountAreaLinks(main,teachingViews.teacherTabs(view));
+  }
+  let permissions={},retry=false;
+  try{
+    permissions=await api(`${base}/content/access`);
+  }catch(error){
+    retry=error.status!==403;
+  }
+  if(!main.isConnected)return;
+  const tabs=teachingViews.teacherTabs(view,permissions);
+  if(retry){
+    tabs.append(button('重新加载课程菜单',()=>mountTeacherLinks(main,view),'secondary small'));
+  }
+  mountAreaLinks(main,tabs);
+}
+// The learning shell is rebuilt after actions. Keep just one outside-click listener.
+document.addEventListener('pointerdown',event=>{
+  const menu=document.querySelector('.identity-menu[open]');
+  if(menu&&!menu.contains(event.target))menu.open=false;
+});
 function shell() {
   const access = current(); const nav = el('nav', { 'aria-label': '工作台导航' });
   const helpQuery=new URLSearchParams(workspacePage().query),inHelp=path==='/account'&&helpQuery.get('view')==='help';
@@ -224,7 +280,13 @@ function shell() {
       p(familyView?'按机构与孩子分别查看':access?.tenant.name??'选择学习机构'),...(ctx.memberships.some(x=>x.membership.roles.includes('student'))?[el('a',{href:'/workspaces'},'我的学习')]:[]),...(ctx.guardianLinks?.length?[el('a',{href:'/learn?view=children'},'孩子的学习')]:[]),...(!familyView?[el('a',{href:'/learn?view=profile'},'我的资料'),el('a',{href:'/learn?view=family'},'家长陪伴'),el('a',{href:'/learn?view=voice'},'语音与设备')]:[]),el('a',{href:'/account'},'账号设置'),el('a',{href:'/workspaces'},'切换身份与机构'),
       el('a',{href:helpHref,target:inHelp?undefined:'_blank',rel:'noopener','aria-current':inHelp?'page':undefined},inHelp?'使用帮助':'使用帮助（新页面）'),button('退出登录',async()=>{await api('/api/account/logout',{method:'POST',body:{}});navigateWorkspace('/login');},'secondary small'));
     identity.classList.add('identity-menu');
-    if(practicing)identity.querySelector('.disclosure-body').prepend(p(identityLabel,'eyebrow'));
+    identity.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&identity.open){identity.open=false;identity.querySelector('summary').focus();}
+    });
+    identity.addEventListener('focusout',event=>{
+      if(event.relatedTarget&&!identity.contains(event.relatedTarget))identity.open=false;
+    });
+    identity.querySelector('.disclosure-body').prepend(el('strong',{},identityLabel));
     const main=el('main',{id:'main',class:'learning-main'}),logo=brand();logo.href=familyView?'/learn?view=children':'/learn';
     const header=practicing?el('header',{class:'learning-header practice-header'},el('a',{href:'/learn',class:'exit-practice'},'← 返回我的练习'),p('口语练习','practice-header-title'),identity):el('header',{class:'learning-header'},logo,el('div',{class:'actions'},identity,path!=='/learn'?el('a',{href:familyView?'/learn?view=children':'/learn',class:'exit-practice'},familyView?'孩子的学习':'回到练习'):null));
     app.replaceChildren(el('div',{class:`learning-shell${practicing?' is-practice-shell':''}`},header,main));
@@ -250,20 +312,30 @@ function shell() {
       nav.append(details);groupBody=body;navGroups.push(details);
     }
     const selected=inHelp?false:path==='/admin'&&url.startsWith('/admin')?url===destination:path===url.split('?')[0];
-    (groupBody??nav).append(el('a',{href:url,'aria-current':selected?'page':undefined},title));
+    if(selected&&(url==='/org'||url==='/teach')){
+      nav.append(el('div',{class:'workspace-area'},el('a',{href:url,class:'workspace-area-title'},title)));
+    }else (groupBody??nav).append(el('a',{href:url,'aria-current':selected?'page':undefined},title));
   }
   for(const group of navGroups)if(group.querySelector('[aria-current="page"]')){group.open=true;group.classList.add('has-current');}
   nav.append(el('a',{href:helpHref,target:inHelp?undefined:'_blank',rel:'noopener','aria-current':inHelp?'page':undefined},inHelp?'使用帮助':'使用帮助（新页面）'));
   const main = el('main', { id: 'main', class: 'main' });
-  const courseWorkflow=isCourseWorkflow(studioQuery),identity=el('div',{class:'identity'},p(`账号 · ${ctx.username}`),button('退出登录',async()=>{await api('/api/account/logout',{method:'POST',body:{}});navigateWorkspace('/login');},'secondary small'));
+  const identity=el('div',{class:'identity'},p(`账号 · ${ctx.username}`),button('退出登录',async()=>{await api('/api/account/logout',{method:'POST',body:{}});navigateWorkspace('/login');},'secondary small'));
   const sidebar=el('aside',{class:'sidebar'},brand());
-  if(courseWorkflow){
-    const menu=el('div',{id:'course-workspace-menu',class:'course-workspace-menu'},nav,identity);
-    const toggle=button('工作台菜单',()=>{const open=sidebar.classList.toggle('is-menu-open');toggle.setAttribute('aria-expanded',String(open));},'secondary small course-workspace-toggle');
-    toggle.setAttribute('aria-controls',menu.id);toggle.setAttribute('aria-expanded','false');
-    sidebar.append(toggle,menu);
-  }else sidebar.append(nav,identity);
-  app.replaceChildren(el('div', { class: `shell${courseWorkflow?' is-course-workflow':''}` }, sidebar,
+  const menu=el('div',{id:'workspace-menu',class:'workspace-menu'},nav,identity);
+  const toggle=el('button',{type:'button',class:'secondary small workspace-toggle','aria-controls':menu.id,'aria-expanded':'false'},'工作台菜单');
+  function setMenu(open){
+    sidebar.classList.toggle('is-menu-open',open);
+    toggle.setAttribute('aria-expanded',String(open));
+    toggle.textContent=open?'收起菜单':'工作台菜单';
+  }
+  toggle.addEventListener('click',()=>setMenu(!sidebar.classList.contains('is-menu-open')));
+  sidebar.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&sidebar.classList.contains('is-menu-open')&&toggle.getClientRects().length){
+      setMenu(false);toggle.focus();
+    }
+  });
+  sidebar.append(toggle,menu);
+  app.replaceChildren(el('div', { class: 'shell' }, sidebar,
   el('div', { class: 'main-wrap' }, el('header', { class: 'topbar' }, p(area==='platform'?'平台管理员':access?`${access.tenant.name} · ${area==='org'?'机构管理':area==='teach'?'教师':rolesText(access.membership.roles)}`:'欢迎回来'),identityPicker()), main)));
   return main;
 }
@@ -275,7 +347,7 @@ async function workspaces(main) {
       await api('/api/workspace/switch',{method:'POST',body:{tenantId:single.tenantId}});replaceWorkspace(single.path);return;
     }
     const area=workspaceArea();
-    if(area&& (area==='platform'||current())){if(area==='org')main.append(el('nav',{class:'subnav','aria-label':'教学组织'},el('a',{href:'/org/classes'},'班级管理'),el('a',{href:'/org/teachers'},'教师档案'),el('a',{href:'/org/students'},'学生档案与家长申请')));return homeViews.view(main,area);}
+    if(area&& (area==='platform'||current()))return homeViews.view(main,area);
     main.append(heading('我的工作台','开始今天的工作','请先从顶部切换到要使用的机构和身份。'),section('选择工作范围',p(ctx.memberships.length?'选择后会显示该范围的待办、最近工作和提醒。':'请联系机构负责人建立账号并安排相应身份。')));
     return;
   }
@@ -298,7 +370,7 @@ function invitationResult(invitation, container) {
   const input = el('input', { value: url, readonly: '', 'aria-label': '邀请链接' });
   container.replaceChildren(el('div', { class: 'invite-result', role: 'status' }, el('h3', {}, '邀请已生成'), p(`请将链接私下交给 ${invitation.displayName}，账号：${invitation.username}。`), input,
     el('div', { class: 'actions' }, button('复制邀请链接', async () => {
-      try { await navigator.clipboard.writeText(url); notice('邀请链接已复制。'); }
+      try { await navigator.clipboard.writeText(url); notice('邀请链接已复制。',{transient:true}); }
       catch { input.select(); notice('请复制已选中的邀请链接。'); }
     })), p(`有效期至 ${dateText(invitation.expiresAt)}。完整链接仅在本次生成后显示；丢失时请撤销后重建。`, 'form-note')));
 }
@@ -316,6 +388,10 @@ async function admin(main) {
   if(['authoring','courses'].includes(adminView))return authoringViews.view(main);
   if(adminView==='models')return authoringViews.modelView(main);
   if(adminView==='speech')return speechViews.platform(main);
+  if(adminView==='operations'){
+    const {operationsView}=await import('./workspace-operations.js');
+    return operationsView(main,{el,p,heading,api,button});
+  }
   if(adminView==='recordings') {
     const endpoint='/api/platform/recordings',setting=await api(endpoint);
     const days=field('录音保留天数','days',{type:'number',min:1,max:setting.maxDays,step:1});
@@ -324,68 +400,27 @@ async function admin(main) {
       section('保留期限',!setting.available?p('作业录音存储尚未配置。','step-note'):null,
         form('保存保留期限',[days],async data=>{
           await api(endpoint,{method:'PUT',body:{days:Number(data.days)}});
-          await render();notice('录音保留期限已更新。');
+          await render();notice('录音保留期限已更新。',{transient:true});
         })));
     return;
   }
   if(adminView==='issues')return issueViews.view(main);
   if(['review','published'].includes(adminView))return publicationViews.view(main);
-  if(adminView==='usage'){main.append(p('这里管理机构的学生练习与服务额度。','form-note'),el('a',{href:'/admin?view=models&usage=1'},'查看课程制作 token 用量'));return createUsageViews({el,p,field,form,section,heading,api,render,notice,dateText}).platform(main);}
+  if(adminView==='usage')return createUsageViews({el,p,button,field,form,section,heading,api,render,notice,dateText}).platform(main);
   if(new URLSearchParams(workspacePage().query).get('view')==='legacy')return learningViews.platform(main);
   return profileViews.platform(main);
 }
 async function organization(main) {
   const profileView=new URLSearchParams(workspacePage().query).get('view');
-  if(['students','teachers'].includes(profileView)){main.append(teachingViews.orgTabs(profileView));return profileViews.directory(main,profileView==='students'?'student':'teacher');}
-  if(!profileView)return teachingViews.organization(main);
-  if(new URLSearchParams(workspacePage().query).get('view')==='issues'){main.append(teachingViews.orgTabs('issues'));return issueViews.view(main);}
-  if(['review','published'].includes(new URLSearchParams(workspacePage().query).get('view'))){main.append(teachingViews.orgTabs(new URLSearchParams(workspacePage().query).get('view')));return publicationViews.view(main);}
-  if(new URLSearchParams(workspacePage().query).get('view')==='authoring'){main.append(teachingViews.orgTabs('authoring'));return authoringViews.view(main);}
-  if(new URLSearchParams(workspacePage().query).get('view')==='materials'){main.append(teachingViews.orgTabs('materials'));return materialViews.view(main);}
-  if (['classes','students','courses'].includes(new URLSearchParams(workspacePage().query).get('view'))) return teachingViews.organization(main);
+  mountAreaLinks(main,teachingViews.orgTabs(profileView??'classes'));
+  if(['students','teachers'].includes(profileView))return profileViews.directory(main,profileView==='students'?'student':'teacher');
+  if(!profileView||['classes','courses'].includes(profileView))return teachingViews.organization(main);
+  if(profileView==='issues')return issueViews.view(main);
+  if(['review','published'].includes(profileView))return publicationViews.view(main);
+  if(profileView==='authoring')return authoringViews.view(main);
+  if(profileView==='materials')return materialViews.view(main);
   const access = current(); if (!access) return navigateWorkspace('/workspaces');
-  document.title = `${access.tenant.name} · 机构管理`;
-  const base = `/api/org/${access.tenant.id}`;
-  const members=await api(`${base}/members`);
-  main.append(heading('机构管理', access.tenant.name, '管理现有账号的角色与状态；教师、学生在各自档案入口建档。'));
-  main.append(teachingViews.orgTabs('members'));
-  main.append(disclosure('第一次组织课堂，从这里开始',el('ol',{class:'setup-list'},
-    el('li',{},el('strong',{},'建立教师和学生账号'),p('建档后即可安排班级。')),
-    el('li',{},el('a',{href:'/org?view=classes'},'建立班级并安排师生')),
-    el('li',{},el('a',{href:'/org?view=students'},'查看学生档案与家长申请')),
-    el('li',{},el('a',{href:'/org?view=courses'},'查看可用课程'),p('课程就绪后，由任教老师布置练习。')))));
-  if (!access.serviceAvailable) main.append(p('机构服务暂不可用。仍可撤销邀请或停用成员；如需恢复服务，请联系平台管理员。', 'step-note'));
-  const owner = access.membership.roles.includes('org_owner');
-  const list = section(`机构成员 · ${members.length}`);
-  const memberRows=[];
-  for (const member of members) {
-    const isOwner = member.roles.includes('org_owner');
-    const editable = owner || !member.roles.includes('org_admin') && !isOwner;
-    const card = el('article', { class: 'member' }, el('div', { class: 'member-head' }, el('div', {}, el('h3', {}, member.displayName, member.id === access.membership.id ? '（你）' : ''), p(rolesText(member.roles))), badge(member.status)));
-    if (editable) {
-      const actions = el('div', { class: 'member-controls' });
-      if (access.serviceAvailable) {
-        const choices = isOwner ? [['org_owner', '机构负责人'], ['org_owner,teacher', '机构负责人 + 教师'], ['org_owner,org_admin', '机构负责人 + 教务管理员'], ['org_owner,org_admin,teacher', '机构负责人 + 教务管理员 + 教师']]
-          : [['teacher', '教师'], ['student', '学生'], ...(owner ? [['org_admin', '教务管理员'], ['org_admin,teacher', '教务管理员 + 教师']] : [])];
-        const select = el('select', { 'aria-label': `${member.displayName}的角色` }, ...choices.map(([value, text]) => el('option', { value }, text)));
-        select.value = choices.find(([value]) => value.split(',').sort().join(',') === [...member.roles].sort().join(','))?.[0] ?? choices[0][0];
-        actions.append(select, button('保存角色', async () => { await api(`${base}/members/${member.id}`, { method: 'PATCH', body: { roles: select.value.split(',') } }); await render(); notice('成员角色已更新。'); }, 'secondary small'));
-      }
-      if (!isOwner) {
-        if (member.status === 'active' || access.serviceAvailable) actions.append(button(member.status === 'active' ? '停用' : '恢复', async () => {
-          await api(`${base}/members/${member.id}`, { method: 'PATCH', body: { status: member.status === 'active' ? 'suspended' : 'active' } }); await render(); notice('成员状态已更新。');
-        }, 'secondary small'));
-        if (owner && access.serviceAvailable && member.status === 'active' && member.roles.some(role => ['teacher', 'org_admin'].includes(role))) actions.append(button('转交负责人', async () => {
-          if (!await confirmAction(`转交负责人给 ${member.displayName}？`,'你将保留教务管理员身份；对方将负责本机构的人员与服务管理。','确认转交')) return;
-          await api(`${base}/ownership`, { method: 'POST', body: { membershipId: member.id } }); await render(); notice('负责人已转交。');
-        }, 'secondary small'));
-      }
-      card.append(disclosure('管理成员',actions));
-    }
-    memberRows.push({node:card,text:`${member.displayName} ${rolesText(member.roles)}`,tags:[member.status,...member.roles]});
-  }
-  searchableList(list,{label:'查找成员',rows:memberRows,filters:[['all','全部成员'],['teacher','教师'],['student','学生'],['org_admin','教务管理员'],['suspended','已停用']]});
-  main.append(list);
+  return organizationViews.members(main);
 }
 async function account(main) {
   const query=new URLSearchParams(workspacePage().query);
@@ -428,15 +463,13 @@ async function renderPage() {
     if (path === '/org') return await organization(main);
     if (path === '/account') return await account(main);
     if (path === '/teach') {
-      if(['profile','students','teachers'].includes(new URLSearchParams(workspacePage().query).get('view')))return new URLSearchParams(workspacePage().query).get('view')==='profile'?profileViews.detail(main,current().membership.id,'teach'):profileViews.directory(main,'student','teach');
-      let canAuthor=false;try{canAuthor=(await api(`/api/teach/${current().tenant.id}/materials/access`)).canAuthor;}catch(error){if(error.status!==403)throw error;}
-      const contentAccess=await api(`/api/teach/${current().tenant.id}/content/access`);
-      const teachQuery=workspacePage().query;
-      if(!isCourseWorkflow(teachQuery))main.append(el('nav',{class:'subnav','aria-label':'教学内容'},el('a',{href:'/teach'},'我的班级'),el('a',{href:'/teach?view=students'},'学生档案'),el('a',{href:'/teach?view=profile'},'我的资料'),...(canAuthor?[el('a',{href:'/teach?view=materials'},'我的编课材料'),el('a',{href:'/teach?view=authoring'},'课程制作')]:[]),...(contentAccess.canReview||contentAccess.canPublish?[el('a',{href:'/teach?view=review'},'内容审核')]:[]),el('a',{href:'/teach?view=published'},'发布课程'),el('a',{href:'/teach?view=issues'},'课程问题')));
-      if(new URLSearchParams(workspacePage().query).get('view')==='materials')return await materialViews.view(main);
-      if(new URLSearchParams(workspacePage().query).get('view')==='authoring')return await authoringViews.view(main);
-      if(new URLSearchParams(workspacePage().query).get('view')==='issues')return await issueViews.view(main);
-      if(['review','published'].includes(new URLSearchParams(workspacePage().query).get('view')))return await publicationViews.view(main);
+      const view=workspacePage().query.get('view');
+      void mountTeacherLinks(main,view);
+      if(['profile','students','teachers'].includes(view))return view==='profile'?await profileViews.detail(main,current().membership.id,'teach'):await profileViews.directory(main,'student','teach');
+      if(view==='materials')return await materialViews.view(main);
+      if(view==='authoring')return await authoringViews.view(main);
+      if(view==='issues')return await issueViews.view(main);
+      if(['review','published'].includes(view))return await publicationViews.view(main);
       return await teachingViews.teacher(main);
     }
     if (path === '/learn') return new URLSearchParams(workspacePage().query).get('view')==='children'?await familyViews.learner(main):await teachingViews.learner(main);
@@ -456,10 +489,10 @@ async function render() {
     if(mark!==pageRenderGeneration||['/learn','/station'].includes(path)&&document.hidden)return;
     const recovery=pageRecovery(error,{context:ctx,path});
     document.title=`${recovery.title} · 开口小伙伴`;
-    const panel=el('section',{class:'state-panel',role:'alert',tabindex:'-1'},p('暂时无法继续','eyebrow'),el('h1',{},recovery.title),p(recovery.detail),
+    const panel=el('section',{class:'state-panel',role:'alert',tabindex:'-1'},el('h1',{},recovery.title),p(recovery.detail),
       el('div',{class:'actions'},recovery.retry?button(['/learn','/station'].includes(path)?'重新连接':'重新打开页面',()=>['/learn','/station'].includes(path)?render():location.reload(),''):null,el('a',{href:'/workspaces'},'返回工作台'),el('a',{href:'/login'},'返回登录')));
     const main=document.querySelector('#main');
-    if(main){main.replaceChildren(panel);main.classList.remove('is-practicing');}
+    if(main){main.replaceChildren(panel);main.classList.replace('loading','main');main.classList.remove('is-practicing');main.removeAttribute('aria-busy');}
     else app.replaceChildren(el('main',{id:'main',class:'main'},panel));
     panel.focus();
   }
@@ -472,8 +505,9 @@ const publicationViews=createPublicationViews({issues:issueViews,el,p,button,fie
 const speechViews=createSpeechViews({el,p,button,field,form,section,heading,api,render,notice});
 const authoringViews=createAuthoringViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,publication:publicationViews,noteActor:()=>ctx?.username});
 const familyViews=createFamilyViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,authLayout,getContext:()=>ctx,setContext:value=>{ctx=value;}});
-const profileViews=createProfileViews({el,p,button,field,form,section,heading,api,current,render,notice,setContext:value=>{ctx=value;}});
-const teachingViews=createTeachingViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,learningViews,familyViews,profileViews});
+const profileViews=createProfileViews({el,p,button,field,form,section,heading,api,current,render,notice,dateText,setContext:value=>{ctx=value;}});
+const organizationViews=createOrganizationViews({el,p,button,section,heading,api,current,render,notice,dateText,rolesText,badge});
+const teachingViews=createTeachingViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,learningViews,familyViews,profileViews,organizationViews});
 window.addEventListener('pagehide',()=>familyViews.clear());
 window.addEventListener('pagehide',()=>materialViews.clear());
 window.addEventListener('pagehide',()=>authoringViews.clear());

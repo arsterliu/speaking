@@ -1,4 +1,4 @@
-const HELP_LABELS = { instruction: '用中文讲讲任务', keyword: '给我一个关键词', starter: '帮我开个头', example: '听一个完整示范' };
+const HELP_LABELS = { focus: '看看还差什么', instruction: '用中文讲讲任务', keyword: '给我一个关键词', starter: '帮我开个头', example: '听一个完整示范' };
 const CHOICE_LABELS = { apples: 'Apples', bananas: 'Bananas', none: 'No shared fruit' };
 
 function message(id, role, kind, text, revision, occurredAt, inputMode, dialogue) {

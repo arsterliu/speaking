@@ -7,6 +7,7 @@ import {courseWorkflow} from '../public/course-workflow.js';
 import {ViewNode,walkView} from './helpers/view-dom.mjs';
 import {syntheticProposal} from './helpers/authoring-fixture.mjs';
 import {visitingScene} from '../fixtures/scene-authoring-example.mjs';
+import {arrivalPractice} from './helpers/arrival-practice.mjs';
 const el=(...args)=>new ViewNode(...args),text=node=>node.textContent;
 function fixture(t,search,respond){
   const previous={document:globalThis.document,window:globalThis.window,location:globalThis.location};
@@ -119,7 +120,12 @@ test('教学活动导航切换当前内容，活动修改入口预选范围，�
   location.assign=()=>{};const views=createAuthoringViews(f.ui);t.after(()=>views.clear());await views.view(f.main);
   const activities=f.main.querySelectorAll('.studio-teaching-activity');assert.equal(activities.length,d.proposal.activities[0].package.stages.length);
   assert.ok(f.main.querySelector('.studio-roles-summary .scene-role-overview'));
+  const outline=f.main.querySelector('.studio-left .studio-compact-toggle');
+  assert.equal(outline.getAttribute('aria-expanded'),'false');
+  await outline.click();assert.equal(outline.getAttribute('aria-expanded'),'true');
   await activities[1].click();assert.equal(f.calls.filter(c=>c.method==='POST').length,0);
+  assert.equal(outline.getAttribute('aria-expanded'),'false');
+  assert.ok(outline.textContent.includes(activities[1].textContent));
   const stage=f.main.querySelectorAll('.scene-stage')[1];assert.equal(document.activeElement,stage.querySelector('h4'));
   assert.deepEqual(f.main.querySelectorAll('.scene-stage').map(n=>n.hidden),d.proposal.activities[0].package.stages.map((_,i)=>i!==1));
   const toggle=f.main.querySelector('.studio-reading-toggle');await toggle.click();assert.ok(f.main.querySelectorAll('.scene-stage').every(n=>!n.hidden));await toggle.click();assert.equal(f.main.querySelectorAll('.scene-stage')[0].hidden,false);
@@ -128,8 +134,110 @@ test('教学活动导航切换当前内容，活动修改入口预选范围，�
   const form=f.main.querySelector('#authoring-revision-form'),value=form.querySelector('select').value,stageId=d.proposal.activities[0].package.stages[1].id;
   assert.equal(value,`first::${stageId}`);assert.match(text(form),/不包含课程中的其他课时/);
   const pending=form.work({targetActivity:value,feedback:'调整当前活动',reviewHandling:'custom'});
+  assert.match(text(f.main.querySelector('.confirm-dialog')),/活动 2：招待饮料/);
   walkView(f.main.querySelector('.confirm-dialog')).find(n=>n.tagName==='BUTTON'&&text(n)==='生成修改候选').click();await pending;
   const write=f.calls.find(c=>c.method==='POST');assert.equal(write.body.targetActivity,'first');assert.equal(write.body.targetStage,stageId);
+});
+
+const practiceDraft=()=>{
+  const d={...draft(),selectionId:'selection',revisionTask:null};
+  const scene=visitingScene();d.proposal.activities[0].package=scene;
+  scene.turns[1].goal.practice=arrivalPractice();
+  return d;
+};
+
+test('已发布和可编辑课时均可一键完善要点，只有确认后才创建受限候选',async t=>{
+  for(const published of [true,false]){
+    const d=practiceDraft();
+    if(published){d.approval='published';d.editable=false;}
+    const info={state:d.approval,capabilities:{edit:true},reviews:[],publications:[],history:[]};
+    const f=fixture(t,'?view=authoring&draft=draft',(url,o)=>o.method==='POST'?{id:'candidate'}:url.includes('/content/')?info:d);
+    f.ui.publication=createPublicationViews(f.ui);document.body=f.main;let href;location.assign=url=>{href=url;};
+    const views=createAuthoringViews(f.ui);
+    try{
+      await views.view(f.main);
+      assert.match(text(f.main.querySelector('.studio-practice-overview')),/已配置 1 \/ 26 个目标/);
+      const fill=f.button('一键完善表达要点');
+      const abort=fill.click(),dialog=f.main.querySelector('.confirm-dialog');
+      assert.match(text(dialog),/制作额度.*25 个未配置.*已有要点.*保留.*不会自动采用或发布/);
+      await f.button('取消').click();await abort;assert.equal(f.calls.filter(c=>c.method==='POST').length,0);
+      const submit=fill.click();await f.button('生成要点候选').click();await submit;
+      const writes=f.calls.filter(c=>c.method==='POST');assert.equal(writes.length,1);
+      const {requestId,...data}=writes[0].body;assert.ok(requestId);
+      assert.equal(writes[0].url,'/api/platform/authoring');
+      assert.deepEqual(data,{draftId:'draft',selectionId:'selection',revision:1,practiceMode:'fill'});
+      assert.equal(href,'/admin/authoring/jobs/candidate');
+    }finally{views.clear();}
+  }
+});
+
+test('已核对的目标显示折叠原因，已配置、非情境、审核中或额度不足时不发起完善',async t=>{
+  for(const state of ['checked','all','task','pending','readonly','budget','noEdit','busy']){
+    const d=practiceDraft(),scene=d.proposal.activities[0].package;
+    if(state==='checked')d.practiceSummary={total:26,configured:1,added:1,skipped:scene.turns.filter(t=>!t.goal.practice).map(t=>({activityId:'first',turnId:t.id,reason:'保留开放表达'}))};
+    if(state==='all')for(const turn of scene.turns)turn.goal.practice=arrivalPractice();
+    if(state==='task')d.proposal=syntheticProposal();
+    if(state==='pending'){d.approval='pending';d.editable=false;}
+    if(state==='readonly'){d.approval='published';d.writable=false;d.editable=false;}
+    if(state==='budget')d.budget={used:8,limit:8,remaining:0};
+    if(['busy','noEdit'].includes(state)){d.approval='published';d.editable=false;}
+    if(state==='busy')d.revisionTask={id:'latest'};
+    const latest={id:'latest',status:'reviewable',operation:'revise',requirements:{practiceMode:'fill'}};
+    const f=fixture(t,'?view=authoring&draft=draft',url=>url.endsWith('/latest')?latest:d);
+    if(state==='noEdit')f.ui.publication={authoringControls:()=>({canEdit:false,controls:el('div')})};
+    if(state==='busy'){
+      const load=f.ui.api;
+      f.ui.api=(url,options)=>url.includes('/content/')?{state:'published',capabilities:{edit:true},reviews:[],publications:[],history:[]}:load(url,options);
+      f.ui.publication=createPublicationViews(f.ui);
+    }
+    const views=createAuthoringViews(f.ui);
+    try{
+      await views.view(f.main);
+      assert.equal(f.button('一键完善表达要点'),undefined,state);
+      assert.equal(f.calls.filter(c=>c.method==='POST').length,0);
+      if(state==='task')assert.equal(f.main.querySelector('.studio-practice-overview'),null);
+      if(state==='checked'){
+        const details=f.main.querySelector('.studio-practice-overview details');
+        assert.ok(!details.open);assert.match(text(details),/25 个目标.*到达与欢迎.*保留开放表达/);
+        await details.querySelector('summary').click();assert.equal(details.open,true);
+      }
+      if(state==='busy'){assert.match(text(f.main),/查看最新方案并人工确认/);assert.equal(f.button('编辑工作稿'),undefined);}
+    }finally{views.clear();}
+  }
+});
+
+test('完善候选展示数量、目标和缺省原因，采用或放弃需分别确认',async t=>{
+  for(const adopt of [true,false]){
+    const d=practiceDraft();
+    const j={id:'job',operation:'revise',draftId:'draft',baseRevision:1,title:'完善要点',status:'reviewable',stage:'review',candidate:d.proposal,
+      requirements:{practiceMode:'fill'},practiceSummary:{total:26,configured:1,added:1,skipped:[{activityId:'first',turnId:'arrival-1',reason:'保留开放表达'}]},
+      diff:[{field:'activity:first',before:{...d.proposal.activities[0],package:visitingScene()},after:d.proposal.activities[0]}],writable:true};
+    const f=fixture(t,'?view=authoring&job=job',()=>j),views=createAuthoringViews(f.ui);document.body=f.main;location.assign=()=>{};
+    try{
+      await views.view(f.main);
+      assert.match(text(f.main.querySelector('.revision-result')),/本课时的表达要点.*本次新增 1 个.*保留开放表达.*称赞主人的家/su);
+      assert.match(text(f.main.querySelector('.revision-change')),/Thank you! Your home looks lovely\./u);
+      const action=f.button(adopt?'确认采用这次修改':'放弃这次完善').click();
+      assert.equal(f.calls.filter(c=>c.method==='POST').length,0);
+      await f.button(adopt?'采用修改':'确认放弃').click();await action;
+      const write=f.calls.filter(c=>c.method==='POST');assert.equal(write.length,1);
+      assert.equal(write[0].url,'/api/platform/authoring/job/'+(adopt?'adopt':'cancel'));
+      assert.deepEqual(write[0].body,adopt?{revision:1}:{});
+    }finally{views.clear();}
+  }
+});
+
+test('要点补齐的返修只可处理本课时的要点，不提供跨活动改写入口',async t=>{
+  const j={id:'job',operation:'revise',draftId:'draft',baseRevision:1,title:'完善要点',status:'needs_revision',stage:'review',candidate:practiceDraft().proposal,
+    requirements:{practiceMode:'fill'},review:{ready:false,issues:['核对要点']},models:{savedAvailable:true},writable:true};
+  const f=fixture(t,'?view=authoring&job=job',()=>j),views=createAuthoringViews(f.ui);document.body=f.main;t.after(()=>views.clear());await views.view(f.main);
+  assert.equal(f.main.querySelector('[name=targetActivity]'),null);assert.ok(f.button('放弃这次完善'));
+  const resume=f.main.querySelector('.studio-handoff form').work({feedback:'核对称赞',reviewHandling:'custom',targetActivity:'first::arrival'});
+  await f.button('提交意见并继续').click();await resume;
+  const post=f.calls.find(c=>c.method==='POST');assert.equal(post.url,'/api/platform/authoring/job/resume');
+  assert.match(post.body.feedback,/核对称赞$/u);
+  assert.deepEqual(Object.keys(post.body).sort(),['feedback','retryConfirmed']);
+  assert.equal(post.body.retryConfirmed,true);
 });
 
 test('修改任务页面恢复已保存的教学活动范围，不能默认扩大为整课',async t=>{
@@ -463,6 +571,12 @@ test('审核队列默认待处理，状态和名称在请求中筛选，失败�
   await f.button('下一页').click();assert.match(f.calls.at(-1).url,/offset=100/);
   broken=true;await f.button('待审核').click();assert.match(f.main.textContent,/临时断线/);assert.ok(f.button('重新读取审核队列'));
   broken=false;await f.button('重新读取审核队列').click();assert.match(f.calls.at(-1).url,/status=pending/);assert.equal(input.value,'做客');
+  assert.ok(f.main.querySelector('.empty'));assert.equal(f.main.querySelector('.error'),null);
+  await f.button('清空搜索').click();
+  const reset=new URL(f.calls.at(-1).url,'http://local').searchParams;
+  assert.equal(reset.get('search'),'');assert.equal(reset.get('status'),'pending');assert.equal(reset.get('offset'),'0');
+  assert.equal(input.value,'');assert.equal(document.activeElement,input);
+  assert.doesNotMatch(f.main.textContent,/清空搜索/);
 });
 
 test('快速切换审核筛选只显示最后一次响应，不混入旧状态',async t=>{
@@ -471,6 +585,7 @@ test('快速切换审核筛选只显示最后一次响应，不混入旧状态',
   await createPublicationViews(f.ui).view(f.main);const pending=f.button('待审核').click(),returned=f.button('已退回').click();
   resolveReturned({items:[{id:'new',title:'最新退回课',approval:'returned',revision:1}],capabilities:{}});await returned;
   resolvePending({items:[{id:'old',title:'旧请求待审课',approval:'pending',revision:1}],capabilities:{}});await pending;
+  assert.equal(f.main.querySelector('.inline-loading'),null);
   assert.match(f.main.querySelector('.review-queue-items').textContent,/最新退回课/);assert.doesNotMatch(f.main.querySelector('.review-queue-items').textContent,/旧请求待审课/);
 });
 
@@ -519,5 +634,44 @@ test('页面跳转后恢复修改输入，暂存按账号机构及修订隔离',
   const old=globalThis.sessionStorage,store=new Map();globalThis.sessionStorage={getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)};t.after(()=>{if(old===undefined)delete globalThis.sessionStorage;else globalThis.sessionStorage=old;});
   const f=fixture(t,'?view=authoring&draft=draft',()=>({}));let actor='老师甲';f.ui.noteActor=()=>actor;
   const mount=(revision=1)=>{const main=el('main'),input=el('textarea',{name:'feedback'}),form=el('form',{},input);createAuthoringStudio(f.ui).mount(main,{key:'draft',stateVersion:revision,title:'课时',revisionForm:form});return input;};
-  const input=mount();input.value='请保留第二活动的修改意见';input.dispatchEvent(new Event('input'));assert.equal(mount().value,input.value);assert.equal(mount(2).value,'');actor='老师乙';assert.equal(mount().value,'');
+  const input=mount();input.value='请保留第二活动的修改意见';input.dispatchEvent(new Event('input'));
+  const status=node=>node.closest('.studio-compose').querySelector('.studio-note-status').textContent;
+  assert.match(status(input),/已暂存.*尚未提交/);
+  const restored=mount();assert.equal(restored.value,input.value);assert.match(status(restored),/已恢复/);
+  assert.equal(mount(2).value,'');actor='老师乙';assert.equal(mount().value,'');
+  globalThis.sessionStorage.setItem=()=>{throw Error('storage unavailable');};
+  const blocked=mount();blocked.value='本次编辑';blocked.dispatchEvent(new Event('input'));
+  assert.match(status(blocked),/无法暂存/);assert.doesNotMatch(status(blocked),/已暂存/);
+});
+
+
+test('空工作台允许检查课程包，冲突默认保留，切换文件清除预检',async t=>{
+  const f=fixture(t,'?view=authoring',url=>{
+    if(url.endsWith('authoring-batches'))return {groups:[]};
+    if(url.endsWith('/packages/check'))return {title:'英语课',token:'token',materials:[{title:'教材',create:true}],rows:[
+      {id:'id',title:'做客',status:'conflict',revision:1,adopted:2,skipped:0,pending:1,fallbacks:[]}]};
+    return {courses:[],writable:true};
+  });
+  const views=createAuthoringViews(f.ui);t.after(()=>views.clear());await views.view(f.main);
+  const picker=walkView(f.main).find(n=>n.type==='file');
+  picker.files=[{size:8}];
+  await f.button('检查课程包').click();
+  assert.match(text(f.main),/默认保留本地/);
+  assert.equal(walkView(f.main).find(n=>n.type==='checkbox').checked,false);
+  assert.equal(f.calls.filter(c=>c.method==='POST').length,1);
+  assert.ok(f.button('确认导入'));
+  picker.files=[];picker.dispatchEvent({type:'change'});
+  assert.equal(f.button('确认导入'),undefined);
+});
+
+test('导入课时按包内顺序排列，原稿有独立复核入口',async t=>{
+  const d=draft();d.review={ready:false,summary:'等待复核',issues:[]};d.importPending=true;d.revisionTask=null;
+  const courses=['第二课','第一课'].map((title,i)=>({id:'job'+i,title,curriculumId:'book',curriculumTitle:'英语课',packageOrder:1-i}));
+  const f=fixture(t,'?view=authoring&curriculum=book',url=>url.endsWith('authoring-batches')?{groups:[]}:url.endsWith('/authoring')?{courses,writable:true}:d);
+  const views=createAuthoringViews(f.ui);t.after(()=>views.clear());await views.view(f.main);
+  assert.match(text(f.main),/导出课程包.*第一课.*第二课/u);
+  f.main.replaceChildren();globalThis.location.search='?view=authoring&draft=draft';
+  await views.view(f.main);
+  assert.ok(f.button('机器复核原稿'));
+  assert.equal(f.calls.filter(c=>c.method==='POST').length,0);
 });

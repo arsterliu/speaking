@@ -151,7 +151,11 @@ export function createTenantService(database, { now = Date.now } = {}) {
 
     listTenants: actorId => transaction(async tx => {
       await platform(tx, actorId);
-      return (await tx.query('SELECT * FROM speaking.tenants ORDER BY created_at, id')).rows.map(row=>({...tenantDto(row),ownerPhone:row.owner_phone||''}));
+      const rows=(await tx.query(`SELECT t.*,EXISTS(
+        SELECT 1 FROM speaking.service_periods p WHERE p.tenant_id=t.id AND p.enabled
+          AND p.starts_at<=$1 AND p.ends_at>$1) AS has_period
+        FROM speaking.tenants t ORDER BY t.created_at,t.id`,[new Date(now())])).rows;
+      return rows.map(row=>({...tenantDto(row),ownerPhone:row.owner_phone||'',hasCurrentPeriod:row.has_period}));
     }),
 
     createTenant: (actorId, input) => transaction(async tx => {

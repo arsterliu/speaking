@@ -21,6 +21,14 @@ export async function publicationHttp({req,res,path,login,service,art,tenants,se
     if(req.method==='PUT')return respond(service.setPermissions(actor,tenant,await bodyOf(req)));
   }
   if(suffix==='publications'&&req.method==='GET')return respond(service.publishedList(actor,tenant));
+  const refill=/^publications\/([^/]+)\/speech-refill$/u.exec(suffix);
+  if(refill&&req.method==='POST')return respond(service.refillSpeech(actor,tenant,refill[1],await bodyOf(req)));
+  if(refill&&req.method==='GET')return respond(service.speechProgress(actor,tenant,refill[1]));
+  const inspection=/^publications\/([^/]+)\/speech-check$/u.exec(suffix);
+  if(inspection&&req.method==='GET'){
+    await rate(req,'content-speech-check',20,actor);
+    return respond(service.inspectSpeech(actor,tenant,inspection[1]));
+  }
   const picture=/^publications\/([^/]+)\/images\/([^/]+)$/u.exec(suffix);
   if(picture&&req.method==='GET'){
     const d=await service.published(actor,tenant,picture[1]);

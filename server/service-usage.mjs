@@ -43,25 +43,53 @@ export async function finishUsage(database,tenantId,id,entry) {
 }
 export function createServiceUsage(database,{now=Date.now}={}) {
   async function platform(tx,actor) {requireValue(await createTenantService(within(tx),{now}).isPlatformAdmin(actor),'PLATFORM_REQUIRED','仅平台管理员可操作。',403);}
-  async function periods(tx,tenant) {
+  async function periods(tx,tenant,currentAt=null) {
     return (await tx.query(`SELECT p.id,p.starts_at AS "startsAt",p.ends_at AS "endsAt",p.enabled,p.practice_limit AS "practiceLimit",p.assessment_limit AS "assessmentLimit",p.call_limit AS "callLimit",
       (SELECT count(*)::int FROM speaking.service_reservations r WHERE r.period_id=p.id AND r.kind='practice') AS "practicesUsed",
       (SELECT count(*)::int FROM speaking.service_reservations r WHERE r.period_id=p.id AND r.kind='assessment') AS "assessmentsUsed",
       (SELECT count(*)::int FROM speaking.service_reservations r WHERE r.period_id=p.id AND r.kind='call') AS "callsUsed"
-      FROM speaking.service_periods p WHERE tenant_id=$1 ORDER BY starts_at DESC`,[tenant])).rows;
+      FROM speaking.service_periods p WHERE tenant_id=$1
+      ${currentAt?'AND enabled AND starts_at<=$2 AND ends_at>$2':''} ORDER BY starts_at DESC`,currentAt?[tenant,currentAt]:[tenant])).rows;
   }
   return {
-    async read(actor,tenant) {return database.transaction(async tx=>{
+    // Same two classroom balances as the workspace alerts. Billing and provider usage stay platform-only.
+    async classroomBalance(actor,tenant) {return database.transaction(async tx=>{
+      const access=await createTenantService(within(tx),{now}).getAccess(actor,tenant);
+      requireValue(access.permissions.includes('members.read'),'TENANT_FORBIDDEN','需要机构管理权限。',403);
+      const [period]=access.serviceAvailable?await periods(tx,tenant,new Date(now())):[];
+      return {serviceAvailable:access.serviceAvailable,period:period?{
+        endsAt:period.endsAt,
+        practice:Math.max(0,period.practiceLimit-period.practicesUsed),
+        assessment:Math.max(0,period.assessmentLimit-period.assessmentsUsed),
+        low:period.practiceLimit-period.practicesUsed<=period.practiceLimit*0.1
+          ||period.assessmentLimit-period.assessmentsUsed<=period.assessmentLimit*0.1
+      }:null};
+    });},
+    async read(actor,tenant,{scope='all',before=null}={}) {return database.transaction(async tx=>{
       await platform(tx,actor);learningId(tenant);
+      requireValue(['all','pending','unknown','reconciled'].includes(scope),'INVALID_USAGE_SCOPE','请选择有效的账单范围。');
+      const params=[tenant],where=['u.tenant_id=$1'];
+      if(scope==='pending'||scope==='unknown')where.push('u.actual_cny IS NULL');
+      if(scope==='reconciled')where.push('u.actual_cny IS NOT NULL');
+      if(scope==='unknown'){
+        params.push(new Date(now()-7*86400000));
+        where.push("u.status='unknown' AND u.created_at>=$2");
+      }
+      if(before!==null){
+        const index=params.push(learningId(before));
+        // Compare the stored timestamp and id together. JS timestamps would lose sub-millisecond precision.
+        where.push(`(u.created_at,u.id)<(SELECT b.created_at,b.id FROM speaking.provider_usage b
+          WHERE b.tenant_id=$1 AND b.id=$${index})`);
+      }
       const stored=(await tx.query(`SELECT u.id,u.session_id AS "sessionId",u.provider,u.stage,u.model,u.status,u.metrics,u.reserved_cny AS "reservedCny",u.estimated_cny AS "estimatedCny",u.price_basis AS "priceBasis",u.actual_cny AS "actualCny",u.bill_reference AS "billReference",u.created_at AS "createdAt",a.status AS "assessmentStatus",a.expires_at AS "assessmentExpiresAt"
         FROM speaking.provider_usage u LEFT JOIN LATERAL (SELECT status,expires_at FROM speaking.learning_assessments WHERE tenant_id=u.tenant_id AND usage_id=u.id ORDER BY created_at DESC,id DESC LIMIT 1) a ON true
-        WHERE u.tenant_id=$1 ORDER BY u.created_at DESC,u.id DESC LIMIT 100`,[tenant])).rows;
-      const rows=stored.map(({assessmentStatus,assessmentExpiresAt,...row})=>{
+        WHERE ${where.join(' AND ')} ORDER BY u.created_at DESC,u.id DESC LIMIT 101`,params)).rows;
+      const rows=stored.slice(0,100).map(({assessmentStatus,assessmentExpiresAt,...row})=>{
         const metrics=safeMetrics({...row.metrics,usage:row.metrics,stage:row.stage});
         return {...row,metrics,...(row.stage==='pronunciation'?{assessmentDiagnostic:assessmentDiagnosticView(metrics.assessmentDiagnostic,{status:assessmentStatus,expiresAt:assessmentExpiresAt},now())}:{})};
       });
       const totals=(await tx.query(`SELECT count(*)::int AS calls,count(*) FILTER (WHERE actual_cny IS NULL)::int AS "unreconciled",COALESCE(sum(actual_cny),0) AS "knownActualCny",COALESCE(sum(estimated_cny),0) AS "knownEstimatedCny",count(*) FILTER (WHERE estimated_cny IS NULL)::int AS "unknownEstimates" FROM speaking.provider_usage WHERE tenant_id=$1`,[tenant])).rows[0];
-      return {periods:await periods(tx,tenant),rows,totals};
+      return {periods:await periods(tx,tenant),rows,totals,nextBefore:stored.length>100?rows.at(-1).id:null};
     });},
     async savePeriod(actor,tenant,input) {return database.transaction(async tx=>{
       await platform(tx,actor);learningId(tenant);

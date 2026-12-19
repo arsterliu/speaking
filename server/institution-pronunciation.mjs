@@ -7,6 +7,7 @@ import { creditReservation } from './pronunciation-cost.mjs';
 import { requireValue, fault } from './errors.mjs';
 import { reserveService, beginUsage, finishUsage } from './service-usage.mjs';
 import { feedbackDto } from './learning-feedback.mjs';
+import { createFeedbackWaiters } from './feedback-wait.mjs';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const adapterHash=hash(readFileSync(new URL('./pronunciation-tencent.mjs',import.meta.url),'utf8').replace(/\r\n/gu,'\n'));
@@ -19,7 +20,7 @@ export function automaticAssessmentReference(attempt) {
   try{return normalizeTencentReference(attempt.transcript);}catch{return null;}
 }
 export function createInstitutionPronunciation(database,{session,now=Date.now,config=loadTencentConfig,assessorFactory=createTencentAssessor,normalize=normalizeAudio}={}) {
-  const jobs=new Set(),shutdown=new AbortController();
+  const jobs=new Set(),shutdown=new AbortController(),waiters=createFeedbackWaiters();
   function settings() {try{const value=config();assertTencentConfig(value);return value;}catch{throw fault('FEEDBACK_UNAVAILABLE','发音反馈暂未开放，口语对话仍可继续。',503);}}
   function available(){try{settings();return true;}catch{return false;}}
   async function allowed(tx,p,id,idle=false) {
@@ -28,10 +29,10 @@ export function createInstitutionPronunciation(database,{session,now=Date.now,co
     if(idle)requireValue(!row.lease_id||new Date(row.lease_until).getTime()<=now(),'SESSION_BUSY','请先等当前对话处理完成。',409);
     return row;
   }
-  return {available,
+  return {available,lookup:waiters.lookup,
     async drain(){await Promise.allSettled([...jobs]);},
-    async close(){shutdown.abort();await Promise.allSettled([...jobs]);},
-    async assess(p,id,input,externalSignal,{background=false}={}) {
+    async close(){shutdown.abort();waiters.close();await Promise.allSettled([...jobs]);},
+    async assess(p,id,input,externalSignal,{background=false,normalizedWaveBase64}={}) {
       requireValue(Object.keys(input).every(k=>['attemptId','audio'].includes(k)),'INVALID_FEEDBACK_INPUT','发音反馈由本轮对话自动生成。');
       requireValue(typeof input.attemptId==='string'&&input.attemptId.length<=100&&input.audio&&typeof input.audio.base64==='string'&&input.audio.base64.length<=12*1024*1024&&typeof input.audio.mimeType==='string'&&/^audio\/(webm|mp4|ogg|wav)(;.*)?$/u.test(input.audio.mimeType),'INVALID_AUDIO','请使用本次练习的录音。');
       const preflight=await database.transaction(async tx=>{
@@ -39,7 +40,7 @@ export function createInstitutionPronunciation(database,{session,now=Date.now,co
         requireValue(attempt?.inputMode==='audio'&&!attempt.technicalError&&attempt.inputAudioHash===inputAudioHash(input.audio),'RECORDING_MISMATCH','录音与本次表达不匹配，请重新进入练习。',409);
         const reference=automaticAssessmentReference(attempt);
         requireValue(reference!==null,'FEEDBACK_NOT_ELIGIBLE','这轮对话不生成发音反馈，练习记录已保留。',409);
-        const fingerprint=hash(JSON.stringify([inputAudioHash(input.audio),reference]));
+        const fingerprint=hash(JSON.stringify([attempt.inputAudioHash,reference]));
         const prior=(await tx.query('SELECT * FROM speaking.learning_assessments WHERE tenant_id=$1 AND session_id=$2 AND attempt_id=$3',[p.tenantId,id,input.attemptId])).rows[0];
         if(prior)requireValue(prior.fingerprint===fingerprint,'FEEDBACK_CONFLICT','这段录音已经提交，请查看原反馈；不会再次评测。',409);
         return {prior,attempt,reference,fingerprint};
@@ -48,12 +49,17 @@ export function createInstitutionPronunciation(database,{session,now=Date.now,co
       const {reference,fingerprint}=preflight;
       const setting=settings(),controller=new AbortController(),deadline=AbortSignal.timeout(45_000),signal=AbortSignal.any([controller.signal,shutdown.signal,deadline,...(externalSignal?[externalSignal]:[])]);
       let pcm;
-      try {const decoded=await normalize(input.audio,signal);pcm=pcmFromWave(Buffer.from(decoded.base64,'base64'));}
+      try {
+        // Automatic feedback and ASR share one decode. A separate assessment
+        // request still needs normalization after checking the raw audio hash.
+        const wave=normalizedWaveBase64??(await normalize(input.audio,signal)).base64;
+        pcm=pcmFromWave(Buffer.from(wave,'base64'));
+      }
       catch {throw fault('FEEDBACK_AUDIO_UNAVAILABLE','这段录音暂时无法用于发音反馈，已保存的对话不受影响。',422);}
       const seconds=pcm.length/32000;
       requireValue(seconds>0&&seconds<=30,'AUDIO_TOO_LONG','发音反馈每段最多 30 秒，已保存的对话不受影响。');
       const assessor=await assessorFactory(setting),cost=creditReservation(setting);
-      const scoreVersion=hash(JSON.stringify(['sentence-v2-auto-normal',adapterHash,setting.scoreCoeff,setting.locale]));
+      const scoreVersion=hash(JSON.stringify(['sentence-v2-auto-normal-recorded',adapterHash,setting.scoreCoeff,setting.locale]));
       signal.throwIfAborted();
       const reserved=await database.transaction(async tx=>{
         await allowed(tx,p,id);
@@ -65,14 +71,20 @@ export function createInstitutionPronunciation(database,{session,now=Date.now,co
       });
       if(reserved.prior)return feedbackDto(reserved.prior,now());
       const row=reserved.row;
+      const publish=waiters.begin(p.tenantId,id,row.attempt_id);
       const complete=async()=>{
-        let result=null,status='unknown',responded=false,checking=false,phase='authorization',abortReason=null,diagnostic=null;
+        let result=null,status='unknown',responded=false,checking=false,phase='authorization',abortReason=null,diagnostic=null,latencyMs;
         const authorize=()=>database.transaction(tx=>allowed(tx,p,id));
         const timer=setInterval(async()=>{if(checking)return;checking=true;try{await authorize();}catch{abortReason='authorization-unavailable';controller.abort();}finally{checking=false;}},1000);timer.unref();
         try {
           signal.throwIfAborted();await authorize();
           phase='provider';
-          const raw=await assessor.assess(pcm,{durationSeconds:seconds,referenceText:reference,signal,timeoutMs:38000});responded=true;
+          let raw;
+          const started=performance.now();
+          try {
+            raw=await assessor.assess(pcm,{durationSeconds:seconds,referenceText:reference,signal,timeoutMs:38000,recorded:true});
+            responded=true;
+          } finally {latencyMs=Math.round(performance.now()-started);}
           phase='validation';
           const validated=validateAssessmentResult(raw);signal.throwIfAborted();
           if(validated.status==='assessed'&&validated.segments.length===1) {
@@ -90,8 +102,11 @@ export function createInstitutionPronunciation(database,{session,now=Date.now,co
           diagnostic={version:1,outcome:status,stage:abortReason?'authorization':provider?.stage??phase,reason,...(provider?{providerCode:provider.providerCode,audioBytesSent:provider.audioBytesSent}:{})};
           await database.query("UPDATE speaking.learning_assessments SET status='unknown',result=NULL WHERE tenant_id=$1 AND id=$2",[p.tenantId,row.id]);
         } finally {
+          // Both success and failure have settled in storage. The read does
+          // not need to wait for the independent usage ledger to finish.
+          publish();
           clearInterval(timer);controller.abort();
-          await finishUsage(database,p.tenantId,row.usage_id,{sessionId:id,stage:'pronunciation',model:'sentence-16k-en',inputSeconds:seconds,ok:responded,assessmentDiagnostic:diagnostic});
+          await finishUsage(database,p.tenantId,row.usage_id,{sessionId:id,stage:'pronunciation',model:'sentence-16k-en',inputSeconds:seconds,latencyMs,ok:responded,assessmentDiagnostic:diagnostic});
           await database.query('UPDATE speaking.service_reservations SET status=$3 WHERE tenant_id=$1 AND id=$2',[p.tenantId,row.reservation_id,status==='unknown'?'unknown':'consumed']);
         }
         // A revoked or switched identity never receives a late result.

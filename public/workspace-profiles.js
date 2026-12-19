@@ -1,5 +1,6 @@
 import {workspacePage,navigateWorkspace} from './workspace-routes.js';
 import {createDesignHelpers} from './workspace-design.js';
+import {platformDirectory} from './workspace-platform.js';
 export function createProfileViews(ui){
  const {el,p,button,field,form,section,heading,api,current,render,notice}=ui;
  const {disclosure,confirmAction}=createDesignHelpers({el,p});
@@ -7,14 +8,8 @@ export function createProfileViews(ui){
  const manager=()=>current().membership.roles.some(r=>['org_owner','org_admin'].includes(r));
  const optional={required:undefined};
  const check=label=>el('label',{class:'check-field'},el('input',{name:'confirmed',type:'checkbox',required:'',value:'yes'}),label);
- function credentials(data){return section('账号已创建',p('请单独交给本人。初始密码仅在这里显示，首次登录必须修改；不要发到班级群。'),el('dl',{class:'account-facts'},el('dt',{},'登录账号'),el('dd',{},data.login),el('dt',{},'初始密码'),el('dd',{},data.temporaryPassword)),button('复制账号信息',async()=>{await navigator.clipboard.writeText(`登录地址：${globalThis.location.origin}/login\n账号：${data.login}\n初始密码：${data.temporaryPassword}`);notice('已复制，请单独交给本人。');}),p('遗失后可由机构重新生成初始密码，旧密码和已有登录随即失效。','form-note'));}
- async function platform(main){
-   main.append(heading('平台管理','机构与负责人','由平台填写必要资料，直接开通机构和负责人账号。'));
-   const output=el('div');main.append(disclosure('添加机构',form('开通机构',[field('机构名称','name',{maxlength:'80'}),field('负责人姓名','ownerName',{maxlength:'80'}),field('负责人手机号','ownerPhone',{type:'tel',pattern:'1[3-9][0-9]{9}',maxlength:'11',hint:'作为负责人登录账号与联系电话。'})],async data=>{const result=await api('/api/platform/tenants',{method:'POST',body:data});output.replaceChildren(credentials(result.credentials));await list();})),output);
-   const listBox=section('已开通机构');main.append(listBox);
-   async function list(){const rows=await api('/api/platform/tenants');listBox.replaceChildren(el('h2',{},'已开通机构'));for(const row of rows){const edit=form('保存服务设置',[field('服务状态','status',{choices:[['active','启用'],['trial','试用'],['suspended','暂停'],['closed','关闭']]}),field('服务到期时间','serviceUntil',{...optional,type:'datetime-local'})],async data=>{if(data.status==='closed'&&!await confirmAction('关闭机构？','关闭后不能在此页面恢复，已有资料和记录保留。','确认关闭'))return;await api('/api/platform/tenants/'+row.id,{method:'PATCH',body:{status:data.status,serviceUntil:data.serviceUntil?new Date(data.serviceUntil).toISOString():null}});await list();});edit.elements.status.value=row.status;if(row.serviceUntil)edit.elements.serviceUntil.value=new Date(new Date(row.serviceUntil)-new Date(row.serviceUntil).getTimezoneOffset()*60000).toISOString().slice(0,16);listBox.append(el('article',{class:'member'},el('h3',{},row.name),p(`负责人电话：${row.ownerPhone||'待补充'} · ${row.status==='active'?'已启用':row.status}`),row.status!=='closed'?disclosure('服务设置',edit):null,el('a',{href:`/admin?view=usage&tenant=${row.id}`},'查看练习服务额度'),button('重置负责人登录密码',async()=>{if(!await confirmAction(`重置 ${row.name} 的负责人密码？`,'当前密码和已有登录将失效。确认本人身份后再交付新的初始密码。','确认重置'))return;output.replaceChildren(credentials(await api(`/api/platform/tenants/${row.id}/owner-password`,{method:'POST',body:{}})));})));}}
-   await list();
- }
+ function credentials(data,title='账号已创建',recovery='遗失后可由机构重新生成初始密码，旧密码和已有登录随即失效。'){return section(title,p('请单独交给本人。初始密码仅在这里显示，首次登录必须修改；不要发到班级群。'),el('dl',{class:'account-facts'},el('dt',{},'登录账号'),el('dd',{},data.login),el('dt',{},'初始密码'),el('dd',{},data.temporaryPassword)),button('复制账号信息',async()=>{await navigator.clipboard.writeText(`登录地址：${globalThis.location.origin}/login\n账号：${data.login}\n初始密码：${data.temporaryPassword}`);notice('已复制，请单独交给本人。');}),p(recovery,'form-note'));}
+ const platform=main=>platformDirectory(main,ui,credentials);
  function fields(kind,item={},self=false){
    const all=[];if(!self)all.push(field('姓名','name',{value:item.name||'',maxlength:'80'}));
    if(kind==='student'){
@@ -28,11 +23,25 @@ export function createProfileViews(ui){
    }return all;
  }
  async function directory(main,kind='student',area='org'){
-   const id=query().get('person')||query().get('student');if(id)return detail(main,id,area);
-   const rows=await api(`${base(area)}/profiles?kind=${kind}`),label=kind==='student'?'学生':'教师';
-   main.append(heading(current().tenant.name,`${label}档案`,kind==='student'?'一人一份档案，班级、家长与历史记录关联固定编号。':'姓名和手机号先填，其余资料可后续补充。'));
-   const output=el('div');if(manager()&&current().serviceAvailable)main.append(disclosure(`添加${label}`,form('创建账号',fields(kind),async (data,node)=>{const result=await api(`${base('org')}/profiles`,{method:'POST',body:{kind,...data}});output.replaceChildren(credentials(result.credentials),el('a',{href:`/org?view=${kind==='student'?'students':'teachers'}&person=${result.profile.id}`},'查看档案并安排班级 →'));rows.push(result.profile);draw();node.reset();})),output);
-   const list=section(`${label}列表`),search=field('查找姓名、编号或学号','search',{...optional,type:'search'}),cards=el('div');
+   const id=query().get('person')||query().get('student'),label=kind==='student'?'学生':'教师';
+   if(id){
+     main.append(el('a',{class:'directory-return',href:`/${area}?view=${kind}s`},`← ${label}档案`));
+     return detail(main,id,area);
+   }
+   const rows=await api(`${base(area)}/profiles?kind=${kind}`);
+   main.append(heading(null,`${label}档案`));
+   const output=el('div',{class:'directory-output'});
+   if(manager()&&current().serviceAvailable){
+     const create=disclosure(`添加${label}`,p(kind==='student'?'一人一份档案，班级、家长与历史记录关联固定编号。':'姓名和手机号先填，其余资料可后续补充。'),form('创建账号',fields(kind),async (data,node)=>{
+       const result=await api(`${base('org')}/profiles`,{method:'POST',body:{kind,...data}});
+       output.replaceChildren(credentials(result.credentials),el('a',{href:`/org?view=${kind==='student'?'students':'teachers'}&person=${result.profile.id}`},'查看档案并安排班级 →'));
+       rows.push(result.profile);draw();node.reset();create.open=false;
+       output.tabIndex=-1;output.focus();
+     }));
+     create.classList.add('directory-create');main.append(create,output);
+   }
+   const list=section(`${label}列表`),search=field(kind==='student'?'查找姓名、编号或学号':'查找姓名、编号或工号','search',{...optional,type:'search'}),cards=el('div');
+   list.classList.add('directory-list');
    const draw=()=>{const value=search.querySelector('input').value.trim().toLowerCase();cards.replaceChildren();for(const r of rows.filter(r=>[r.name,r.id,r.studentNumber,r.employeeNumber,r.nickname].join(' ').toLowerCase().includes(value)))cards.append(el('article',{class:'roster-row'},el('div',{},el('h3',{},r.name),p(kind==='student'?`${r.nickname||'未设昵称'} · ${r.grade||'未填年级'} · ${r.studentNumber||r.id}`:`${r.phone||'待补手机号'} · ${r.employeeNumber||'未填工号'}`),p(r.classes.map(c=>c.name).join('、')||'尚未安排班级')),el('a',{href:`/${area}?view=${kind==='student'?'students':'teachers'}&person=${r.id}`},'查看档案')));if(!cards.children.length)cards.append(p('暂无匹配档案。'));};search.querySelector('input').addEventListener('input',draw);draw();list.append(search,cards);main.append(list);
    if(kind==='student'&&manager())await reviewFamily(main);
  }
@@ -40,9 +49,9 @@ export function createProfileViews(ui){
    const r=await api(`${base(area)}/profiles/${id}`),student=r.roles.includes('student'),self=current().membership.id===r.id;
    const canManage=manager()&&(self||current().membership.roles.includes('org_owner')||!r.roles.some(role=>['org_owner','org_admin'].includes(role)));
    const editable=current().serviceAvailable&&(canManage||self);
-   main.append(heading(current().tenant.name,self?'我的资料':r.name,'修改展示资料不会创建新的学习档案。'));
+   main.append(heading(area==='learn'?current().tenant.name:null,self?'我的资料':r.name,editable?'修改展示资料不会创建新的学习档案。':null));
    const facts=el('dl',{class:'account-facts'});for(const [label,value]of [['姓名',r.name],['固定编号',r.id],['登录标识',r.phone||r.username],['状态',r.status==='active'?'正常':'已停用'],...(student?[['英文名 / 昵称',r.nickname],['年级 / 学习阶段',r.grade],['机构学号',r.studentNumber]]:[['手机号',r.phone],['展示称呼',r.displayName],['机构工号',r.employeeNumber],['教学简介',r.bio]])])facts.append(el('dt',{},label),el('dd',{},value||'未填写'));
-   const panel=section('基础资料',facts);if(editable)panel.append(disclosure(manager()?'编辑资料':'编辑展示信息',form('保存资料',fields(student?'student':'teacher',r,!manager()),async data=>{await api(`${base(area)}/profiles/${id}`,{method:'PATCH',body:data});await render();notice('资料已保存，班级与学习记录保持不变。');})));main.append(panel);
+   const panel=section('基础资料',facts);if(editable)panel.append(disclosure(manager()?'编辑资料':'编辑展示信息',form('保存资料',fields(student?'student':'teacher',r,!manager()),async data=>{await api(`${base(area)}/profiles/${id}`,{method:'PATCH',body:data});await render();notice('资料已保存，班级与学习记录保持不变。',{transient:true});})));main.append(panel);
    main.append(section('班级与老师',...r.classes.map(c=>p(`${c.name} · ${c.teachers.join('、')||'待安排教师'}`)),!r.classes.length?p('尚未安排班级。'):null,manager()?el('a',{href:'/org?view=classes'},'管理班级关系 →'):null));
    if(student&&area==='org'){await reviewFamily(main,id);main.append(el('a',{href:'/org?view=classes'},'从班级任务查看学习记录 →'));}
    if(canManage&&current().serviceAvailable&&!r.roles.includes('org_owner')&&!self){const out=el('div');main.append(disclosure('重置登录密码',p('仅在本人无法登录时使用；会退出该账号已有登录，学习记录不受影响。'),button('生成新的初始密码',async()=>{if(!await confirmAction(`重置 ${r.name} 的密码？`,'旧密码和已有登录将立即失效。','确认重置'))return;out.replaceChildren(credentials(await api(`${base('org')}/profiles/${id}/password`,{method:'POST',body:{}})));}),out));}
@@ -61,7 +70,7 @@ export function createProfileViews(ui){
  async function studentFamily(main){
    main.append(heading('家长陪伴','邀请家长关注你的练习','家长申请后，先由你确认，再由机构核对关系。'));
    const rows=await api(`${base('learn')}/family-requests`),out=el('div');
-   if(!rows.some(r=>['invited','pending','review'].includes(r.status)))main.append(button('生成家长邀请链接',async()=>{const r=await api(`${base('learn')}/family-requests`,{method:'POST',body:{}});const url=`${globalThis.location.origin}/family-join#request=${r.token}`;out.replaceChildren(section('把链接交给家长',field('邀请链接','invite',{value:url,readonly:''}),button('复制链接',async()=>{await navigator.clipboard.writeText(url);notice('已复制。');}),el('a',{href:url,target:'_blank',rel:'noopener'},'打开家长申请页面'),p('链接有效期 72 小时。仅在此刻显示完整链接，遗失可撤销后重新生成。')));}),out);
+   if(!rows.some(r=>['invited','pending','review'].includes(r.status)))main.append(button('生成家长邀请链接',async()=>{const r=await api(`${base('learn')}/family-requests`,{method:'POST',body:{}});const url=`${globalThis.location.origin}/family-join#request=${r.token}`;out.replaceChildren(section('把链接交给家长',field('邀请链接','invite',{value:url,readonly:''}),button('复制链接',async()=>{await navigator.clipboard.writeText(url);notice('已复制。',{transient:true});}),el('a',{href:url,target:'_blank',rel:'noopener'},'打开家长申请页面'),p('链接有效期 72 小时。仅在此刻显示完整链接，遗失可撤销后重新生成。')));}),out);
    for(const r of rows){const card=section(r.guardianName||'家长邀请',p(`${r.phone} · ${{invited:'等待家长申请',pending:'等待你确认',review:'等待机构核对',accepted:'已关联',rejected:'未通过',revoked:'已撤销',expired:'已过期'}[r.status]}`));
      const decide=async decision=>{await api(`${base('learn')}/family-requests/${r.id}`,{method:'PATCH',body:{decision}});await render();};
      if(r.status==='pending')card.append(button('这是我的家长',()=>decide('confirm')),button('不是我的家长',()=>decide('reject')));

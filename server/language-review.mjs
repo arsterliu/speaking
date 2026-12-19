@@ -1,4 +1,5 @@
 import { requireValue } from './errors.mjs';
+import { lastLearnerExpression } from './learner-expression.mjs';
 
 export const reviewPolicy = 'end-language-review-v2';
 const normalize = text => String(text).replaceAll('’', "'").replace(/\s+/gu, ' ').trim();
@@ -25,9 +26,7 @@ function resolvedSelfRepair(text, item) {
 }
 
 export function finalExpression(text) {
-  const markers = [...String(text).matchAll(/\b(?:i mean|actually|oh no|sorry)\b/giu)];
-  const last = markers.at(-1);
-  return normalize(last ? text.slice(last.index + last[0].length) : text);
+  return normalize(lastLearnerExpression(text).split(/\b(?:oh no|sorry)\b/iu).at(-1));
 }
 
 export function reviewInput(session, curriculum) {

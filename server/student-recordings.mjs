@@ -7,14 +7,16 @@ import { createStudentRecordingStore, maxRecordingDays } from './student-recordi
 
 const day = 86400000, minute = 60000;
 const mimeTypes = new Set(['audio/webm','audio/mp4','audio/ogg','audio/wav']);
-const authorized = `EXISTS (
+const authorizedFor = (grant='NULL') => `EXISTS (
   SELECT 1 FROM speaking.recording_authorizations a
   WHERE a.tenant_id=s.tenant_id AND a.student_membership_id=s.student_id
+    AND (${grant}::uuid IS NULL OR a.id=${grant}::uuid)
     AND a.notice_version=$2 AND a.status='active' AND a.expires_at>$3
 ) AND NOT EXISTS (
   SELECT 1 FROM speaking.recording_authorizations a
   WHERE a.tenant_id=s.tenant_id AND a.student_membership_id=s.student_id AND a.revoked_at>=r.created_at
 )`;
+const authorized=authorizedFor();
 const joined = `FROM speaking.student_recordings r
   JOIN speaking.learning_sessions s ON s.tenant_id=r.tenant_id AND s.id=r.session_id`;
 const available = `r.tenant_id=$1 AND r.expires_at>$3 AND r.status='ready'
@@ -73,7 +75,7 @@ export function createStudentRecordings(database, {storage=createStudentRecordin
       await database.query('UPDATE speaking.student_recording_policy SET retention_days=$1 WHERE singleton',[input.days]);
       return policy();
     },
-    async save(tenant, session, revision, attempt, audio) {
+    async save(tenant, session, revision, attempt, audio, authorizationId=null) {
       if (!storage || !attempt || attempt.technicalError || !attempt.inputAudioHash || !audio) return;
       const mime = audio.mimeType.split(';',1)[0];
       const bytes = Buffer.from(audio.base64,'base64');
@@ -87,10 +89,10 @@ export function createStudentRecordings(database, {storage=createStudentRecordin
           FROM speaking.learning_sessions s JOIN speaking.learning_tasks t ON t.tenant_id=s.tenant_id AND t.id=s.task_id
           CROSS JOIN (SELECT $3::timestamptz AS created_at) r
           WHERE s.tenant_id=$1 AND s.id=$5 AND t.retain_recordings AND t.status='active'
-            AND s.content_deleted_at IS NULL AND ${authorized}
+            AND s.content_deleted_at IS NULL AND ${authorizedFor('$13')}
           ON CONFLICT (session_id,attempt_id) DO NOTHING RETURNING *`,
         [tenant,recordingNoticeVersion,new Date(created),randomUUID(),session,attempt.id,mime,bytes.length,days,
-          new Date(created+days*day),new Date(created+15*minute),revision])).rows[0];
+          new Date(created+days*day),new Date(created+15*minute),revision,authorizationId])).rows[0];
       });
       if (!recording) return;
       try {
@@ -99,10 +101,10 @@ export function createStudentRecordings(database, {storage=createStudentRecordin
           await lock(tx,tenant);
           const time = new Date(now());
           const ok = (await tx.query(`SELECT r.id ${joined} WHERE r.tenant_id=$1 AND r.id=$4 AND r.status='pending'
-            AND r.expires_at>$3 AND s.content_deleted_at IS NULL AND ${authorized}
+            AND r.expires_at>$3 AND s.content_deleted_at IS NULL AND ${authorizedFor('$5')}
             AND NOT EXISTS (SELECT 1 FROM speaking.student_recordings newer
               WHERE newer.session_id=r.session_id AND newer.status='ready' AND newer.turn_revision>r.turn_revision)
-            FOR UPDATE OF r`,[tenant,recordingNoticeVersion,time,recording.id])).rows.length;
+            FOR UPDATE OF r`,[tenant,recordingNoticeVersion,time,recording.id,authorizationId])).rows.length;
           if (!ok) return;
           await tx.query(`UPDATE speaking.student_recordings SET status='deleting',cleanup_at=$2
             WHERE session_id=$1 AND status='ready'`,[session,time]);

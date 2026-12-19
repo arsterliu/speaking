@@ -4,8 +4,9 @@ import {createLearningViews} from '../public/workspace-learning.js';
 import {ViewNode,walkView} from './helpers/view-dom.mjs';
 import {visitingScene} from '../fixtures/scene-authoring-example.mjs';
 import {teachingProgress} from '../public/course-structure.js';
+import {practiceSessionView} from '../server/practice-session-view.mjs';
 
-function fixture(t,{simulation=true,media,play,respond}={}){
+function fixture(t,{simulation=true,media,play,respond,access,realtime,waitFeedback}={}){
   let views,defaultRecorders;
   const previous=new Map(['document','window','location','Audio','setInterval','clearInterval'].map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]));
   t.after(()=>{views?.clear();for(const [key,descriptor]of previous)if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];});
@@ -20,13 +21,15 @@ function fixture(t,{simulation=true,media,play,respond}={}){
     current:()=>({}),api:async()=>({}),notice:()=>assert.fail('播放错误应在练习内显示')};
   let state={status:'active',revision:1,title:'语音提示验证',progress:{current:1,total:1},response:{text:'Hi!'},feedback:[]};
   const request=async(path,options={})=>{calls.push({path,options});
+    if(options.waitForFeedback&&waitFeedback)return waitFeedback(options,structuredClone(state));
+    if(path.endsWith('/realtime'))return realtime(options.body);
     if(options.binary)return media?media(path,options):new Blob(['audio'],{type:'audio/wav'});
-    if(path.endsWith('/help')){state={...state,tutoring:true,practiceResponse:state.practiceResponse??state.response,revision:state.revision+1,response:{text:options.body.kind,audioUrl:`sessions/test/media/${options.body.kind}`},conversation:[...(state.conversation??[]),{role:'assistant',kind:'help',text:options.body.kind}]};return state;}
+    if(path.endsWith('/help')){state={...state,tutoring:true,focusHintShown:options.body.kind==='focus',practiceResponse:state.practiceResponse??state.response,revision:state.revision+1,response:{text:options.body.kind,audioUrl:`sessions/test/media/${options.body.kind}`},conversation:[...(state.conversation??[]),{role:'assistant',kind:'help',text:options.body.kind}]};return state;}
     if(options.method==='POST'){
       state=respond?await respond(path,options,state):{...state,revision:state.revision+1,response:{text:'What would you like?',audioUrl:`sessions/test/media/reply-${state.revision+1}`},...(options.body.audio?{latestRecording:{attemptId:`attempt-${state.revision+1}`}}:{})};
       return structuredClone(state);
     }
-    if(path.endsWith('/access'))return{};return structuredClone(state);
+    if(path.endsWith('/access'))return access?.()??{};return structuredClone(state);
   };
   views=createLearningViews(ui);
   return{main,calls,players,ticks,views,start:()=>{if(!globalThis.MediaRecorder)defaultRecorders=installRecording(t);return views.practice(main,request,'test',false,false,{simulation});},
@@ -34,6 +37,72 @@ function fixture(t,{simulation=true,media,play,respond}={}){
     recordReply:async()=>{const record=()=>walkView(main).find(n=>n.dataset.focus==='record');await record().work();await record().work();await defaultRecorders?.at(-1)?.stopped;await new Promise(resolve=>setImmediate(resolve));},
     setState:value=>{state=value;},getState:()=>state};
 }
+
+test('短句的关键词或开头等同于完整答案时，仍可查看任务和完整示范',async t=>{
+  const f=fixture(t,{simulation:false});
+  f.setState({...f.getState(),redundantHints:['starter','keyword']});
+  await f.start();
+  f.button('tutor-mode').work();
+  assert.deepEqual(walkView(f.main).filter(n=>n.dataset.focus?.startsWith('help-')).map(n=>n.dataset.focus),['help-instruction','help-example']);
+  assert.equal(f.calls.some(c=>c.options.method==='POST'),false);
+  await f.button('help-example').work();
+  assert.equal(f.calls.find(c=>c.path.endsWith('/help')).options.body.kind,'example');
+});
+
+test('伙伴追问后只提示接着说，按需求助再回来保留原目标和追问，补答后恢复新目标',async t=>{
+  const f=fixture(t,{simulation:false,respond:(_,__,state)=>({...state,revision:state.revision+1,
+    tutoring:false,canFocusHint:false,focusHintShown:false,canContinueAnswer:false,instruction:'回应伙伴的邀请',
+    response:{text:'Shall we go inside?'}})});
+  const prompt='And how did that make you feel?';
+  const state={...f.getState(),canContinueAnswer:true,canFocusHint:true,instruction:'说出拼写困难和自己的感受',
+    response:{text:prompt,speaker:'partner',recovery:{kind:'scene_follow_up'}},
+    conversation:[{role:'user',kind:'submit',text:'I often spell words wrong.'},{role:'assistant',kind:'submit',text:prompt}]};
+  const view=practiceSessionView(state,{id:'test'},null);
+  assert.equal(view.canContinueAnswer,true);
+  assert.equal(view.response.recovery,undefined);
+  assert.equal(practiceSessionView({...state,status:'completed'},{id:'test'},null).canContinueAnswer,undefined);
+  f.setState({...view,feedback:[]});await f.start();
+  const goal=()=>f.main.querySelector('.practice-current-goal').textContent;
+  assert.match(goal(),/接着回答伙伴，不用从头说。/);
+  assert.ok(goal().includes(state.instruction));
+  assert.equal(f.main.querySelector('.is-current-response').querySelector('.partner-text').textContent,prompt);
+  assert.equal(f.main.querySelector('.practice-tutor'),null);
+  assert.equal(f.calls.some(c=>c.options.method==='POST'),false);
+  await f.button('help-focus').work();
+  assert.doesNotMatch(goal(),/接着回答伙伴/);
+  assert.equal(f.button('focus-return').textContent,'回到练习，接着说');
+  f.button('focus-return').work();
+  assert.match(goal(),/接着回答伙伴/);
+  assert.equal(f.main.querySelector('.is-current-response').querySelector('.partner-text').textContent,prompt);
+  await f.recordReply();
+  assert.deepEqual(f.calls.filter(c=>c.options.method==='POST').map(c=>c.path.split('/').at(-1)),['help','submit']);
+  assert.doesNotMatch(goal(),/接着回答伙伴/);
+  assert.match(goal(),/回应伙伴的邀请/);
+});
+
+test('学生可以先自己重试，仅点击补充提示才进入老师对话并记录求助',async t=>{
+  const f=fixture(t,{simulation:false});
+  f.setState({...f.getState(),canFocusHint:true,response:{text:'还差一点。',speaker:'system'}});
+  await f.start();
+  const asked=()=>f.calls.filter(c=>c.path.endsWith('/help'));
+  assert.equal(f.button('help-focus').textContent,'看看还差什么');
+  assert.equal(asked().length,0);
+  f.main.querySelector('.practice-conversation').scrollTop=137;
+  await f.button('help-focus').work();
+  assert.deepEqual(asked().map(c=>c.options.body.kind),['focus']);
+  assert.ok(f.main.querySelector('.practice-tutor'));
+  assert.equal(f.button('focus-return').textContent,'回到练习，再说一次');
+  f.button('focus-return').work();
+  await Promise.resolve();
+  assert.equal(f.main.querySelector('.practice-tutor'),null);
+  assert.equal(f.main.querySelector('.practice-conversation').scrollTop,137);
+  assert.ok(f.button('record'));
+  assert.equal(f.button('help-focus').textContent,'再看刚才的提示');
+  await f.button('help-focus').work();
+  assert.ok(f.main.querySelector('.practice-tutor'));
+  f.button('focus-return').work();
+  assert.equal(asked().length,1);
+});
 
 for(const simulation of [true,false])test(`${simulation?'演练':'学生'}求助保留完整记录与任务，往返恢复各自滚动位置`,async t=>{
   const f=fixture(t,{simulation});
@@ -123,8 +192,10 @@ for(const simulation of [true,false])test(`${simulation?'预演':'学生'}：发
   const f=fixture(t,{simulation});
   const pending={attemptId:'speech-1',status:'pending',referenceText:'Hi, Aiwen.',message:'反馈处理中。',words:[]};
   const ready={...pending,attemptId:'speech-2',status:'succeeded',accuracy:80,fluency:85};
-  f.setState({...f.getState(),feedback:[pending,ready]});await f.start();
+  f.setState({...f.getState(),instruction:'问候伙伴',feedback:[pending,ready]});await f.start();
   const modal=f.main.querySelector('.practice-feedback-modal'),launch=f.button('feedback');
+  assert.ok(f.main.querySelector('.practice-goal-heading').contains(launch));
+  assert.equal(f.main.querySelector('.practice-session-menu').contains(launch),false);
   assert.ok(modal);assert.equal(modal.open,false);assert.equal(f.main.querySelector('.practice-tools .practice-feedback'),null,'侧栏只留入口，评分不占主界面');
   launch.click();assert.equal(modal.open,true);assert.match(modal.textContent,/Hi, Aiwen\./);
   modal.querySelector('.feedback-card details').open=true;
@@ -134,6 +205,66 @@ for(const simulation of [true,false])test(`${simulation?'预演':'学生'}：发
   assert.equal(walkView(modal).find(n=>n.dataset.attemptId==='speech-2').querySelector('details').open,true,'其他结果返回时保留已展开的词语反馈');
   walkView(modal).find(n=>n.getAttribute('aria-label')==='关闭发音反馈').click();assert.equal(modal.open,false);assert.equal(document.activeElement,f.button('feedback'));
   f.button('feedback').click();assert.equal(modal.open,true);f.views.clear();assert.equal(modal.open,false);assert.equal(modal.isConnected,false);
+});
+
+test('发音反馈完成即显示，等待期间授权检查照常进行，结果到达不重播伙伴语音',async t=>{
+  const gate=Promise.withResolvers();
+  const attempt={attemptId:crypto.randomUUID(),status:'pending',referenceText:'Hello.',words:[]};
+  const f=fixture(t,{simulation:false,respond:(_,__,state)=>({...state,revision:2,
+    response:{text:'Nice to meet you!',audioUrl:'sessions/test/media/reply'},
+    latestRecording:{attemptId:attempt.attemptId,text:'Hello.'},feedback:[attempt]}),
+    waitFeedback:async(options,state)=>{
+      assert.equal(options.waitForFeedback,attempt.attemptId);
+      await gate.promise;
+      return {...state,feedback:[{...attempt,status:'succeeded',accuracy:89,fluency:84}]};
+    }});
+  await f.start();await f.recordReply();
+  const modal=f.main.querySelector('.practice-feedback-modal');
+  f.button('feedback').click();
+  assert.equal(f.players.length,1);
+  assert.equal(f.calls.filter(c=>c.options.waitForFeedback).length,1);
+  const count=f.calls.length;await f.ticks[0]();
+  assert.deepEqual(f.calls.slice(count).map(c=>c.path),['sessions/test/access']);
+  gate.resolve();await new Promise(resolve=>setImmediate(resolve));
+  assert.match(modal.textContent,/89\.0/);
+  assert.equal(modal.open,true);
+  assert.equal(f.players.length,1);
+  assert.equal(f.calls.filter(c=>c.options.method==='POST').length,1);
+});
+
+test('连续作答时取消上次反馈读取，迟到的上一轮数据不能覆盖成绩',async t=>{
+  const gates=[Promise.withResolvers(),Promise.withResolvers()],reads=[];
+  const old={attemptId:crypto.randomUUID(),status:'pending',referenceText:'Hello.',words:[]};
+  const current={...old,attemptId:crypto.randomUUID(),referenceText:'Fine.'};
+  const f=fixture(t,{simulation:false,waitFeedback:async(options,state)=>{
+    const gate=gates[reads.length];reads.push(options);
+    return {...state,feedback:await gate.promise};
+  },respond:(_,__,state)=>({...state,revision:state.revision+1,feedback:[old,current],
+    latestRecording:{attemptId:current.attemptId,text:'Fine.'}})});
+  f.setState({...f.getState(),feedback:[old]});await f.start();
+  await f.recordReply();
+  assert.equal(reads[0].signal.aborted,true);
+  assert.equal(reads[1].waitForFeedback,current.attemptId);
+  gates[1].resolve([old,{...current,status:'succeeded',accuracy:93,fluency:77}]);
+  await new Promise(resolve=>setImmediate(resolve));
+  gates[0].resolve([old]);await new Promise(resolve=>setImmediate(resolve));
+  assert.match(f.main.querySelector('.practice-feedback-modal').textContent,/93\.0/);
+  f.setState({...f.getState(),feedback:[{...old,status:'succeeded',accuracy:84,fluency:91},{...current,status:'succeeded',accuracy:93,fluency:77}]});
+  await f.ticks[0]();
+  assert.match(f.main.querySelector('.practice-feedback-modal').textContent,/84\.0/);
+  assert.equal(f.calls.filter(c=>c.options.method==='POST').length,1);
+});
+
+test('等待反馈的请求断开时，定时刷新仍能读到成绩，不重发评测',async t=>{
+  const item={attemptId:crypto.randomUUID(),status:'pending',referenceText:'Hello.',words:[]};
+  const f=fixture(t,{simulation:false,waitFeedback:async()=>{throw new Error('offline');}});
+  f.setState({...f.getState(),feedback:[item]});await f.start();
+  await new Promise(resolve=>setImmediate(resolve));
+  f.setState({...f.getState(),feedback:[{...item,status:'succeeded',accuracy:87,fluency:95}]});
+  await f.ticks[0]();
+  assert.match(f.main.querySelector('.practice-feedback-modal').textContent,/87\.0/);
+  assert.equal(f.calls.filter(c=>c.options.waitForFeedback).length,1);
+  assert.equal(f.calls.some(c=>c.options.method==='POST'),false);
 });
 
 for(const simulation of [true,false])test(`${simulation?'预演':'学生'}：多角色按播放定位逐句显示，暂停与手动推进不重发请求`,async t=>{
@@ -155,6 +286,44 @@ test('自动播放被拒绝时仍可逐句查看，最后显式开始回应；�
   await f.start();assert.match(f.main.textContent,/浏览器/);assert.doesNotMatch(f.main.querySelector('.practice-thread').textContent,/Second/);
   await f.button('next-dialogue').work();assert.match(f.main.querySelector('.practice-thread').textContent,/Second/);assert.equal(f.button('record').disabled,true);
   await f.button('next-dialogue').work();assert.equal(f.button('record').disabled,false);assert.equal(f.calls.some(c=>c.options.method==='POST'),false);
+});
+
+for(const simulation of [true,false])test(`${simulation?'预演':'学生'}：逐句停在本句末尾，重听和下一句不请求音频，最后由学习者确认回应`,async t=>{
+  const f=fixture(t,{simulation});
+  const turns=['First.','Second.','Third.'].map(text=>({text,dialogue:{speakerRoleId:'host',speakerRoleZh:'主人'}}));
+  f.setState({...f.getState(),response:{text:'First. Second. Third.',dialogueTurns:turns,audioUrl:'sessions/test/media/three'},
+    responseTiming:turns.map((_,index)=>({index,start:index*2,end:index*2+1}))});
+  await f.start();const player=f.players[0];
+  await f.button('line-mode').work();
+  player.currentTime=1.1;player.ontimeupdate();
+  assert.ok(player.paused);assert.match(f.main.textContent,/等你继续/);
+  assert.doesNotMatch(f.main.querySelector('.practice-thread').textContent,/Second/);
+  await f.button('replay-line').work();assert.equal(player.currentTime,0);assert.equal(player.paused,false);
+  player.currentTime=1.05;player.ontimeupdate();
+  await f.button('next-dialogue').work();assert.equal(player.currentTime,2);
+  await f.button('rate-1').work();assert.equal(player.playbackRate,1);
+  player.currentTime=3;player.ontimeupdate();assert.equal(player.paused,true);
+  await f.button('continuous-mode').work();assert.equal(player.currentTime,4);assert.equal(player.paused,false);
+  await f.button('line-mode').work();
+  player.currentTime=5;player.onended();assert.equal(f.button('record').disabled,true);
+  await f.button('replay-line').work();assert.equal(player.currentTime,4);
+  player.onended();await f.button('next-dialogue').work();
+  assert.equal(f.button('record').disabled,false);
+  assert.equal(f.calls.filter(c=>c.options.binary).length,1);
+  assert.equal(f.calls.some(c=>c.options.method==='POST'),false);
+});
+
+test('连续听时重听只播放当前一句，旧播放器回调不能改变新播放器的进度',async t=>{
+  const f=fixture(t),turns=[{text:'First.'},{text:'Next.'}];
+  f.setState({...f.getState(),response:{text:'First. Next.',dialogueTurns:turns,audioUrl:'sessions/test/media/batch'},
+    responseTiming:[{index:0,start:0,end:1},{index:1,start:1.8,end:3}]});
+  await f.start();const player=f.players[0];
+  await f.button('replay-line').work();
+  player.currentTime=1.2;player.ontimeupdate();assert.equal(player.paused,true);
+  await f.button('continuous-mode').work();assert.equal(player.currentTime,1.8);
+  await f.button('replay-dialogue').work();player.onended();
+  assert.equal(f.button('record').disabled,true);assert.match(f.main.textContent,/1 \/ 2/);
+  f.players[1].onended();assert.equal(f.button('record').disabled,false);
 });
 
 test('最后一批伙伴道别播放完再展示预演报告，不能被已完成状态提前截断',async t=>{
@@ -305,6 +474,138 @@ function installRecording(t){
   for(const [key,value]of Object.entries({navigator:{mediaDevices:{getUserMedia:async()=>{requests++;return{getTracks:()=>[track]};}}},MediaRecorder:Recorder,isSecureContext:true,FileReader:Reader}))Object.defineProperty(globalThis,key,{configurable:true,value});
   return recorders;
 }
+
+async function startRealtime(t,f){
+  const ordinary=installRecording(t);
+  globalThis.window=new EventTarget();
+  let port;
+  const audio={
+    AudioContext:class{
+      sampleRate=16000;state='running';audioWorklet={addModule:async()=>{}};
+      async resume(){}async close(){}
+      createMediaStreamSource(){return {connect(){},disconnect(){}};}
+    },
+    AudioWorkletNode:class{
+      constructor(){this.port=port={postMessage(){queueMicrotask(()=>this.onmessage?.({data:'done'}));},close(){}};}
+      connect(){}disconnect(){}
+    }
+  };
+  for(const [key,value] of Object.entries(audio)){
+    const previous=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{configurable:true,value});
+    t.after(()=>previous?Object.defineProperty(globalThis,key,previous):delete globalThis[key]);
+  }
+  f.setState({...f.getState(),realtimeAvailable:true});
+  await f.start();
+  const toggle=f.main.querySelector('.practice-realtime input');
+  toggle.checked=true;
+  const enabled=toggle.onchange({currentTarget:toggle});
+  document.body.querySelectorAll('.confirm-dialog button').find(b=>b.textContent==='同意并开启').click();
+  await enabled;
+  await f.button('record').work();
+  assert.equal(ordinary.length,0);
+  port.onmessage({data:new ArrayBuffer(6400)});
+  await new Promise(resolve=>setImmediate(resolve));
+}
+
+test('实时上传失败后告知已发出的部分可能已处理，不误报尚未录音或麦克风故障',async t=>{
+  const f=fixture(t,{simulation:false,realtime:body=>{if(body.action==='append')throw Error('SECRET');}});
+  await startRealtime(t,f);
+  assert.match(f.main.querySelector('.speaking-cue').textContent,/实时识别中断/);
+  assert.match(f.main.querySelector('.recording-error').textContent,/已上传.*可能.*不计入练习/);
+  assert.doesNotMatch(f.main.textContent,/录音还没开始|检查设备连接|检查麦克风与声音|SECRET/);
+  assert.deepEqual(f.calls.filter(c=>c.options.body).map(c=>c.options.body.action),['append','cancel']);
+  const toggle=f.main.querySelector('.practice-realtime input');
+  toggle.checked=false;await toggle.onchange({currentTarget:toggle});
+  assert.equal(f.main.querySelector('.recording-error'),null);
+});
+
+for(const failed of [false,true])test('实时语音提交期间收到离线事件，'+(failed?'按提交失败提示更新进度':'成功返回时不残留录音错误'),async t=>{
+  const submitted=Promise.withResolvers();
+  const f=fixture(t,{simulation:false,
+    realtime:body=>body.action==='append'?{partial:'Hello'}:{text:'Hello!'},
+    respond:async(_,__,state)=>{await submitted.promise;return {...state,revision:2,latestRecording:{attemptId:'a',text:'Hello!'}};}
+  });
+  await startRealtime(t,f);
+  await f.button('record').work();await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(f.calls.some(c=>c.path.endsWith('/submit')));
+  window.dispatchEvent(new Event('offline'));
+  if(failed)submitted.reject(new Error('offline'));else submitted.resolve();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.doesNotMatch(f.main.textContent,/录音还没开始|检查设备连接|检查麦克风与声音|实时识别中断/);
+  assert.equal(f.main.querySelectorAll('.recording-error').length,failed?1:0);
+  assert.equal(Boolean(f.button('update-progress')),failed);
+  assert.equal(f.calls.filter(c=>c.path.endsWith('/submit')).length,1);
+  assert.equal(f.calls.filter(c=>c.options.body?.action==='cancel').length,0);
+});
+
+test('学生录音按停止时间测量首次转写、伙伴自动首音和可查看的成绩，跨回合按录音匹配',async t=>{
+  const initial=Object.getOwnPropertyDescriptor(globalThis,'performance'),schedule=globalThis.setTimeout;
+  t.after(()=>{Object.defineProperty(globalThis,'performance',initial);globalThis.setTimeout=schedule;});
+  let now=0,progress,access;
+  const entries=[];
+  Object.defineProperty(globalThis,'performance',{configurable:true,value:{
+    now:()=>now,getEntriesByName:name=>entries.filter(e=>e.name===name),
+    measure:(name,options)=>entries.push({name,options,at:now})
+  }});
+  globalThis.setTimeout=(callback,ms,...args)=>{
+    if(ms===200){progress=callback;return;}
+    return schedule(callback,ms,...args);
+  };
+  const f=fixture(t,{simulation:false,access:()=>access,respond:async(_,options,state)=>{
+    const revision=state.revision+1,attemptId='private-'+revision,text='Test speech';
+    if(revision===2){
+      access={pendingTranscript:{revision:state.revision,requestId:options.body.requestId,text}};
+      now=900;await progress();access=null;
+      assert.equal(f.calls.filter(c=>c.path.endsWith('/access') && c.options.waitForTranscript).length,1);
+      assert.match(f.main.querySelector('.practice-pending-transcript').textContent,/Test speech/);
+    }
+    now+=100;
+    return {...state,revision,latestRecording:{attemptId,text},response:{text:'Hello',audioUrl:'sessions/test/media/'+revision},
+      conversation:[{text,role:'user',kind:'submit'}],feedback:[...state.feedback,{attemptId,status:'pending',referenceText:text,words:[]}]};
+  }});
+  await f.start();
+  await f.button('record').work();now=300;await f.button('record').work();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(entries,[{name:'speaking.send-to-transcript',options:{start:300},at:900}]);
+  const first=f.players.at(-1);
+  now=1200;first.onplaying();first.onplaying?.();
+  assert.deepEqual(entries.at(-1),{name:'speaking.send-to-partner',options:{start:300},at:1200});
+  now=2000;await f.recordReply();
+  assert.deepEqual(entries.at(-1),{name:'speaking.send-to-transcript',options:{start:2000},at:2100});
+  const second=f.players.at(-1);
+  await f.button('replay-partner').work();
+  second.onplaying?.();f.players.at(-1).onplaying?.();
+  assert.equal(entries.length,3,'已取消的自动播放和手动重听不能当作自动首音');
+  const succeed=f=>({...f,status:'succeeded',accuracy:80,fluency:90});
+  const [one,two]=f.getState().feedback;
+  now=3100;f.setState({...f.getState(),feedback:[one,succeed(two)]});await f.ticks[0]();
+  now=3400;f.setState({...f.getState(),feedback:[succeed(one),succeed(two)]});await f.ticks[0]();
+  await f.ticks[0]();
+  assert.deepEqual(entries.slice(3),[
+    {name:'speaking.send-to-assessment',options:{start:2000},at:3100},
+    {name:'speaking.send-to-assessment',options:{start:300},at:3400}
+  ]);
+  assert.equal(f.calls.filter(c=>c.path.endsWith('/submit')).length,2);
+});
+
+for(const simulation of [true,false])test(`${simulation?'预演不计入学生计时':'历史成绩、语音求助、提交失败和系统提示不计入学生计时'}`,async t=>{
+  const entries=[];
+  t.mock.method(performance,'measure',name=>entries.push(name));
+  let fail=true;
+  const f=fixture(t,{simulation,respond:(_,__,state)=>{
+    if(fail)throw new Error('offline');
+    return {...state,revision:state.revision+1,latestRecording:{attemptId:'new'},
+      response:{speaker:simulation?'partner':'system',text:'Try again.',audioUrl:'sessions/test/media/latest'}};
+  }});
+  f.setState({...f.getState(),feedback:[{attemptId:'old',referenceText:'Old',status:'succeeded',accuracy:85,fluency:80,words:[]}]});
+  await f.start();
+  f.button('tutor-mode').work();await f.recordReply();f.players.at(-1)?.onplaying?.();
+  f.button('tutor-mode').work();await f.recordReply();fail=false;
+  await f.recordReply();f.players.at(-1)?.onplaying?.();
+  assert.equal(f.calls.filter(c=>c.path.endsWith('/submit')).length,2);
+  assert.deepEqual(entries,[]);
+});
 
 for(const simulation of [true,false])test(`${simulation?'演练':'学生'}录音用途在开始时锁定，求助返回后只提交正式回答`,async t=>{
   const f=fixture(t,{simulation}),recorders=installRecording(t);await f.start();

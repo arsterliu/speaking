@@ -1,4 +1,4 @@
-import {goalResultLabel,goalResultCounts,goalResultSummary} from './practice-results.js';
+import {goalResultLabel,goalResultCounts,goalResultSummary,goalAnswerParts} from './practice-results.js';
 import {teachingActivities} from './course-structure.js';
 import {messageLabel} from './dialogue-label.js';
 
@@ -35,8 +35,9 @@ export function createPreviewReport(ui,{view,activity,revision,status,state={},o
     const positives=el('section',{class:'report-card report-positive'},el('h3',{},'已观察到的表现'),
       view.resultVersion===1?p(goalResultSummary(goalResultCounts(data.goals))):null,
       p(successful.length?`${successful.length} 个沟通目标已有完成证据。`:data.spoken||view.outcome?.written?'本次表达已保留，可逐项核对目标是否达成。':'本次没有提交表达，暂不评价学习表现。'));
-    for(const g of successful.slice(0,2))positives.append(el('article',{class:'report-finding'},el('strong',{},g.title),g.evidence.at(-1)?p(g.evidence.at(-1).inputMode==='audio'?'语音识别文本 · 自动识别，可能有误':'本次文字表达','eyebrow'):null,
-      g.evidence.at(-1)?p(g.evidence.at(-1).text,'report-quote'):null,goalLink(g)));
+    for(const g of successful.slice(0,2))positives.append(el('article',{class:'report-finding'},el('strong',{},g.title),
+      ...goalAnswerParts(g).flatMap((e,i)=>[p((i?'追问后补充 · ':'')+(e.inputMode==='audio'?'语音识别文本 · 自动识别，可能有误':'本次文字表达'),'eyebrow'),
+        p(e.text,'report-quote')]),goalLink(g)));
     if(data.spoken)positives.append(p(`进行了 ${data.spoken} 次语音表达；已获得 ${data.obtained} 段发音参考。`,'form-note'));
     const attention=el('section',{class:'report-card report-attention'},el('h3',{},'制作与审核关注点'));
     if(needs.length)attention.append(el('article',{class:'report-finding'},p(`还有 ${needs.length} 个目标缺少完成证据。请先核对任务引导和本次表达。`),goalLink(needs[0])));

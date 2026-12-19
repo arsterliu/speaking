@@ -12,7 +12,7 @@ const day=86400000;
 export function createFamilyLearning(database,{now=Date.now,days=30}={}) {
   const links=createGuardianLinks(database,{now});days=retentionDays(days);
   const notice=()=>({version:recordingNoticeVersion,retentionDays:days,purpose:'口语练习、语音转写、发音评测和教学反馈',
-    processing:'录音及必要的文本会交由语音处理服务生成转写和反馈。',
+    processing:'录音及必要的文本会交由语音处理服务生成转写和反馈。学生可在本次练习中选择“边说边识别”。开启后，录音时就会向阿里云发送语音。取消录音不会计入练习，已发送的片段无法撤回。',
     storage:`录音的留存和回听规则见应用帮助手册。对话文本与发音反馈按 ${days} 天期限清理，必要的授权与操作记录另行保留。`,
     withdrawal:'停止授权后，已留存的原始录音会停止播放并清理。需要清除其他学习记录时请联系机构。'});
   async function consent(tx,tenant,student) {
@@ -36,7 +36,8 @@ export function createFamilyLearning(database,{now=Date.now,days=30}={}) {
         LEFT JOIN speaking.class_enrollments e ON e.tenant_id=t.tenant_id AND e.class_id=t.class_id AND e.membership_id=r.student_id
         WHERE t.tenant_id=$1 AND r.student_id=$2 ORDER BY t.created_at DESC,t.id`,[tenant,scope.studentId])).rows;
       const sessions=(await tx.query(`SELECT id,activity_id,task_id,status,started_at,jsonb_build_object('outcome',public_view->'outcome','rehearsal',public_view->'rehearsal','expiresAt',public_view->'expiresAt','taskComplete',public_view->'taskComplete','completedAt',public_view->'completedAt') AS public_view,public_view->'outcome' AS outcome,public_view->'rehearsal' AS rehearsal,public_view->>'expiresAt' AS expires_at,
-        (SELECT coalesce(jsonb_agg(jsonb_build_object('title',g->'title','completed',g->'completed','resultVersion',g->'resultVersion','result',g->'result')),'[]'::jsonb) FROM jsonb_array_elements(coalesce(public_view->'completionEvidence','[]'::jsonb)) g) AS goals FROM speaking.learning_sessions
+        public_view->>'learnerRoleId' AS "roleId",public_view->>'versionId' AS "versionId",
+        (SELECT coalesce(jsonb_agg(jsonb_build_object('id',g->'id','title',g->'title','completed',g->'completed','resultVersion',g->'resultVersion','result',g->'result')),'[]'::jsonb) FROM jsonb_array_elements(coalesce(public_view->'completionEvidence','[]'::jsonb)) g) AS goals FROM speaking.learning_sessions
         WHERE tenant_id=$1 AND student_id=$2 AND content_deleted_at IS NULL AND started_at >= $3
         ORDER BY started_at DESC,id DESC`,[tenant,scope.studentId,new Date(now()-days*day)])).rows;
       return {retentionDays:days,periods:[...new Set([Math.min(7,days),days])].map(period=>familyPeriodSummary(sessions,tasks,{days:period,now:now()})),tasks:await Promise.all(tasks.map(async task=>{
@@ -46,7 +47,7 @@ export function createFamilyLearning(database,{now=Date.now,days=30}={}) {
         return {id:task.id,title:task.title,notice:await taskNotice(tx,tenant,task.id),learningGoal:task.learning_goal,className:task.class_name,dueAt:task.due_at?new Date(task.due_at).toISOString():null,
           available:task.recipient_active&&task.status==='active'&&task.class_status==='active'&&task.enrollment_status==='active'&&task.grant_status==='active'&&availability.canContinue&&(!task.due_at||new Date(task.due_at).getTime()>now()),
           completed:progress.completed,progress:{completedActivities:progress.completedActivities,totalActivities:progress.totalActivities,activities:progress.activities.map(a=>({title:a.title,completed:a.completed,firstCompletedAt:a.firstCompletedAt,attempts:a.attempts,latest:a.latest?{status:a.latest.status,at:a.latest.at,mode:a.latest.mode}:null}))},availability,attempts:attempts.length,
-          latest:latest?{status:learningSessionStatus(latest.public_view,latest.status,now()),kind:latest.rehearsal?'sentence':'task',at:new Date(latest.started_at).toISOString(),spoken:count('spoken'),written:count('written'),help:count('help'),skipped:count('skipped')}:null};
+          latest:latest?{status:learningSessionStatus(latest.public_view,latest.status,now()),kind:latest.rehearsal?.kind==='goal'?(latest.rehearsal.variant?'variant':'goal'):latest.rehearsal?'sentence':'task',at:new Date(latest.started_at).toISOString(),spoken:count('spoken'),written:count('written'),help:count('help'),skipped:count('skipped')}:null};
       }))};
     }),
     authorization:(actor,tenant,link)=>links.withChildAccess(actor,tenant,link,'recording_authorization',async(tx,scope)=>({notice:notice(),authorization:await consent(tx,tenant,scope.studentId)}),{allowUnavailable:true}),

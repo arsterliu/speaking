@@ -3,6 +3,7 @@ import { requireValue } from './errors.mjs';
 import { prepareGeneratedPackage } from './platform-practice-texts.mjs';
 import { sceneRoleIssues } from './scene-roles.mjs';
 import {courseDialogueIssues} from './course-dialogue-checks.mjs';
+import {sceneExampleIssues} from './scene-example-check.mjs';
 import {mergeTeachingActivity} from './teaching-activity-edit.mjs';
 
 export const authoringPurposes = ['understand', 'generate', 'review'];
@@ -41,7 +42,20 @@ export function validateProposal(input, sources, { existing, targetActivity, tar
     if(pkg?.schemaVersion==='oral-scene-package-v1'){
       requireValue(Array.isArray(pkg.sources)&&pkg.sources.length&&pkg.sources.every(s=>s&&sources.some(p=>p.id===s.id)),'SOURCE_INVALID','情境引用了未选用的材料。');
       pkg.sources=pkg.sources.map(s=>structuredClone(sources.find(p=>p.id===s.id)));
-      try{createOralCourse(pkg);}catch(e){if(e.validationIssues)e.validationIssues=e.validationIssues.map(issue=>({...issue,activityIndex:output.activities.indexOf(a),path:`activities.${output.activities.indexOf(a)}.package.${issue.path}`}));throw e;}
+      try{
+        const adapter=createOralCourse(pkg);
+        if (!targetActivity || a.id===targetActivity) {
+          const issues=sceneExampleIssues(adapter).filter(i=>i.severity==='blocking');
+          if (issues.length) throw Object.assign(new Error(issues[0].problem),{code:'AUTHORING_INVALID',validationIssues:issues});
+        }
+      }catch(e){
+        if(e.validationIssues) {
+          const activityIndex=output.activities.indexOf(a);
+          e.validationIssues=e.validationIssues.map(issue=>({...issue,activityIndex,path:`activities.${activityIndex}.package.${issue.path}`}));
+          e.validationPath??=e.validationIssues[0]?.path;
+        }
+        throw e;
+      }
       continue;
     }
     shape(pkg, ['schemaVersion','id','sceneId','title','description','versionLabel','published','reviewStatus','prerequisiteNoteZh','sources','facts','tasks','outputVocabulary','fixed','platformTextVersion','rolePlan']);
@@ -86,17 +100,21 @@ export function proposalRepairIssues(failure,sources){
   catch(e){return (e.validationIssues??[]).slice(0,30);}
 }
 export function validateReview(input) {
+  const check=(path,work)=>{try{return work();}catch(e){e.validationPath=path;throw e;}};
   if(input&&Object.hasOwn(input,'findings')){
-    shape(input,['summary','findings']);text(input.summary,2000);
-    requireValue(Array.isArray(input.findings)&&input.findings.length<=15,'AUTHORING_INVALID','复核意见数量无效。');
-    for(const f of input.findings){
-      shape(f,['category','severity','path','quote','problem','impact','suggestion']);
-      requireValue(['structure','source','role','language','sequence','goal','safety'].includes(f.category)&&['blocking','suggestion'].includes(f.severity),'AUTHORING_INVALID','复核问题类型无效。');
-      text(f.path,250);text(f.quote,500);text(f.problem,500);text(f.impact,500);text(f.suggestion,500);
+    check('review',()=>shape(input,['summary','findings']));
+    check('review.summary',()=>text(input.summary,2000));
+    check('review.findings',()=>requireValue(Array.isArray(input.findings)&&input.findings.length<=15,'AUTHORING_INVALID','复核意见数量无效。'));
+    for(const [i,f] of input.findings.entries()){
+      const at='review.findings.'+i;
+      check(at,()=>shape(f,['category','severity','path','quote','problem','impact','suggestion']));
+      check(at+'.category',()=>requireValue(['structure','source','role','language','sequence','goal','safety'].includes(f.category),'AUTHORING_INVALID','复核问题类型无效。'));
+      check(at+'.severity',()=>requireValue(['blocking','suggestion'].includes(f.severity),'AUTHORING_INVALID','复核问题级别无效。'));
+      for(const field of ['path','quote','problem','impact','suggestion'])
+        check(at+'.'+field,()=>text(f[field],field==='path'?250:500));
     }
     return structuredClone(input);
   }
-  const check=(path,work)=>{try{return work();}catch(e){e.validationPath=path;throw e;}};
   check('review',()=>shape(input, ['ready','issues','summary']));
   check('review.ready',()=>requireValue(typeof input.ready === 'boolean', 'AUTHORING_INVALID', '复核结论无效。'));
   check('review.issues',()=>lines(input.issues, 15));

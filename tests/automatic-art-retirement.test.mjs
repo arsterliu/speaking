@@ -27,12 +27,12 @@ test('031 拒绝运行中自动任务并回滚；清退排队任务，完整保�
   assert.equal((await f.database.query('SELECT max(version) v FROM speaking.schema_migrations')).rows[0].v,30);
   await f.database.query("UPDATE speaking.course_art_jobs SET status='unknown' WHERE id=$1",[ids.running]);
   const stable=(await rows()).filter(r=>r.value.id!==ids.queued);
-  assert.deepEqual(await migrateDatabase(f.database),{applied:['031_retire_automatic_art.sql','032_student_recordings.sql'],version:32});
+  assert.deepEqual(await migrateDatabase(f.database),{applied:['031_retire_automatic_art.sql','032_student_recordings.sql','033_goal_assignments.sql','034_course_packages.sql','035_course_resources.sql'],version:35});
   assert.deepEqual((await rows()).filter(r=>r.value.id!==ids.queued),stable);
   assert.equal((await f.database.query('SELECT status FROM speaking.course_art_jobs WHERE id=$1',[ids.queued])).rows[0].status,'failed');
   for(const [table,column]of [['authoring_drafts','art_checked_at'],['curriculum_art_settings','enabled'],['course_art_jobs','automatic_disabled']]){
     assert.equal((await f.database.query("SELECT 1 FROM information_schema.columns WHERE table_schema='speaking' AND table_name=$1 AND column_name=$2",[table,column])).rows.length,0);
   }
   await assert.rejects(f.database.query("UPDATE speaking.course_art_jobs SET status='queued' WHERE id=$1",[ids.ready]),e=>e.code==='23514');
-  assert.deepEqual(await migrateDatabase(f.database),{applied:[],version:32});
+  assert.deepEqual(await migrateDatabase(f.database),{applied:[],version:35});
 });

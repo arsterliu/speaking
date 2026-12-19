@@ -58,6 +58,16 @@ test('下一步先补目标，再可用单句，再下一情境；不可复练�
   assert.deepEqual(savedReview({completionEvidence:[{title:'问候',completed:true,evidence:[{text:'PRIVATE'}]}]}),{completedGoals:['问候'],pendingGoals:[],words:[]});
 });
 
+test('已有同情境练习时返回该会话，其他情境和禁止继续的记录不提供该入口',()=>{
+  const view={activityId:'fruit',availability:{canContinue:true},feedback:[{canRehearse:true}],
+    taskProgress:{activities:[{id:'class',activeSessionId:'other'},{id:'fruit',activeSessionId:'existing'}]}};
+  assert.equal(reviewNextStep(view).sessionId,'existing');
+  view.availability.canContinue=false;
+  assert.notEqual(reviewNextStep(view).kind,'resume');
+  view.availability.canContinue=true;view.activityId='new';
+  assert.equal(reviewNextStep(view).kind,'sentence');
+});
+
 test('家长周期按边界筛选，单句不替代整课目标，仅投影授权摘要',()=>{
   const now=Date.parse('2026-11-09T00:00:00Z'),row=(date,extra={})=>({task_id:'t',activity_id:'a',started_at:date,outcome:{spoken:1,written:2,help:1},goals:[{title:'问候',completed:false,evidence:[{text:'PRIVATE'}]}],...extra});
   const rows=[row('2026-11-02T00:00:00Z'),row('2026-11-01T23:59:59Z'),row('2026-11-08T00:00:00Z',{rehearsal:true,goals:[{title:'问候',completed:true}]}),row('2026-11-10T00:00:00Z')];
@@ -65,6 +75,22 @@ test('家长周期按边界筛选，单句不替代整课目标，仅投影授�
   assert.equal(summary.sessions,2);assert.equal(summary.tasks[0].spoken,2);assert.equal(summary.tasks[0].written,4);assert.deepEqual(summary.tasks[0].pendingGoals,['问候']);assert.deepEqual(summary.tasks[0].completedGoals,[]);
   assert.doesNotMatch(JSON.stringify(summary),/PRIVATE|evidence|rehearsal|outcome/);
   assert.equal(familyPeriodSummary([],[],{days:7,now}).sessions,0);
+});
+
+test('家长复练进步只取本期同任务同情境同版本同角色的原课和有效独立口语，不输出内部标识',()=>{
+  const now=Date.parse('2026-12-12T12:00:00Z');
+  const goal={id:'goal-private',title:'接受招待',resultVersion:1,result:'assisted',completed:true};
+  const source={id:'source-private',roleId:'guest',versionId:'v1',task_id:'t',activity_id:'a',started_at:now-10000,status:'completed',outcome:{spoken:1},goals:[goal]};
+  const drill={...source,id:'drill',started_at:now-100,rehearsal:{kind:'goal',sourceSessionId:source.id,goalId:goal.id},goals:[{...goal,result:'independent'}]};
+  const read=(changes={},original=source)=>familyPeriodSummary([original,{...drill,...changes}],[{id:'t',title:'喝茶'}],{days:7,now}).tasks[0];
+  assert.deepEqual(read().improvedGoals,['接受招待']);
+  assert.equal(read().goalResults.assisted,1);assert.equal(read().goalResults.independent,0);
+  assert.doesNotMatch(JSON.stringify(read()),/goal-private|source-private|guest|sourceSessionId/);
+  for(const changes of [{roleId:'host'},{versionId:'v2'},{activity_id:'b'},{status:'stopped'},{outcome:{written:2}},
+    {rehearsal:{kind:'sentence'}},{rehearsal:{...drill.rehearsal,sourceSessionId:'old'}},{goals:[{...goal,id:'different',result:'independent'}]}]){
+    assert.deepEqual(read(changes).improvedGoals,[]);
+  }
+  assert.deepEqual(read({},{...source,started_at:now-8*86400000}).improvedGoals,[]);
 });
 
 test('历史按课程及日期过滤，保留单句与结束状态，打开原记录不新建会话',()=>{
@@ -75,4 +101,15 @@ test('历史按课程及日期过滤，保留单句与结束状态，打开原�
   const period=node.querySelector('[name=historyPeriod]');period.value='7';period.listeners.change();
   assert.equal(node.querySelectorAll('.learning-record').length,1);assert.equal(walkView(node).find(n=>n.tagName==='A').href,'/station?session=a');
   const course=node.querySelector('[name=historyCourse]');course.value='野餐';course.listeners.change();assert.match(node.textContent,/没有符合条件/);
+  const type=node.querySelector('[name=historyType]');
+  const previous=globalThis.document;globalThis.document={};
+  try{node.querySelector('.history-count button').click();}finally{globalThis.document=previous;}
+  assert.equal(period.value,'all');assert.equal(course.value,'');assert.equal(node.querySelectorAll('.learning-record').length,2);
+  type.value='sentence';type.listeners.change();assert.equal(node.querySelectorAll('.learning-record').length,1);
+  assert.equal(node.querySelector('.learning-record a').href,'/station?session=b');
+  data.records[0].review={focusGoals:['问候'],words:['hello']};
+  const review=learningHistory(ui,data,{reviewOnly:true,pathname:'/station'});
+  assert.equal(review.querySelector('[name=historyType]'),null);
+  assert.match(review.querySelector('.learning-suggestion').textContent,/问候.*hello/);
+  assert.equal(review.querySelector('.learning-record a').href,'/station?session=a&from=review');
 });

@@ -3,8 +3,8 @@ import { resolve, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 let files = 0;
-for (const directory of ['server', 'scripts', 'tests', 'public']) {
-  for (const entry of readdirSync(directory, { withFileTypes: true, recursive: true })) {
+for (const directory of ['server', 'scripts', 'tests', 'public', 'deploy']) {
+  for (const entry of readdirSync(directory, { withFileTypes: true, recursive: directory!=='deploy' })) {
     if (!entry.isFile() || !/\.(mjs|js)$/.test(entry.name)) continue;
     const path = join(entry.parentPath, entry.name);
     const result = spawnSync(process.execPath, ['--check', path], { encoding: 'utf8', windowsHide: true });

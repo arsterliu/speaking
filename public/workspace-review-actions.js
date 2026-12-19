@@ -1,3 +1,5 @@
+import {practiceFieldPath} from './course-revision.js';
+
 // Display-only adaptation. Original findings and approval state stay unchanged.
 export const reviewHandlingChoices=[
   {value:'fix',label:'按意见修改',description:'认可这些意见，请系统修正相关内容。',instruction:'我认可当前复核意见，请修正其中指出的问题，保留无关内容与既定教学范围，修改后再次复核。'},
@@ -18,7 +20,14 @@ const internalPath=/(?:^|\.)(?:platformTextVersion|schemaVersion)(?:\.|$)/u;
 export const isSystemReviewIssue=value=>typeof value==='string'?internalTerms.test(value):internalPath.test(value?.path??'')||[value?.problem,value?.issue,value?.impact,value?.suggestion].some(x=>internalTerms.test(x??''));
 export function reviewText(text=''){
   const labels={demoRules:'预演中的表达识别方式',demoFullRules:'预演中的完整表达判断方式',platformTextVersion:'课程文字版本',schemaVersion:'课程格式版本',JSON:'课程数据',schema:'课程格式',sourceIds:'材料来源',expectedIntent:'对话类型',completionCheck:'完成条件',speechAct:'表达意图',partnerReply:'伙伴回应',entryText:'伙伴开场白',continueText:'伙伴继续引导语',meaningZh:'目标含义',labelZh:'目标名称',learnerRoleZh:'学生角色',partnerRoleZh:'伙伴角色',instructionZh:'任务说明',outputVocabulary:'词汇',learnerNotes:'学生基础说明',sourceId:'材料来源',targetExpression:'完整表达',prerequisites:'前置活动'};
-  return String(text).replace(/\b(?:activities|tasks|goals)\.\d+(?:\.[A-Za-z0-9_-]+)+/gu,'对应课程内容').replace(new RegExp(`\\b(${Object.keys(labels).join('|')})\\b`,'gu'),key=>labels[key]);
+  // Translate explicit field paths only. "Practice" and "points" can occur
+  // verbatim in the English dialogue cited by the reviewer.
+  return String(text)
+    .replace(/\bactivities\.(\d+)\.package\.turns\.(\d+)\.goal\.(practice\b(?:\.[A-Za-z0-9_-]+)*)/gu,
+      (_,activity,turn,path)=>`情境 ${Number(activity)+1} · 第 ${Number(turn)+1} 句 · ${practiceFieldPath(path)}`)
+    .replace(/\b(?:activities|tasks|goals)\.\d+(?:\.[A-Za-z0-9_-]+)+/gu,'对应课程内容')
+    .replace(/\b(?:goal\.practice\b|practice(?=\.[A-Za-z]))(?:\.[A-Za-z0-9_-]+)*/gu,path=>practiceFieldPath(path.replace(/^goal\./u,'')))
+    .replace(/\bhintZh\b/gu,'按需提示').replace(new RegExp(`\\b(${Object.keys(labels).join('|')})\\b`,'gu'),key=>labels[key]);
 }
 export function reviewPresentation(review={}){
   // Wording must not determine workflow or hide a reviewer's concern.

@@ -1,4 +1,5 @@
 import {workspacePage} from './workspace-routes.js';
+import {memberLabels} from './workspace-organization.js';
 // Classroom views share the authenticated shell; no identity is read from browser storage.
 import { createDesignHelpers } from './workspace-design.js';
 export function createTeachingViews(ui) {
@@ -7,9 +8,19 @@ export function createTeachingViews(ui) {
   const query = new URLSearchParams(workspacePage().query);
   const labels = { active:'已确认',not_recorded:'待学生确认',expired:'已到期',revoked:'已停止',superseded:'待重新确认',outdated:'待重新确认' };
   const consentBadge = auth => el('span',{class:`badge ${auth.allowed?'':'dim'}`},labels[auth.status] || '待核对');
-  const orgTabs = view => el('nav',{class:'subnav','aria-label':'机构管理内容'},...[
+  const areaLinks=(area,view,items)=>{
+    const selected=query.get('intent')==='create-course'?'authoring':view;
+    return el('div',{class:'nav-group-links',role:'group','aria-label':area==='org'?'机构管理内容':'教学内容'},
+      ...items.map(([value,label])=>el('a',{href:area==='teach'&&value==='classes'?'/teach':`/${area}?view=${value}`,'aria-current':selected===value?'page':undefined},label)));
+  };
+  const teacherTabs=(view,{canAuthor,canReview,canPublish}={})=>areaLinks('teach',view??'classes',[
+    ['classes','我的班级'],['students','学生档案'],['profile','我的资料'],
+    ...(canAuthor?[['materials','我的编课材料'],['authoring','课程制作']]:[]),
+    ...(canReview||canPublish?[['review','内容审核']]:[]),['published','发布课程'],['issues','课程问题']
+  ]);
+  const orgTabs = view => areaLinks('org',view,[
     ['classes','班级管理'],['teachers','教师档案'],['students','学生档案'],['members','角色与权限'],['courses','可用课程'],['materials','课件材料'],['authoring','课程制作'],['review','内容审核'],['published','发布课程'],['issues','课程问题']
-  ].map(([value,label])=>el('a',{href:`/org?view=${value}`,'aria-current':view===value?'page':undefined},label)));
+  ]);
   const check = text => el('label',{class:'check-field'},el('input',{type:'checkbox',name:'confirmed',required:'',value:'yes'}),el('span',{},text));
   const base = area => `/api/${area}/${current().tenant.id}`;
   const canManage=()=>current()?.membership.roles.some(role=>['org_owner','org_admin'].includes(role));
@@ -21,8 +32,8 @@ export function createTeachingViews(ui) {
   async function organization(main) {
     const access=current(),view=['students','courses'].includes(query.get('view'))?query.get('view'):'classes';
     document.title=`${{classes:'班级管理',students:'学生与授权',courses:'可用课程'}[view]} · ${access.tenant.name}`;
-    main.append(heading('机构管理',access.tenant.name,{classes:'把教师与学生安排到合适的班级。',students:'维护学生档案，逐人核对录音授权。',courses:'查看本机构可用课程，安排适合学生的练习。'}[view]),orgTabs(view));
-    if(!access.serviceAvailable) main.append(p('机构服务暂未开放，仍可移除教学关系或停止录音授权。','step-note'));
+    main.append(heading(null,{classes:'班级管理',students:'学生档案',courses:'可用课程'}[view],{classes:'安排教师和学生，查看班级任务。',students:'维护学生档案，逐人核对录音授权。',courses:'选择课程，安排适合学生的练习。'}[view]));
+    ui.organizationViews.service(main,view==='classes'&&!query.get('class'));
     return view==='classes'?classes(main):view==='courses'?courses(main):students(main);
   }
   async function courses(main) {
@@ -37,47 +48,91 @@ export function createTeachingViews(ui) {
     main.append(list);
   }
   async function classes(main) {
-    const groups=await api(`${base('org')}/classes`),selected=query.get('class');
-    if(selected) return manageClass(main,selected);
-    const cards=el('div',{class:'workspace-grid'});
-    for(const group of groups) cards.append(el('article',{class:'workspace-card'},el('span',{class:'badge'},group.status==='active'?'在读班级':'已归档'),el('h2',{},group.name),
-      p(`${group.studentCount} 位学生 · ${group.authorizedCount} 位已确认`),p(group.teachers.length?group.teachers.map(x=>x.displayName).join('、'):'待分配教师'),el('a',{href:`/org?view=classes&class=${group.id}`},'管理班级 →')));
-    main.append(cards.children.length?cards:empty('建立第一个班级','先添加教师，再建立班级；建班时可一起添加学生名单。','◇'));
+    const selected=query.get('class');
+    if(selected)return manageClass(main,selected);
+    const [groups,members]=await Promise.all([api(`${base('org')}/classes`),current().serviceAvailable?api(`${base('org')}/members`):[]]);
+    const memberName=memberLabels(members);
+    let directory=groups.length?ui.organizationViews.classList(groups):
+      empty('还没有班级',current().serviceAvailable?'有教师账号后，即可建班并添加学生。':'机构服务恢复后可新建班级。');
     if(current().serviceAvailable){
-      const teachers=(await api(`${base('org')}/members`)).filter(m=>m.status==='active'&&m.roles.includes('teacher'));
-      const output=el('div');
+      const teachers=members.filter(m=>m.status==='active'&&m.roles.includes('teacher'));
+      const output=el('div',{class:'directory-output'});
       const create=disclosure('新建班级',teachers.length?form('建立班级',[
-        field('班级名称','name',{maxlength:'80'}),field('授课教师','teacherId',{choices:teachers.map(t=>[t.id,t.displayName])}),
+        field('班级名称','name',{maxlength:'80'}),
+        field('授课教师','teacherId',{required:'',choices:[['','请选择'],...teachers.map(t=>[t.id,memberName(t)])]}),
         el('label',{class:'form-field'},el('span',{},'新学生名单（可选，每行一位，最多 20 位）'),el('textarea',{name:'names',rows:'5',maxlength:'1620'})),
         p('此处会创建新学生账号。同名不会自动合并；已有学生请建班后从现有名单加入。','form-note')
-      ],async data=>{const result=await api(`${base('org')}/class-setup`,{method:'POST',body:{name:data.name,teacherId:data.teacherId,studentNames:data.names.split(/\r?\n/u).map(n=>n.trim()).filter(Boolean)}});output.replaceChildren(section('班级已创建',...result.accounts.map(a=>p(`${a.name} · 账号 ${a.login} · 初始密码 ${a.temporaryPassword}`)),result.accounts.length?p('初始密码仅本次显示，请分别交给学生，勿发到班级群。'):null,el('a',{href:`/org?view=classes&class=${result.group.id}`},'管理这个班级 →')));}):el('a',{href:'/org?view=teachers'},'先创建教师账号 →'));
+      ],async data=>{
+        const studentNames=data.names.split(/\r?\n/u).map(n=>n.trim()).filter(Boolean);
+        const result=await api(`${base('org')}/class-setup`,{method:'POST',body:{name:data.name,teacherId:data.teacherId,studentNames}});
+        create.hidden=true;
+        const next=button('继续新建班级',async()=>{
+          if(result.accounts.length&&!await confirmAction('已保存新学生的初始密码？','继续后将清除本页显示的临时登录信息。','已保存，继续'))return;
+          output.replaceChildren();
+          create.querySelector('form').reset();create.hidden=false;create.open=true;
+          create.querySelector('[name=name]').focus();
+        });
+        const success=section(`${result.group.name} 已创建`,
+          ...result.accounts.map(a=>p(`${a.name} · 账号 ${a.login} · 初始密码 ${a.temporaryPassword}`)),
+          result.accounts.length?p('初始密码仅本次显示，请先分别保存并交给学生，勿发到班级群。','step-note'):null,
+          el('div',{class:'actions'},el('a',{href:`/org/classes?class=${result.group.id}`},'管理这个班级 →'),next));
+        output.replaceChildren(success);
+        // The setup endpoint creates a single teacher relationship and only new, unconfirmed students.
+        const teacher=teachers.find(t=>t.id===data.teacherId);
+        groups.push({...result.group,teachers:[{...teacher,eligible:true}],studentCount:result.accounts.length,authorizedCount:0});
+        const updated=ui.organizationViews.classList(groups);
+        directory.replaceWith(updated);directory=updated;
+        success.tabIndex=-1;success.focus();
+      }):el('a',{href:'/org/teachers'},'先创建教师账号 →'));
       create.open=!groups.length;main.append(create,output);
     }
+    main.append(directory);
   }
 
   async function manageClass(main,id) {
     const [group,members]=await Promise.all([api(`${base('org')}/classes/${id}`),api(`${base('org')}/members`)]);
-    main.append(el('a',{href:'/org?view=classes'},'← 所有班级'));
+    const memberName=memberLabels(members);
+    const byId=new Map(members.map(m=>[m.id,m]));
+    main.append(el('a',{class:'class-return',href:'/org/classes'},'← 所有班级'));
     const info=section(group.name,p(group.status==='active'?'在读班级':'此班级已归档，成员关系保留。'));
     if(current().serviceAvailable) {
       const editor=form('保存班级',[field('班级名称','name',{value:group.name,maxlength:'80'}),field('班级状态','status',{choices:[['active','在读'],['archived','归档']]})],async data=>{
-        await api(`${base('org')}/classes/${id}`,{method:'PATCH',body:data}); await render(); notice('班级已更新。');
+        if(data.status==='archived'&&group.status==='active'&&!await confirmAction(`归档 ${group.name}？`,'将暂停本班教学，师生关系和已保存的记录保留。恢复班级后可继续安排练习。','确认归档',true))return;
+        await api(`${base('org')}/classes/${id}`,{method:'PATCH',body:data}); await render(); notice('班级已更新。',{transient:true});
       }); editor.elements.status.value=group.status; info.append(disclosure('编辑班级信息',editor));
     }
     main.append(info);
     for(const [kind,title,role] of [['teachers','任教教师','teacher'],['students','班级学生','student']]) {
       const list=section(`${title} · ${group[kind].length}`);
-      for(const person of group[kind]) list.append(el('article',{class:'roster-row'},el('div',{},el('h3',{},person.displayName),p(!person.eligible?'成员已停用或身份已变化':kind==='students'?`${person.studentNumber||'未填学号'} · ${person.grade||'未填年级'}`:'已分配任教')),
-        kind==='students'?consentBadge(person.authorization):null,
-        button('移出班级',async()=>{
-          if(!await confirmAction(`将 ${person.displayName} 移出这个班级？`,'相关学生模式将结束，机构成员身份保留。','移出班级')) return;
-          await api(`${base('org')}/classes/${id}/${kind}`,{method:'PUT',body:{membershipId:person.id,status:'removed'}}); await render(); notice('班级关系已更新。');
-        },'secondary small')));
-      if(!group[kind].length) list.append(p(`尚未安排${title}。`));
-      const candidates=members.filter(m=>m.status==='active'&&m.roles.includes(role)&&!group[kind].some(x=>x.id===m.id));
-      if(current().serviceAvailable&&group.status==='active') list.append(candidates.length?form(kind==='teachers'?'安排任教':'加入班级',[
-        field(kind==='teachers'?'选择教师':'选择学生','membershipId',{choices:candidates.map(m=>[m.id,m.displayName])})
-      ],async data=>{await api(`${base('org')}/classes/${id}/${kind}`,{method:'PUT',body:{...data,status:'active'}});await render();notice('已加入班级。');}):p('没有可添加的成员，请先在教师或学生档案中创建账号。'));
+      list.classList.add('org-roster');
+      const assigned=new Set(group[kind].map(x=>x.id));
+      const candidates=members.filter(m=>m.status==='active'&&m.roles.includes(role)&&!assigned.has(m.id));
+      const eligibleCount=group[kind].filter(person=>person.eligible).length;
+      if(!eligibleCount&&group.status==='active')list.append(p(`暂无可用的${title}。`,'org-warning'));
+      if(current().serviceAvailable&&group.status==='active') {
+        if(candidates.length)list.append(form(kind==='teachers'?'安排任教':'加入班级',[
+          field(kind==='teachers'?'选择教师':'选择学生','membershipId',{required:'',choices:[['','请选择'],...candidates.map(m=>[m.id,memberName(m)])]})
+        ],async data=>{await api(`${base('org')}/classes/${id}/${kind}`,{method:'PUT',body:{...data,status:'active'}});await render();notice('已加入班级。',{transient:true});}));
+        else list.append(el('a',{href:`/org/${kind}`},kind==='teachers'?'前往教师档案添加教师 →':'前往学生档案添加学生 →'));
+      }
+      const rows=group[kind].map(person=>{
+        const member=byId.get(person.id),name=memberName(person);
+        const reason=member?.status==='suspended'?'成员已停用':member?.status==='removed'?'成员已移除':
+          !member?.roles.includes(role)?'角色与班级安排不符':'账号不可用，请联系平台管理员核对';
+        const facts=el('div',{},el('h3',{},name),person.eligible?
+          p(kind==='students'?`${person.studentNumber||'未填学号'} · ${person.grade||'未填年级'}`:'已分配任教','form-note'):p(reason,'org-warning'));
+        const last=kind==='teachers'&&person.eligible&&eligibleCount===1&&group.status==='active';
+        const node=el('article',{class:'roster-row'},facts,kind==='students'&&person.eligible?consentBadge(person.authorization):null,
+          el('a',{href:person.eligible?`/org/${kind}?person=${person.id}`:`/org/members?member=${person.id}&fromClass=${id}`},person.eligible?'查看档案':'核对成员'),
+          button('移出班级',async()=>{
+            if(!await confirmAction(`将 ${name} 移出${group.name}？`,(last?'移出后本班将没有可用的任教教师。':'')+'仅移出本班，保留机构成员身份和已保存的记录。','移出班级',true))return;
+            await api(`${base('org')}/classes/${id}/${kind}`,{method:'PUT',body:{membershipId:person.id,status:'removed'}});await render();notice('班级关系已更新。',{transient:true});
+          },'danger small'));
+        return {node,text:[person.displayName,person.id,person.studentNumber].join(' '),tags:[person.eligible?'eligible':'unavailable']};
+      });
+      rows.sort((a,b)=>Number(a.tags[0]==='eligible')-Number(b.tags[0]==='eligible'));
+      if(rows.length>5)searchableList(list,{label:`查找${title}`,rows,filters:[['all','全部'],['unavailable','身份待核对'],['eligible','身份可用']]});
+      else list.append(...rows.map(row=>row.node));
       main.append(list);
     }
     await ui.learningViews.assignments(main,group,'org');
@@ -86,12 +141,12 @@ export function createTeachingViews(ui) {
   async function teacher(main) {
     const access=current(),groups=await api(`${base('teach')}/classes`),id=query.get('class');
     document.title='教学工作台 · 开口小伙伴';
-    if(!id)main.append(heading(access.tenant.name,'我的班级','选择班级，查看任务和学生练习情况。'));
+    if(!id)main.append(heading(null,'我的班级','选择班级，布置练习或查看班级报告。'));
     if(!access.serviceAvailable) main.append(p('机构服务暂未开放，仍可查看名单和停止录音授权。','step-note'));
     if(id) {
       const group=await api(`${base('teach')}/classes/${id}`);
-      main.append(heading(access.tenant.name,group.name,`${group.students.length} 位学生 · 查看课堂任务与练习报告`));
-      main.append(el('a',{href:'/teach'},'← 我的班级'));
+      main.append(el('a',{class:'class-return',href:'/teach'},'← 我的班级'));
+      main.append(heading(null,group.name,`${group.students.length} 位学生`));
       await ui.learningViews.assignments(main,group);
       const list=section('班级学生',p('学生使用自己的账号和设备练习。首次语音用途确认在学生端完成。'));
       for(const pupil of group.students)list.append(el('article',{class:'roster-row'},el('div',{},el('h3',{},pupil.displayName),p(`${pupil.studentNumber||'未填学号'} · ${pupil.grade||'未填年级'}`)),consentBadge(pupil.authorization),el('a',{href:`/teach?view=students&person=${pupil.id}`},'查看档案')));
@@ -99,7 +154,8 @@ export function createTeachingViews(ui) {
       main.append(list);return;
     }
     const cards=el('div',{class:'workspace-grid'});
-    for(const group of groups) cards.append(el('article',{class:'workspace-card'},p('我的班级','eyebrow'),el('h2',{},group.name),p(`${group.studentCount} 位学生 · ${group.authorizedCount} 位已确认`),el('a',{href:`/teach?class=${group.id}`},'查看班级 →')));
+    for(const group of groups) cards.append(el('a',{class:'workspace-card class-link',href:`/teach?class=${group.id}`},
+      el('h2',{},group.name),p(`${group.studentCount} 位学生 · ${group.authorizedCount} 位已确认`),el('span',{},'查看班级 →')));
     main.append(cards.children.length?cards:empty('还没有任教班级',canManage()?'请在班级管理中为自己安排任教班级。':'机构管理员安排好班级后，会显示在这里。','◇'));
     if(!cards.children.length&&canManage())main.append(el('a',{href:'/org?view=classes'},'管理任教班级'));
   }
@@ -112,11 +168,12 @@ export function createTeachingViews(ui) {
     if(learningPage==='family')return ui.profileViews.studentFamily(main);
     if(learningPage==='voice')return ui.profileViews.voice(main,pupil);
     if(!query.has('session')){
-      main.append(heading(current().tenant.name,learningPage==='history'?'回看每一次练习':`你好，${pupil.displayName}`,'选一个练习，和小伙伴聊一聊。'),el('nav',{class:'subnav','aria-label':'学习设置'},el('a',{href:'/learn?view=profile'},'我的资料'),el('a',{href:'/learn?view=family'},'家长陪伴'),el('a',{href:'/learn?view=voice'},'语音与设备')));
+      const title=learningPage==='history'?'练习记录':learningPage==='review'?'待复习':`你好，${pupil.displayName}`;
+      main.append(heading(current().tenant.name,title));
       if(!pupil.authorization.allowed)main.append(section('首次使用语音练习',p('开始录音前，请监护人阅读并确认语音用途；可以先查看老师布置的任务。'),el('a',{href:'/learn?view=voice'},'查看说明并确认 →')));
     }
     await ui.learningViews.learner(main);
     if(!query.has('session'))main.append(disclosure('我的班级',...data.classes.map(c=>p(c.name))));
   }
-  return {organization,orgTabs,teacher,learner};
+  return {organization,orgTabs,teacherTabs,teacher,learner};
 }

@@ -8,12 +8,15 @@ export async function readCourseSummaries(db, {tenant=null, actor, canManage=fal
   const drafts=(await db.query(`SELECT d.id AS "draftId",origin.job_id AS id,d.revision,d.approval,
     r.proposal->>'title' AS title,r.proposal AS "_proposal",(r.review->>'ready')::boolean AS "machineReady",
     o.source_snapshot->>'title' AS "sourceTitle",s.material_id AS "materialId",o.batch_id AS "batchId",o.curriculum_id AS "curriculumId",curr.title AS "curriculumTitle",
+    (r.review->>'importPending')::boolean AS "importPending",
+    pkg.value->>'unit' AS "packageUnit",(pkg.value->>'order')::integer AS "packageOrder",
     GREATEST(d.updated_at,COALESCE(j.updated_at,d.updated_at)) AS "updatedAt",
-    j.id AS "revisionJobId",j.status AS "revisionStatus",j.base_revision AS "baseRevision"
+    j.id AS "revisionJobId",j.status AS "revisionStatus",j.base_revision AS "baseRevision",j.mode AS "revisionMode"
     FROM speaking.authoring_drafts d JOIN speaking.authoring_revisions r ON r.draft_id=d.id AND r.revision=d.revision
     JOIN speaking.authoring_revisions origin ON origin.draft_id=d.id AND origin.revision=1
     JOIN speaking.authoring_jobs o ON o.id=origin.job_id JOIN speaking.material_selections s ON s.id=d.selection_id LEFT JOIN speaking.authoring_curricula curr ON curr.id=o.curriculum_id
-    LEFT JOIN LATERAL (SELECT id,status,base_revision,updated_at FROM speaking.authoring_jobs
+    LEFT JOIN LATERAL jsonb_each(CASE WHEN o.operation='import' THEN to_jsonb(curr)->'package_state' END) pkg ON pkg.value->>'draftId'=d.id::text
+    LEFT JOIN LATERAL (SELECT id,status,base_revision,updated_at,requirements->>'practiceMode' AS mode FROM speaking.authoring_jobs
       WHERE target_draft_id=d.id AND operation='revise' AND owner_tenant_id IS NOT DISTINCT FROM $1::uuid
       AND ($2::boolean OR created_by=$3) ORDER BY created_at DESC,id DESC LIMIT 1) j ON true
     WHERE d.owner_tenant_id IS NOT DISTINCT FROM $1::uuid AND ($2::boolean OR d.created_by=$3 OR EXISTS(
@@ -30,7 +33,7 @@ export async function readCourseSummaries(db, {tenant=null, actor, canManage=fal
   const readiness=await readDraftReadiness(db,drafts.map(d=>({id:d.draftId,revision:d.revision,approval:d.approval,proposal:d._proposal})),{actor});
   return [...drafts.map(({_proposal,...d})=>{
     const revision=d.baseRevision===d.revision&&!['adopted','canceled'].includes(d.revisionStatus)&&d.revisionJobId
-      &&!['pending','published'].includes(d.approval);
+      &&d.approval!=='pending'&&(d.approval!=='published'||d.revisionMode==='fill');
     const state=revision?(d.revisionStatus==='reviewable'?'candidate':d.revisionStatus)
       :d.approval==='unreviewed'&&d.machineReady===false?'needs_revision':d.approval;
     return {...d,state,jobId:revision?d.revisionJobId:null,workflow:courseWorkflow({...d,state,...readiness.get(d.draftId)})};

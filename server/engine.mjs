@@ -10,15 +10,29 @@ import { summarizeCosts } from './costs.mjs';
 import { conversationOf, seedConversation, appendConversation } from './conversation.mjs';
 import { fixedChinese, validChinese } from './chinese-translations.mjs';
 import { verifyOralEvidence } from './oral-model-contract.mjs';
+import {localSceneEvidence} from './scene-local-evidence.mjs';
 import { recoveryFor, recoveryContext, checkRecoveryCandidate, recoveryTexts } from './conversation-recovery.mjs';
 import { createLanguageReviewRuntime } from './language-review-runtime.mjs';
 import { synthesizeRoleSpeech } from './role-speech.mjs';
+import {fixedSpeechIdentity} from './fixed-speech-cache.mjs';
 import {speechRuntime} from './speech-profile.mjs';
 import {communicationPolicyVersion} from './communication-judgment.mjs';
+import {redundantSceneHints} from './scene-course.mjs';
+import {currentFollowUp} from './scene-follow-up.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const clone = value => structuredClone(value);
 const sessionDurationMs = 15 * 60 * 1000;
+const expressionHelpKinds = new Set(['voice', 'focus', 'keyword', 'starter', 'example', 'material', 'translation']);
+
+function currentFocusHint(curriculum, session, target = session.step) {
+  if (!curriculum.focusHint || session.status !== 'active' || target !== session.step) return null;
+  const attempt = session.attempts.at(-1);
+  if (attempt?.target !== target || attempt.technicalError || attempt.informationComplete
+    || !['goal_unconfirmed','scene_follow_up'].includes(attempt.response?.recovery?.kind)) return null;
+  const pending = currentFollowUp(session);
+  return curriculum.focusHint(attempt.transcript, session, pending?.missingPointId);
+}
 
 function applyDecision(session, decision, inputMode) {
   session.step = decision.next.step;
@@ -112,7 +126,7 @@ export async function produceResponse(provider, text, decision, state, signal, c
   }
 }
 
-export function createEngine({ store, providerFactory, config = loadConfig(), now = Date.now, newSessionId = randomUUID, maxTurns, enforceSessionLimits = true, fixedMedia = new Map(), courseMedia = new Map(), courses = createCourses(), maxMediaBytes = 32 * 1024 * 1024, fixedSpeechCache=null, speechCacheScope='', onTranscript } = {}) {
+export function createEngine({ store, providerFactory, config = loadConfig(), now = Date.now, newSessionId = randomUUID, maxTurns, enforceSessionLimits = true, fixedMedia = new Map(), courseMedia = new Map(), courses = createCourses(), maxMediaBytes = 32 * 1024 * 1024, fixedSpeechCache=null, speechCacheScope='', onTranscript, realtimeSpeech, measure=(_,work)=>work() } = {}) {
   const providers = new Map();
   const running = new Map();
   const translating = new Map();
@@ -190,6 +204,15 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
     result.languageFeedback = result.attempts.flatMap(attempt => attempt.languageFeedback ?? []).slice(-3);
     result.instruction = selectedCourse.instructions[session.step];
     result.needsHelp = session.unknownCount >= 2;
+    if (result.status === 'active') {
+      if (currentFollowUp(session)) result.canContinueAnswer = true;
+      if (currentFocusHint(curriculum, session)) {
+        result.canFocusHint = true;
+        if (session.response?.tutoring && session.helpHistory.at(-1)?.kind === 'focus') result.focusHintShown = true;
+      }
+      const redundant = redundantSceneHints(curriculum, session);
+      if (redundant.length) result.redundantHints = redundant;
+    }
     result.reviewStatus = selectedCourse.reviewStatus;
     return result;
   }
@@ -243,7 +266,7 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
     const currentConfig=speechRuntime(config,session?.speech??config.speechProfile);
     const candidateMedia=selectedMedia.get(response.text);
     const existing=currentConfig.speechProfile&&!currentConfig.speechProfile.legacyMedia?null:candidateMedia;
-    const recovered = ['conversation', 'meaning_unclear'].includes(response.recovery?.kind);
+    const recovered = ['conversation', 'meaning_unclear', 'scene_follow_up'].includes(response.recovery?.kind);
     // Authored courses may have no prepared audio. Live practice synthesizes
     // their fixed lines through the same speech service as dynamic replies.
     if (response.source !== 'dynamic' && !recovered && existing) return existing;
@@ -255,9 +278,9 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
     try {
       const curriculum=courses.get(courseId),roles=curriculum?.sceneDefinition?.roles??curriculum?.definition?.rolePlan?.roles;
       const cached=provider.mode==='live'&&response.source==='fixed'&&!response.recovery&&fixedSpeechCache;
-      const speaker=cached?{synthesize:(input,signal)=>cached.getOrCreate({scope:speechCacheScope,courseId,version:curriculum.course.version,
-        model:currentConfig.ttsModel,endpoint:currentConfig.ttsUrl,service:currentConfig.speechProfile?.serviceFingerprint??null,text:input.text,voice:input.voice},signal,()=>provider.synthesize(input,signal))}:provider;
-      if(response.dialogueTurns?.length||roles?.length&&response.dialogue?.speakerRoleId&&response.dialogue.speakerRoleId!=='platform')return await synthesizeRoleSpeech(speaker,response,roles,currentConfig,signal);
+      const speaker=cached?{synthesize:(input,signal)=>cached.getOrCreate(
+        fixedSpeechIdentity(speechCacheScope,curriculum.course,currentConfig,input),signal,()=>provider.synthesize(input,signal))}:provider;
+      if(response.dialogueTurns?.length||roles?.length&&response.dialogue?.speakerRoleId&&response.dialogue.speakerRoleId!=='platform')return await synthesizeRoleSpeech(speaker,response,roles,currentConfig,signal,curriculum?.sceneDefinition?.turns);
       return await speaker.synthesize({ text: response.text,voice:response.speechRoleId?currentConfig.speechProfile?.roles?.[response.speechRoleId]??currentConfig.ttsVoice:currentConfig.ttsVoice }, signal);
     }
     catch (error) {
@@ -480,6 +503,8 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
         const isFruit=curriculum.course.id === course.id;
         const isOral=curriculum.course.engineType === 'oral';
         requireValue(curriculum.course.steps.includes(session.step), 'NOT_SPEAKING_STEP', '当前步骤不能继续输入。', 409);
+        const pending = curriculum.sceneMode && currentFollowUp(session);
+        const context = isOral ? {...curriculum.context(session), ...(pending ? {followUp:pending} : {})} : null;
         let text = input.text?.trim();
         let understanding;
         let technicalError = null;
@@ -488,30 +513,41 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
         try {
           if (input.audio) {
             understandingStage = 'audio_decode';
-            const audio = await normalizeAudio(input.audio, signal);
+            // Only a server-owned clip can reuse a completed stream. The
+            // browser cannot nominate a transcript or a replacement recording.
+            const prepared=realtimeSpeech?.audio===input.audio;
+            const audio = await measure('decode',()=>prepared?input.audio:normalizeAudio(input.audio, signal));
             assertCurrent();
             understandingStage = 'transcribe';
             const roles=curriculum.sceneDefinition?.roles??curriculum.definition?.rolePlan?.roles??[];
             const namedEntities=[...new Set(roles.flatMap(r=>String(r.nameZh??'').match(/[A-Za-z][A-Za-z'-]{0,39}/gu)??[]))].slice(0,12);
-            text = (await provider.transcribe(audio, signal, { step: session.step,...(isOral?{practiceLanguage:'English',namedEntities}:{}) })).text;
+            text = (await measure('asr',()=>prepared?realtimeSpeech:provider.transcribe(audio, signal, { step: session.step,...(isOral?{practiceLanguage:'English',namedEntities}:{}) }))).text;
             requireValue(typeof text === 'string' && text.trim().length > 0 && text.length <= 2000, 'ASR_UNCERTAIN', '本次语音未形成可用识别结果。', 502);
             text = text.trim();
             assertCurrent();
             // UI progress is best-effort; no state/goal is committed here.
-            try{await onTranscript?.({sessionId:session.id,requestId:input.requestId,revision:session.revision,text});}catch{}
+            if(!prepared)try{await onTranscript?.({sessionId:session.id,requestId:input.requestId,revision:session.revision,text});}catch{}
             assertCurrent();
           }
           assertCurrent();
           const choice = isFruit && session.step === 'choose' ? parseChoice(text) : null;
           understandingStage = isOral ? 'oral-understand' : 'understand';
-          understanding = isOral ? await provider.understandOralTask({text,context:curriculum.context(session)},signal) : !isFruit ? await provider.understandTask({text,context:curriculum.context(session)},signal) : choice === null
+          understanding = isOral ? await measure('understand',()=>provider.understandOralTask({text,context},signal)) : !isFruit ? await provider.understandTask({text,context:curriculum.context(session)},signal) : choice === null
             ? await provider.understand({ text, step: session.step }, signal)
             : { intent: 'choice', fruit: choice === 'none' ? null : choice, polarity: null, targetExpression: false };
           assertCurrent();
           if (isOral && ['answer', 'question', 'uncertain', 'out_of_scope'].includes(understanding.intent)) {
             understandingStage = 'oral-verify';
-            understanding = await provider.verifyOralUnderstanding({ text, context: curriculum.context(session), proposal: understanding }, signal);
-            if (provider.mode === 'live') understanding = verifyOralEvidence(understanding, { text, context: curriculum.context(session) });
+            const proposal = understanding;
+            understanding = await measure('verify',async()=>{
+              const request = {text,context,proposal};
+              if (provider.mode==='live' && input.audio && context.sceneMode) {
+                const local = await localSceneEvidence(request,measure);
+                if (local) return local;
+              }
+              const checked = await provider.verifyOralUnderstanding(request,signal);
+              return provider.mode==='live' ? verifyOralEvidence(checked,{text,context}) : checked;
+            });
           }
         } catch (error) {
           technicalError = error.code || 'understanding_failed';
@@ -521,24 +557,36 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
         }
         assertCurrent();
         const before = clone(session);
-        const decision = curriculum.actionFor(understanding, session);
+        const decision = curriculum.actionFor(understanding, session, text);
         decision.understanding = understanding;
         decision.recovery = recoveryFor({ technicalError, stage: understandingStage, understanding, action: decision.action,
-          inputMode:input.audio?'audio':'text',transcript:text,practiceLanguage:isOral?'English':undefined,context:isOral?curriculum.context(session):undefined });
+          inputMode:input.audio?'audio':'text',transcript:text,practiceLanguage:isOral?'English':undefined,context });
+        if (decision.recovery?.kind === 'scene_follow_up') decision.next.unknownCount = 0;
+        // Keep the transcript and specific recovery message, but do not treat
+        // an unverified language mismatch as an assessable English attempt.
+        if (decision.recovery?.kind === 'recognition_language') technicalError = 'ASR_LANGUAGE_UNCONFIRMED';
         if (decision.recovery?.kind === 'conversation') decision.next.unknownCount = 0;
+        if (decision.recovery?.kind === 'goal_unconfirmed' && curriculum.focusHint?.(text, session))
+          decision.recovery.text = '还差一点。可以自己再试一次，也可以点「看看还差什么」。';
         const evidenceTarget = decision.evidenceTarget || session.step;
-        const relevantHelp = session.helpHistory.filter(help => (help.target === evidenceTarget || !isFruit && understanding.goalIds?.includes(help.target)) && ['voice', 'keyword', 'starter', 'example', 'material', 'translation'].includes(help.kind));
+        const relevantHelp = session.helpHistory.filter(help => (help.target === evidenceTarget || !isFruit && understanding.goalIds?.includes(help.target)) && expressionHelpKinds.has(help.kind));
         const attempt = { id: randomUUID(), target: evidenceTarget, inputMode: input.audio ? 'audio' : 'text', transcript: text || null, transcriptSource: input.audio ? 'asr-unverified' : 'typed-debug', understanding, technicalError, informationComplete: !technicalError && decision.informationComplete, targetExpression: !technicalError && decision.targetExpression, oralEvidence: Boolean(input.audio) && !technicalError && decision.informationComplete, unprompted: relevantHelp.length === 0, helpIds: relevantHelp.map(help => help.id), courseVersion: session.courseVersion, ruleVersion: !isFruit ? 'party-policy-v1' : decision.action.type === 'decision' ? 'policy-v2-voice-choice' : 'policy-v1', occurredAt: now() };
         if (isOral) {
+          // Only the second attempt can finish the goal. Neither transcript
+          // nor the pronunciation reference is ever a splice of two recordings.
+          const prior = pending && understanding.usesFollowUp && decision.informationComplete ? session.attempts.at(-1) : null;
+          if (prior) attempt.oralEvidence = attempt.oralEvidence && prior.inputMode === 'audio';
           if (curriculum.learnerDialogue) attempt.dialogue = curriculum.learnerDialogue(before);
           attempt.ruleVersion = 'oral-policy-v2';
           attempt.languageFeedback = [];
           attempt.goalEvidence = (technicalError ? [] : decision.evidenceGoalIds ?? []).map(goalId => {
-            const helps = session.helpHistory.filter(help => help.target === goalId && ['voice', 'keyword', 'starter', 'example', 'material', 'translation'].includes(help.kind));
+            const helps = session.helpHistory.filter(help => help.target === goalId && expressionHelpKinds.has(help.kind));
             const evidence = understanding.goalEvidence?.find(item => item.goalId === goalId);
             return { goalId, informationComplete: true, targetExpression: evidence?.targetExpression ?? decision.targetExpression,
               ...(evidence?.evidenceText ? { evidenceText: evidence.evidenceText, speechAct: evidence.speechAct } : {}),
-              oralEvidence: Boolean(input.audio), unprompted: helps.length === 0, helpIds: helps.map(help => help.id) };
+              ...(prior ? {priorAttemptId:prior.id} : {}),
+              oralEvidence: Boolean(input.audio) && (!prior || prior.inputMode === 'audio'),
+              unprompted: !prior && helps.length === 0, helpIds: helps.map(help => help.id) };
           });
           attempt.unprompted = attempt.goalEvidence.length > 0 && attempt.goalEvidence.every(item => item.unprompted);
           attempt.helpIds = [...new Set(attempt.goalEvidence.flatMap(item => item.helpIds))];
@@ -570,6 +618,10 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
           session.status = 'stopped';
           session.endReason = understanding.intent;
         }
+        // A focused goal ends here. Do not synthesize or append the rest of the
+        // full scene (which could include the answer to a subsequent challenge).
+        const goalDone=session.rehearsal?.kind==='goal'&&!decision.recovery&&!technicalError&&
+          attempt.goalEvidence?.some(e=>e.goalId===session.rehearsal.goalId&&e.informationComplete);
         const baseline = decision.recovery?.text ?? curriculum.fixedResponse(decision.action);
         session.response = technicalError
           ? { text: baseline, source: 'fallback', fallbackReason: technicalError, speaker: 'system', recovery: { kind: decision.recovery.kind } }
@@ -577,9 +629,12 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
           : { text: baseline, source: 'fixed', fallbackReason: null, ...(decision.recovery ? { speaker: decision.recovery.speaker, recovery: { kind: decision.recovery.kind } } : {}) };
         if (curriculum.responseDialogue) session.response.dialogue = session.response.speaker === 'system' || ['stop','safety','help'].includes(understanding.intent)
           ? curriculum.platformDialogue() : curriculum.responseDialogue(before, decision);
-        if(!technicalError&&!decision.recovery&&decision.action.dialogueTurns)session.response.dialogueTurns=clone(decision.action.dialogueTurns);
+        if(goalDone){
+          session.status='completed';session.step='done';session.endReason='goal_complete';
+          session.response={text:'这次目标练完啦！',source:'fixed',speaker:'system',dialogue:curriculum.platformDialogue()};
+        }else if(!technicalError&&!decision.recovery&&decision.action.dialogueTurns)session.response.dialogueTurns=clone(decision.action.dialogueTurns);
         assertCurrent();
-        const audio = session.status === 'stopped' || session.status === 'active' && Object.keys(session.requests).length + 1 >= turnLimit(session) ? null : await prepareAudio(provider, session.response, signal, baseline, curriculum.course.id,session);
+        const audio = session.status === 'stopped' || session.status === 'active' && Object.keys(session.requests).length + 1 >= turnLimit(session) ? null : await measure('voice',()=>prepareAudio(provider, session.response, signal, baseline, curriculum.course.id,session));
         const { audit, ...approved } = session.response;
         if (audit) {
           session.privateAudits ??= [];
@@ -606,7 +661,8 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
           const answer=await provider.answerTutor({question,goal:curriculum.course.instructions[session.step],role:context?.learnerRoleZh??session.learnerRoleId??'学生',hints,
             history:session.helpHistory.filter(h=>h.target===session.step&&h.question).slice(-3).map(h=>({question:h.question,answer:h.answer}))},signal);
           requireValue(typeof answer?.text==='string'&&answer.text.trim().length>0&&answer.text.length<=600,'TUTOR_INVALID','老师的回答暂时未准备好，请重新提问。',502);text=answer.text.trim();
-        }else text=curriculum.helpText(input.kind, session, input.target);
+        }else if(input.kind==='focus')text=currentFocusHint(curriculum,session,input.target);
+        else text=curriculum.helpText(input.kind, session, input.target);
         requireValue(text, 'INVALID_HELP', '提示类型无效。');
         assertCurrent();
         session.practiceResponse??=clone(session.response);
@@ -629,6 +685,11 @@ export function createEngine({ store, providerFactory, config = loadConfig(), no
           if(curriculum.course.engineType === 'oral') session.pendingGoalId=decision.next.pendingGoalId;
           if(decision.next.status) session.status=decision.next.status;
           if(decision.next.endReason) session.endReason=decision.next.endReason;
+          if(session.rehearsal?.kind==='goal'){
+            session.step='done';session.status='stopped';session.endReason='skipped';
+            session.response={text:'这次先练到这里。',source:'fixed',speaker:'system',dialogue:curriculum.platformDialogue()};
+            return null;
+          }
           const text=curriculum.fixedResponse(decision.action);
           session.response={text,source:'fixed',fallbackReason:null};
           if(decision.action.dialogueTurns)session.response.dialogueTurns=clone(decision.action.dialogueTurns);

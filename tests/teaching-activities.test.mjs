@@ -8,6 +8,7 @@ import {teachingActivities,teachingProgress,revisionScopes,revisionScopeRequest}
 import {previewEvidence} from '../public/workspace-preview-report.js';
 import {accountFixture} from './helpers/accounts.mjs';
 import {publicationFixture} from './helpers/publication-fixture.mjs';
+import {arrivalPractice} from './helpers/arrival-practice.mjs';
 
 function proposal(){
   const pkg=visitingScene();
@@ -27,6 +28,37 @@ test('活动级修改只合并所选stage，丢弃模型对其他活动、人物
   assert.equal(edited.stages[0].contextZh,candidate.stages[0].contextZh);assert.equal(edited.turns[0].text,candidate.turns[0].text);
   for(const r of pkg.roles){const before=base.samples.find(s=>s.roleId===r.id),after=out.samples.find(s=>s.roleId===r.id);assert.equal(after.expected,before.expected);}
   assert.equal(base.title,'做客课时');assert.notEqual(pkg.turns[0].text,candidate.turns[0].text);
+});
+
+test('局部增补目标练习和原样提交都保留交错的材料事实、短语词表及各角色的自定义预演输入',()=>{
+  const base=proposal(),pkg=base.activities[0].package;
+  pkg.facts=['arrival','drinks','arrival'].map((phase,i)=>({
+    id:'f'+i,phase,textEn:pkg.turns.find(t=>t.stageId===phase).text,certainty:'simulation',sourceIds:pkg.stages[0].sourceIds
+  }));
+  pkg.outputVocabulary=['Come on in','Thank you','Welcome'];
+  for(const sample of base.samples)sample.inputs=sample.inputs.map((_,i)=>'Custom sample '+i);
+  const validate=input=>validateProposal(input,pkg.sources,{existing:base,targetActivity:'visit',targetStage:'arrival',generated:true});
+  assert.deepEqual(validate(base),base);
+  const input=structuredClone(base);
+  input.activities[0].package.turns[1].goal.practice=arrivalPractice();
+  assert.deepEqual(validate(input),input);
+});
+
+test('同一活动调整台词和次序时，未改写的预演输入随原话轮移动，只补新词',()=>{
+  const base=proposal(),pkg=base.activities[0].package,role=pkg.turns[0].speakerRoleId;
+  pkg.outputVocabulary=['Come on in','Thank you','Welcome'];
+  const sample=base.samples.find(s=>s.roleId===role);
+  sample.inputs[0]='Come inside.';
+  sample.inputs[1]='Another example.';
+  const input=structuredClone(base),turns=input.activities[0].package.turns;
+  const i=turns.findIndex((t,i)=>i>0&&t.speakerRoleId===role&&t.stageId==='arrival');
+  assert.ok(i>0);
+  turns[i].text+=' Wonderful!';
+  [turns[0],turns[i]]=[turns[i],turns[0]];
+  const result=validateProposal(input,pkg.sources,{existing:base,targetActivity:'visit',targetStage:'arrival',generated:true});
+  assert.deepEqual(result.activities[0].package.outputVocabulary,[...pkg.outputVocabulary,'Wonderful']);
+  assert.deepEqual(result.samples.find(s=>s.roleId===role).inputs.slice(0,2),[turns[0].text,'Come inside.']);
+  assert.deepEqual(result.samples.filter(s=>s.roleId!==role),base.samples.filter(s=>s.roleId!==role));
 });
 
 test('局部修改不能删除活动、盗用其他活动话轮id、变更来源或引用不存在的范围',()=>{

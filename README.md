@@ -1,6 +1,12 @@
 # 开口小伙伴 · 课堂试用准备版
 
-后台音色设置已接入平台“语音设置”和小节工作稿“人物声音”，支持默认声音、逐人物选择及固定英文样句试听。声音随修订、审核发布和练习固定保存，平台默认变化不改动已有课程。代码要求迁移 032；环境升级需执行全部迁移和 `npm run speech:initialize`。用法与验证边界见[后台音色设置](doc/COURSE_VOICE_SETTINGS.md)。
+广州轻量服务器可按[Node.js 单机部署与升级手册](doc/DEPLOYMENT.md)初始化、备份升级和回滚，也可按需启用 [COS 读写探测](doc/DEPLOYMENT.md#cos-实际读写验收) 与[每日在线备份](doc/DEPLOYMENT.md#每日在线备份)。资源限制适配 4 核、3.6 GiB 内存测试机。
+
+课程制作支持[跨环境课程包](doc/COURSE_PACKAGE_TRANSFER.md)。在课程详情导出 ZIP，目标空间先检查再确认导入。默认仅带教材索引，交付引用页需有下载权限并明确勾选。
+
+教师可从班级报告为学生布置单个沟通目标。学生从“我的练习”直接开口，复练和隔天复习的结果回到原班级报告。当前版本需执行到迁移 035。广州新部署默认使用同地域腾讯云 COS，已有 OSS 环境可继续使用。升级与广州隔离部署见[课程资源与恢复手册](doc/COURSE_STORAGE_OPERATIONS.md)。详见[定向复练与隔天复习](doc/ORAL_TASK_RUNTIME.md#定向复练与隔天复习)。
+
+后台音色设置已接入平台“语音设置”和小节工作稿“人物声音”，支持默认声音、逐人物选择及固定英文样句试听。声音随修订、审核发布和练习固定保存，平台默认变化不改动已有课程。环境升级需执行全部迁移和 `npm run speech:initialize`。用法与验证边界见[后台音色设置](doc/COURSE_VOICE_SETTINGS.md)。
 
 课程制作与审核按教学目标展示学生表达范本、伙伴回应及三级帮助。新课专属内容由制作模型生成；通用的没听清、服务异常、退出等提示由平台统一维护，旧课包与历史成果保留原版本。内置开发样例已退出新课发布入口，新课程从材料制作并完成预演、审核后发布。详见[课程内容与平台提示契约](doc/COURSE_AUTHORING.md#单课生成契约与容量)。
 
@@ -20,7 +26,7 @@ I8a1—I8a6 首版已接材料选用、课程制作、审核发布、活动学�
 
 课堂试用版的设计依据见 [全产品页面与流程](doc/PRODUCT_DESIGN.md)、[统一设计规范](doc/DESIGN_SYSTEM.md)、[逐页验收清单](doc/DESIGN_ACCEPTANCE.md) 和 [当前设计验收报告](design-qa.md)。本轮覆盖学生、教师、机构、平台及统一入口；设计验收不替代 I6 的真实课堂条件。无真实数据的流程预览可用 `node tests/helpers/workspace-preview.mjs --design-states` 启动，访问终端输出的本机地址；账号仅在内存中存在，麦克风关闭，不调用付费语音服务。
 
-实现见 [租户基础](doc/TENANT_FOUNDATION.md)、[登录与工作台](doc/IDENTITY_WORKSPACES.md)、[教学组织与授权](doc/TEACHING_ORGANIZATION.md)、[课程分配与机构练习](doc/INSTITUTION_LEARNING.md)、[发音反馈、报告与额度](doc/LEARNING_FEEDBACK_USAGE.md) 和 [I6 本机验收与运行](doc/CLASSROOM_OPERATIONS.md)。默认启动需要显式配置 PostgreSQL 和认证密钥，当前迁移版本为 030；开发环境未配置时只显示登录未开放页，部署环境配置缺失则拒绝启动。供应商实验室仅平台管理员可访问，不自动迁移旧浏览器练习记录。
+实现见 [租户基础](doc/TENANT_FOUNDATION.md)、[登录与工作台](doc/IDENTITY_WORKSPACES.md)、[教学组织与授权](doc/TEACHING_ORGANIZATION.md)、[课程分配与机构练习](doc/INSTITUTION_LEARNING.md)、[发音反馈、报告与额度](doc/LEARNING_FEEDBACK_USAGE.md) 和 [I6 本机验收与运行](doc/CLASSROOM_OPERATIONS.md)。默认启动需要显式配置 PostgreSQL 和认证密钥，当前迁移版本为 035；开发环境未配置时只显示登录未开放页，部署环境配置缺失则拒绝启动。供应商实验室仅平台管理员可访问，不自动迁移旧浏览器练习记录。
 
 I6 已补学习内容到期清理、机构核对后清除、健康检查、可信代理与备份恢复工具。启用真实课堂还需配置 `SPEAKING_LEARNING_RETENTION_DAYS`，并通过实际环境与设备验收。`npm run ops:check` 只读检查配置，`npm run test:operations` 验证本地运行逻辑；`npm run test:postgres` 只面向显式配置的独立合成测试库。备份恢复及手机 HTTPS 步骤见上述运行文档。
 

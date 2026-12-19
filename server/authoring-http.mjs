@@ -1,3 +1,4 @@
+import {packageLimit} from './course-package-archive.mjs';
 import {requireValue,fault} from './errors.mjs';
 export async function authoringWorkflowSample() {
   const sources=[{id:'page-1',kind:'self-authored',page:1}];
@@ -12,7 +13,7 @@ export async function authoringWorkflowSample() {
     images:[],
   };
 }
-export async function authoringHttp({ req, res, path, login, service, art, models, tenants, selected, json, bodyOf, rate }) {
+export async function authoringHttp({ req, res, path, login, service, art, packages, models, tenants, selected, json, bodyOf, rate }) {
   if (/^\/api\/platform\/authoring-models(?:\/|$)/u.test(path)) {
     const suffix = path.slice('/api/platform/authoring-models'.length).replace(/^\//u, '');
     // Models service independently checks platform access for every operation.
@@ -64,6 +65,27 @@ export async function authoringHttp({ req, res, path, login, service, art, model
     await rate(req,reading?'authoring-preview-read':'authoring-write',reading?180:40,actor);
   }else if (!['GET','HEAD'].includes(req.method)) await rate(req, suffix.includes('/art')?'authoring-art-write':'authoring-write', suffix.includes('/art')?120:40, actor);
   const respond = async (promise, status = 200) => { json(res, await promise, status); return true; };
+  if(suffix.startsWith('packages/')&&req.method==='POST'){
+    const params=new URL(req.url,'http://localhost').searchParams;
+    if(suffix==='packages/export'){
+      const input=await bodyOf(req,1024);
+      const bytes=await packages.export(actor,tenant,input.id,input.include===true);
+      res.writeHead(200,{'Content-Type':'application/zip','Content-Length':bytes.length,'Content-Disposition':'attachment; filename="course.zip"','Cache-Control':'no-store'});
+      res.end(bytes);return true;
+    }
+    if(['packages/check','packages/import'].includes(suffix)){
+      requireValue(req.headers['content-type']==='application/octet-stream','COURSE_PACKAGE_INVALID','请上传课程包文件。');
+      let size=0;
+      const chunks=[];
+      for await(const chunk of req){
+        size+=chunk.length;
+        requireValue(size<=packageLimit,'COURSE_PACKAGE_LIMIT','课程包不能超过 160 MB。',413);
+        chunks.push(chunk);
+      }
+      const confirmation=suffix==='packages/import'?{token:params.get('token'),replace:params.getAll('replace')}:null;
+      return respond(packages.transfer(actor,tenant,Buffer.concat(chunks),confirmation));
+    }
+  }
   const artRoute=/^drafts\/([^/]+)\/art(?:\/assets\/([^/]+))?$/u.exec(suffix);
   if(artRoute){
     if(artRoute[2]&&req.method==='GET'){const value=await art.asset(actor,tenant,artRoute[1],artRoute[2]);res.writeHead(200,{'Content-Type':value.mimeType,'Content-Length':value.bytes.length,'Cache-Control':'no-store'});res.end(value.bytes);return true;}

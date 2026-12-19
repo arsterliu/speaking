@@ -1,0 +1,10 @@
+[Unit]
+Description=Speaking verified daily backup
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@DEPLOY@
+ExecStart=@NODE@ @DEPLOY@/manage.mjs backup
+UMask=0077
+TimeoutStartSec=2h

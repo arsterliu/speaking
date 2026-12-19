@@ -1,0 +1,9 @@
+{
+    auto_https off
+}
+{$SPEAKING_APP_URL} {
+    tls /etc/speaking-tls/fullchain.pem /etc/speaking-tls/privkey.pem
+    reverse_proxy 127.0.0.1:4173 {
+        header_up X-Real-IP {http.request.remote.host}
+    }
+}

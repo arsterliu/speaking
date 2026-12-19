@@ -3,6 +3,18 @@ import {goalResultSummary} from './practice-results.js';
 import { createDesignHelpers } from './workspace-design.js';
 import {studentRecordingPlayer} from './student-recording.js';
 
+const practiceKinds={task:'整课练习',sentence:'单句练习',goal:'目标复练',variant:'换情境练习'};
+
+// Count only the first completion visible in retained history, never a retry.
+function completedInPeriod(period,task){
+  const start=Date.parse(period.from),end=Date.parse(period.to);
+  return (task?.progress?.activities??[]).filter(activity=>{
+    if(!activity.completed||!activity.firstCompletedAt)return false;
+    const at=new Date(activity.firstCompletedAt).getTime();
+    return at>=start&&at<=end;
+  });
+}
+
 export function createFamilyViews(ui) {
   const {el,p,button,field,form,empty,section,heading,api,render,notice,dateText}=ui;
   const {disclosure,confirmAction}=createDesignHelpers({el,p});
@@ -95,6 +107,7 @@ export function createFamilyViews(ui) {
     }
     const base=`/api/family/${link.tenantId}/links/${link.id}`;
     main.append(el('a',{href:'/learn?view=children'},'← 返回孩子列表'));
+    let recordingPanel;
     if(link.available) {
       const recordingsBase=`/api/recordings/${link.tenantId}/family/${link.id}`;
       const list=el('div'),card=disclosure('作业录音',list);
@@ -110,20 +123,34 @@ export function createFamilyViews(ui) {
         } catch { list.replaceChildren(p('录音暂时无法读取，请重新展开后重试。','form-note')); }
         finally { loading=false; }
       });
-      main.append(card);
+      recordingPanel=card;
     }
     if(link.available&&link.scopes.includes('learning_summary')) {
       const summary=await api(`${base}/summary`),list=section('任务与练习情况',p(`这里显示最近 ${summary.retentionDays} 天内保存的练习情况。`,'form-note'));
-      for(const task of summary.tasks)list.append(el('article',{class:'member'},el('div',{class:'member-head'},el('h3',{},task.title),el('span',{class:'badge'},task.completed?'任务已完成':task.latest?'任务尚未完成':'尚未开始')),
+      const taskById=new Map(summary.tasks.map(task=>[task.id,task])),details=new Map();
+      const tasks=disclosure('查看全部任务与最近一次记录',list);
+      tasks.open=!summary.periods?.length;
+      const showTask=id=>{
+        tasks.open=true;
+        const target=details.get(id)??tasks;
+        target.open=true;
+        target.querySelector('summary').focus({preventScroll:true});
+        target.scrollIntoView({block:'start'});
+      };
+      for(const task of summary.tasks){
+        const state=task.completed?'任务已完成':!task.available?'暂不可练习':task.latest?'任务尚未完成':'尚未开始';
+        const card=disclosure(el('span',{class:'family-task-label'},el('strong',{},task.title),el('span',{class:'badge'},state)),
         p(`${task.className}${task.dueAt?' · 截止 '+dateText(task.dueAt):''}`),!task.available?p('这项任务暂时不能练习，之前的记录仍可查看。'):null,
         task.learningGoal?p(`练习目标：${task.learningGoal}`):null,
         task.progress?p(`已完成 ${task.progress.completedActivities} / ${task.progress.totalActivities} 个完整情境`):null,
         ...(task.progress?.activities??[]).map(a=>p(`${a.title}：${a.completed?'已完成':'未完成'}${a.latest?.mode==='text'?' · 文字练习':a.latest?.mode==='mixed'?' · 语音和文字练习':''}`)),
         task.availability?.reason?p(task.availability.reason,'step-note'):null,
         task.notice?p(task.notice.message,'form-note'):null,
-        task.latest?p(`最近一次${task.latest.kind==='sentence'?'单句练习':'任务练习'}：${{completed:'已完成',active:'进行中',starting:'准备中',stopped:'已结束',failed:'未开始'}[task.latest.status]??'已结束'} · ${dateText(task.latest.at)}`):p('暂时没有可查看的练习记录。'),
+        task.latest?p(`最近一次${practiceKinds[task.latest.kind]??'练习'} · ${{completed:'已完成',active:'进行中',starting:'准备中',stopped:'已结束',failed:'未开始'}[task.latest.status]??'已结束'} · ${dateText(task.latest.at)}`):p('暂时没有可查看的练习记录。'),
         task.latest?p(`开口 ${task.latest.spoken} 次 · 打字 ${task.latest.written} 次 · 使用提示 ${task.latest.help} 次 · 跳过 ${task.latest.skipped} 次`):null,
-        task.latest?p(task.latest.spoken>0?'可以请孩子用英语说说这次练过的一句话。':task.latest.written>0?'这次孩子用打字练习，还没有开口。可以和老师一起选一句，再试着说出来。':'可以和孩子一起看看老师安排的任务。','family-next-step'):null));
+        task.latest?p(task.latest.spoken>0?'可以请孩子用英语说说这次练过的一句话。':task.latest.written>0?'这次孩子用打字练习，还没有开口。可以和老师一起选一句，再试着说出来。':'可以和孩子一起看看老师安排的任务。','family-next-step'):null);
+        card.classList.add('family-task');details.set(task.id,card);list.append(card);
+      }
       if(summary.periods?.length){
         const period=field('查看时间','familyPeriod',{choices:summary.periods.map(x=>[String(x.days),`最近 ${x.days} 天`])}),report=el('div',{class:'family-period-report','aria-live':'polite'});
         period.hidden=true;
@@ -134,27 +161,49 @@ export function createFamilyViews(ui) {
           for(const node of periodButtons)node.setAttribute('aria-pressed',String(node.dataset.days===String(selected.days)));
           const shortDate=value=>Number.isFinite(Date.parse(value))?new Date(value).toLocaleDateString('zh-CN',{month:'long',day:'numeric'}):dateText(value);
           report.replaceChildren(p(`${shortDate(selected.from)} — ${shortDate(selected.to)} · 按期间开始的练习整理`,'form-note family-period-caption'));
-          if(!selected.sessions||!selected.tasks.length){report.append(empty('这段时间还没有练习记录','可以一起看看老师布置的情境，选一个方便的时间开始。'));return;}
+          if(!selected.sessions||!selected.tasks.length){
+            const next=summary.tasks.find(task=>task.available&&!task.completed);
+            report.append(empty('这段时间还没有练习记录',next?'可以一起看看老师布置的情境，选一个方便的时间开始。':'切换时间范围，或稍后再来查看。'));
+            if(next)report.append(button(`查看待练任务 · ${next.title}`,()=>showTask(next.id),'secondary'));
+            return;
+          }
+          const milestones=selected.tasks.map(item=>({item,completed:completedInPeriod(selected,taskById.get(item.taskId))}));
+          const completed=milestones.reduce((n,m)=>n+m.completed.length,0);
+          const independent=selected.tasks.reduce((n,item)=>n+(item.goalResults?.independent??0),0);
+          if(completed||independent)report.append(el('div',{class:'family-milestones'},
+            completed?p(`本期完成 ${completed} 个完整情境`):null,independent?p(`整课中独立开口完成 ${independent} 个目标`):null));
           const totals=selected.tasks.reduce((sum,item)=>({spoken:sum.spoken+item.spoken,written:sum.written+item.written,help:sum.help+item.help}),{spoken:0,written:0,help:0});
           report.append(el('section',{class:'family-period-totals','aria-label':'期间练习次数'},p(`这段时间共练习 ${selected.sessions} 次`,'form-note'),el('dl',{class:'family-activity-counts'},...[[totals.spoken,'语音表达'],[totals.written,'文字表达'],[totals.help,'使用提示']].map(([value,label])=>el('div',{},el('dt',{},label),el('dd',{},String(value),el('span',{},'次')))))));
-          for(const item of selected.tasks)report.append(el('article',{class:'family-learning-topic'},el('h3',{},item.title),
-            item.goalResults&&Object.entries(item.goalResults).some(([k,n])=>k!=='legacy'&&n>0)?p(goalResultSummary(item.goalResults)):null,
-            item.completedGoals.length?p(`${item.spoken===0&&item.written>0?'文字练习中达成':'练习记录中达成'}：${item.completedGoals.slice(0,3).join('、')}`):p('这段时间还没有记录到已达成的沟通目标。'),
+          const focus=selected.tasks.find(x=>x.pendingGoals.length)||selected.tasks.find(x=>x.spoken===0&&x.written>0)||selected.tasks.find(x=>x.improvedGoals?.length)||selected.tasks.find(x=>x.help>0)||selected.tasks.find(x=>x.spoken>0)||selected.tasks[0];
+          const advice=focus.pendingGoals.length?`请孩子围绕「${focus.pendingGoals[0]}」试着说一句，先听孩子说完，再一起想想还可以怎么说。`:
+            focus.spoken===0&&focus.written>0?'请孩子选一句写过的话，试着说出来。':
+            focus.improvedGoals?.length?`孩子在复练时已经能独立说出「${focus.improvedGoals[0]}」。可以换个场景，请孩子再试一次。`:
+            focus.help>0?'选一句用过提示的话，试着独立说一遍。':
+            focus.spoken>0?'请孩子用英语再说一句练过的话，听听孩子想表达什么。':'先一起看看老师安排的任务，选一句想练的话。';
+          report.append(el('aside',{class:'family-next-step'},p('在家可以这样陪练','eyebrow'),el('h3',{},focus.title),p(advice)));
+          for(const {item,completed} of milestones)report.append(el('article',{class:'family-learning-topic'},el('h3',{},item.title),
+            completed.length?p(`本期完成 · ${completed.map(a=>a.title).join('、')}`,'family-achievement'):null,
+            item.improvedGoals?.length?p(`整课时在引导下完成，复练时独立说出 · ${item.improvedGoals.join('、')}`,'family-achievement'):null,
+            item.completedGoals.length?p(`${item.spoken===0&&item.written>0?'文字练习中达成':'练习记录中达成'}：${item.completedGoals.slice(0,3).join('、')}`):null,
             item.completedGoals.length>3?disclosure(`查看全部 ${item.completedGoals.length} 个已达成目标`,el('ul',{},...item.completedGoals.map(goal=>el('li',{},goal)))):null,
             item.pendingGoals.length?p(`还可以练：${item.pendingGoals.slice(0,3).join('、')}`):null,
-            disclosure('查看这项任务的练习次数',p(`语音表达 ${item.spoken} 次 · 文字表达 ${item.written} 次 · 使用提示 ${item.help} 次`))));
-          const focus=selected.tasks.find(x=>x.pendingGoals.length)||selected.tasks.find(x=>x.help>0)||selected.tasks[0];
-          report.insertBefore(el('aside',{class:'family-next-step'},p('陪练小建议','eyebrow'),el('h3',{},'在家可以这样陪练'),p(focus.pendingGoals.length?`围绕「${focus.pendingGoals[0]}」，请孩子试着说一句；遇到困难可以一起向老师确认。`:focus.spoken===0&&focus.written>0?`请孩子从「${focus.title}」选一句写过的话，试着说出来。`:focus.help>0?`请孩子从「${focus.title}」选一句用过提示的话，试着独立说一遍。`:`请孩子用英语说说「${focus.title}」里的一句话。`)),report.children[1]??null);
-          report.append(p('目标情况取各情境在所选时间内最近一次整课练习；次数不代表语言能力，不同角色的目标可能不同。','form-note'));
+            disclosure('查看这项任务的练习次数',p(`语音表达 ${item.spoken} 次 · 文字表达 ${item.written} 次 · 使用提示 ${item.help} 次`),
+              item.goalResults&&Object.entries(item.goalResults).some(([k,n])=>k!=='legacy'&&n>0)?p(goalResultSummary(item.goalResults)):null),
+            details.has(item.taskId)?button('查看任务进度',()=>showTask(item.taskId),'secondary small'):null));
+          report.append(p('情境按保留记录中的首次完成时间统计。目标取各情境本期最近一次整课记录。复练进步单独展示，不改写整课结果。','form-note'));
         };
         period.querySelector('select').addEventListener('change',draw);draw();const overview=section('这段时间练了什么',period,periodControl,report);overview.classList.add('family-period-section');main.append(overview);
       }
-      if(!summary.tasks.length)list.append(empty('老师还没有布置任务','老师布置后，可在这里查看完成情况。'));main.append(disclosure('查看全部任务与最近一次记录',list));
+      if(!summary.tasks.length)list.append(empty('老师还没有布置任务','老师布置后，可在这里查看完成情况。'));
+      tasks.classList.add('family-task-list');
+      main.append(tasks);
+      if(recordingPanel)main.append(recordingPanel);
       main.append(section('让孩子开始练习',p('先退出你的账号，再让孩子用自己的学生账号登录。进入后请确认姓名和机构。'),button('退出，让孩子登录',async()=>{
         if(!await confirmAction(`把设备交给 ${link.studentName}？`,'将退出当前账号；孩子须使用自己的账号登录。返回家长视图也需要重新登录。','退出并交接'))return;
         await api(`${base}/handoff`,{method:'POST',body:{confirmed:true}});replaceWorkspace('/login?reason=handoff');
       },'secondary')));
     }else if(!link.available)main.append(p('机构或学生身份暂不可用，学习内容已隐藏。仍可停止已有录音授权或解除关联。','step-note'));
+    else if(recordingPanel)main.append(recordingPanel);
     if(link.scopes.includes('recording_authorization')) {
       const {notice:policy,authorization}=await api(`${base}/authorization`),panel=section('录音授权',p(consentNames[authorization.status]??'请核对授权状态'),authorization.expiresAt?p(`有效期至 ${dateText(authorization.expiresAt)}`):null);
       panel.append(p(`用途：${policy.purpose}`),p(policy.processing),p(policy.storage),p(policy.withdrawal));

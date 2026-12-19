@@ -1,11 +1,54 @@
 import { fault } from './errors.mjs';
+import {pointEvidenceIssue} from './scene-practice.mjs';
+import {lastLearnerExpression, negatesAction} from './learner-expression.mjs';
 
 // These labels describe the whole utterance, not per-goal completion. Help,
 // stop and safety remain separate control actions and cannot complete goals.
 export const oralContentIntents = Object.freeze(['answer', 'question', 'uncertain', 'out_of_scope']);
 
-const evidenceWords = text => String(text).replaceAll('’', "'").toLowerCase().match(/[a-z]+(?:'[a-z]+)?/g) ?? [];
+const evidenceToken = /[a-z0-9]+(?:'[a-z]+)?/giu;
+const evidenceWords = text => String(text).replaceAll('’', "'").toLowerCase().match(evidenceToken) ?? [];
 const normalizedEvidence = text => evidenceWords(text).join(' ');
+
+function narrativeRequest(clause, context, concepts) {
+  if (!/^(?:(?:my|our|your|the)\s+)?(?:[a-z']+\s+){1,3}(?:invites|invited|brings|brought|asks|asked|is|are|was|were|has|had)\b/iu.test(normalizedEvidence(clause))) return false;
+  if (!context.sceneMode) return true;
+  // A confirmation can precede a separate direct request. Require an
+  // actual target in that request, never a quoted report or unrelated plea.
+  const direct = /(?:[.!?;]\s*|\byou\s+)please\s+([^.!?;]+)/iu.exec(clause);
+  if (!direct || /\b(?:said|say|says|asked|asks|told|tells|saying|asking)\b/iu.test(clause.slice(0,direct.index))) return true;
+  const request = ' ' + normalizedEvidence(direct[1]) + ' ';
+  return !concepts.some(p=>p.terms.some(term=>request.includes(' ' + normalizedEvidence(term) + ' ')));
+}
+
+// An unrelated clause can make the transcript look new while the actual
+// quote (or its missing-point citation) only echoes the previous exchange.
+function hasFollowUpEvidence(pending, text, evidence) {
+  const core = line => line.replace(/^(?:(?:yes|yeah|yep|ok|okay|sure) )+/u, '')
+    .replace(/(?: (?:yes|yeah|yep|ok|okay|sure|right))+$/u, '');
+  const contains = (line, span) => (' ' + line + ' ').includes(' ' + span + ' ');
+  const previous = core(normalizedEvidence(pending.previousText));
+  const question = normalizedEvidence(pending.question ?? '');
+  const answer = normalizedEvidence(text);
+  const repeatsQuestion = question && contains(answer,question);
+  const isEcho = line => {
+    const span = core(line);
+    if (span === previous || span === question
+      || !span.replace(/\b(?:yes|yeah|yep|no|nope|ok|okay|sure|right|i see)\b/gu, '').trim()) return true;
+    // A clipped phrase from the first answer is still old evidence. Allow
+    // short answers and "I like it here" after "How do you like it here?"
+    // unless the learner actually repeated the partner's full question.
+    return span.split(' ').length >= 3 && (contains(previous,span) || repeatsQuestion && contains(question,span));
+  };
+  const quote = normalizedEvidence(evidence.evidenceText);
+  if (isEcho(answer) || isEcho(quote)) return false;
+  const citations = Array.isArray(evidence.conceptEvidence)
+    ? evidence.conceptEvidence.filter(item => item?.conceptId === pending.missingPointId) : [];
+  return !citations.length || citations.some(item => {
+    const span = normalizedEvidence(item.evidenceText ?? '');
+    return !isEcho(span) && contains(quote,span);
+  });
+}
 
 // Question and request overlap for partner-directed elicitation ("May I…?",
 // "Please tell me…"). In scenes, full meaning and role checks must also pass;
@@ -33,13 +76,13 @@ export function suppressUnavailableClarification(result, context) {
 }
 
 export function verifyOralEvidence(result, { text, context }) {
-  const latest = String(text).split(/\b(?:i mean|actually)\b/iu).at(-1);
-  const tokens = [...latest.replaceAll('’', "'").matchAll(/[a-z]+(?:'[a-z]+)?/gi)];
+  const latest = lastLearnerExpression(text);
+  const tokens = [...latest.replaceAll('’', "'").matchAll(evidenceToken)];
   const normalized = tokens.map(token => token[0].toLowerCase());
   const rejectedEvidence = [...(result.rejectedEvidence ?? [])];
   const goalEvidence = (result.goalEvidence ?? []).filter(evidence => {
     const goal = context.goals.find(item => item.id === evidence.goalId);
-    const reject = reason => { rejectedEvidence.push({ goalId: evidence.goalId, reason }); return false; };
+    const reject = (reason, detail) => { rejectedEvidence.push({ goalId: evidence.goalId, reason, ...detail }); return false; };
     const quote = typeof evidence.evidenceText === 'string' ? evidence.evidenceText.trim() : '';
     const quotedWords = evidenceWords(quote);
     let offset = -1;
@@ -56,18 +99,33 @@ export function verifyOralEvidence(result, { text, context }) {
     const clause = prefix.split(/[.!?;\n]/u).at(-1) + latest.slice(start, end) + suffix.split(/[.!?;\n]/u)[0];
     const check = goal.completionCheck;
     if(context.sceneMode&&(evidence.meaningComplete!==true||evidence.rolesConsistent!==true))return reject('unconfirmed_meaning');
+    const pending = result.usesFollowUp && context.followUp;
+    if (result.usesFollowUp) {
+      const points = goal.requiredPoints ?? check?.concepts;
+      if (!context.sceneMode || pending?.goalId !== goal.id || context.taskId !== goal.id
+        || !pending.previousText || (points ? !points.some(p => p.id === pending.missingPointId) : pending.missingPointId !== 'meaning')
+        || !hasFollowUpEvidence(pending, text, evidence))
+        return reject('unconfirmed_follow_up');
+    }
+    const needed = points => pending ? points.filter(p => p.id === pending.missingPointId) : points;
+    if (context.sceneMode && goal.requiredPoints) {
+      const issue = pointEvidenceIssue(goal.requiredPoints, evidence, needed(goal.requiredPoints));
+      if (issue) return reject('missing_concept', issue);
+    }
     if (check && !matchesSpeechAct(check.speechAct, evidence.speechAct, context)) return reject('speech_act');
-    if (check && /\b(?:no|not|never|cannot|\w+n't)\b/iu.test(clause)) return reject('negated');
+    if (check && negatesAction(clause, context.sceneMode && check.speechAct === 'proposal', check.concepts)) return reject('negated');
     const continuation = context.pendingGoalId === goal.id && (goal.clarification?.continuationRules ?? [])
       .some(rule => rule.exact && normalizedEvidence(latest) === normalizedEvidence(rule.exact));
     if (check && !continuation) {
-      const padded = ` ${normalizedEvidence(quote)} `;
-      if (check.concepts.some(concept => !concept.terms.some(term => padded.includes(` ${normalizedEvidence(term)} `))
-        && !(context.sceneMode&&Array.isArray(evidence.conceptEvidence)&&evidence.conceptEvidence.some(item=>{
-          const quote=typeof item?.evidenceText==='string'?normalizedEvidence(item.evidenceText):'';
-          return item?.conceptId===concept.id&&quote&&padded.includes(` ${quote} `);
-        })))) return reject('missing_concept');
-      if (check.speechAct === 'request' && /^(?:(?:my|our|your|the)\s+)?(?:[a-z']+\s+){1,3}(?:invites|invited|brings|brought|asks|asked|is|are|was|were|has|had)\b/iu.test(normalizedEvidence(clause))) return reject('narrative_request');
+      if (context.sceneMode) {
+        const issue = pointEvidenceIssue(check.concepts, evidence, needed(check.concepts));
+        if (issue) return reject('missing_concept', issue);
+      } else {
+        const padded = ` ${normalizedEvidence(quote)} `;
+        if (check.concepts.some(concept => !concept.terms.some(term => padded.includes(` ${normalizedEvidence(term)} `))))
+          return reject('missing_concept');
+      }
+      if (check.speechAct === 'request' && narrativeRequest(clause,context,check.concepts)) return reject('narrative_request');
     }
     return true;
   });

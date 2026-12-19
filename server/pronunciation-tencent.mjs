@@ -67,19 +67,29 @@ export function assertTencentConfig(config) {
   }
 }
 
-export function normalizeTencentReference(value) {
-  if (typeof value !== 'string' || value.length > 1000) throw new Error('请核对参考文本：仅支持 1～30 个英文单词。');
+export function inspectTencentReference(value) {
+  if (typeof value !== 'string' || value.length > 1000) return {issue:'length'};
   const text = value.replace(/[’‘]/gu, "'").replace(/[“”]/gu, '"').trim().replace(/\s+/gu, ' ');
   const words = text.match(/[A-Za-z]+(?:['-][A-Za-z]+)*/gu) ?? [];
-  if (!/^[A-Za-z .,!?;:'"()-]+$/u.test(text) || words.length < 1 || words.length > 30) throw new Error('请核对参考文本：仅支持 1～30 个英文单词，不支持评测指令或音素标注。');
+  if (words.length > 30) return {issue:'long',count:words.length};
+  if (/\d/u.test(text)) return {issue:'digits'};
+  if (!/^[A-Za-z .,!?;:'"()-]+$/u.test(text) || !words.length) return {issue:'characters'};
+  return {text};
+}
+
+export function normalizeTencentReference(value) {
+  const {text,issue}=inspectTencentReference(value);
+  if (issue==='length') throw new Error('请核对参考文本：仅支持 1～30 个英文单词。');
+  if (issue) throw new Error('请核对参考文本：仅支持 1～30 个英文单词，不支持评测指令或音素标注。');
   return text;
 }
 
-export function tencentSignedUrl(config, { timestamp = Math.floor(Date.now() / 1000), nonce = randomInt(1, 1000000000), voiceId = randomUUID(), referenceText } = {}) {
+export function tencentSignedUrl(config, { timestamp = Math.floor(Date.now() / 1000), nonce = randomInt(1, 1000000000), voiceId = randomUUID(), referenceText, recorded = false } = {}) {
   assertTencentConfig(config);
+  if (typeof recorded !== 'boolean' || (recorded && referenceText === undefined)) throw new Error('录音评测需要句子参考文本。');
   const reference = referenceText === undefined ? '' : normalizeTencentReference(referenceText);
   const parameters = {
-    eval_mode: referenceText === undefined ? 3 : 1, expired: timestamp + 300, keyword: '', nonce, rec_mode: 0, ref_text: reference,
+    eval_mode: referenceText === undefined ? 3 : 1, expired: timestamp + 300, keyword: '', nonce, rec_mode: recorded ? 1 : 0, ref_text: reference,
     score_coeff: config.scoreCoeff.toFixed(6), secretid: config.secretId, sentence_info_enabled: 0,
     server_engine_type: '16k_en', text_mode: 0, timestamp, voice_format: 0, voice_id: voiceId,
   };
@@ -145,7 +155,7 @@ export async function createTencentAssessor(config, { WebSocketClass = globalThi
   assertTencentConfig(config);
   if (typeof WebSocketClass !== 'function') throw new Error('评测需要支持 WebSocket 的 Node.js 环境。');
   return {
-    async assess(pcm, { durationSeconds, signal, timeoutMs = 60000, referenceText } = {}) {
+    async assess(pcm, { durationSeconds, signal, timeoutMs = 60000, referenceText, recorded = false } = {}) {
       if (!Buffer.isBuffer(pcm) || !pcm.length || pcm.length % 2 || !Number.isFinite(durationSeconds)
         || durationSeconds <= 0 || durationSeconds > 30 || Math.abs(pcm.length / 32000 - durationSeconds) > 0.01
         || !Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 120000) throw new Error('评测音频或时限无效。');
@@ -181,6 +191,14 @@ export async function createTencentAssessor(config, { WebSocketClass = globalThi
           try {
             if (socket.readyState !== 1) return fail('评测连接拥塞或中断，费用状态未知。', null, 'connection-closed');
             if (socket.bufferedAmount > 128000) return fail('评测连接拥塞或中断，费用状态未知。', null, 'backpressure');
+            // Tencent rec_mode=1 accepts exactly one binary message. Send
+            // the end marker in the same turn, even if the full clip is
+            // larger than the live stream's backpressure threshold.
+            if (recorded) {
+              socket.send(pcm);
+              offset = pcm.length;
+              if (settled) return;
+            }
             if (offset === pcm.length) {
               endSent = true;
               socket.send(JSON.stringify({ type: 'end' }));
@@ -212,7 +230,7 @@ export async function createTencentAssessor(config, { WebSocketClass = globalThi
           } catch { fail('评测响应格式无效，费用状态未知。', null, 'invalid-response'); }
         };
         try {
-          socket = new WebSocketClass(tencentSignedUrl(config, { referenceText }));
+          socket = new WebSocketClass(tencentSignedUrl(config, { referenceText, recorded }));
           socket.addEventListener('message', onMessage);
           socket.addEventListener('error', () => fail('评测连接失败，费用状态未知。', null, 'connection-failed'));
           socket.addEventListener('close', () => { if (!settled) fail('评测未返回完整结果，费用状态未知。', null, 'connection-closed'); });

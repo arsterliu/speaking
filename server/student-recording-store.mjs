@@ -1,6 +1,8 @@
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { requireValue } from './errors.mjs';
+import { cosBucket, storageProvider } from './cos-storage.mjs';
+import { isDeepStrictEqual } from 'node:util';
 
 export const maxRecordingDays = 30;
 export const recordingLifecycleRules = Array.from({length:maxRecordingDays}, (_, index) => {
@@ -25,6 +27,30 @@ export function createStudentRecordingStore({env=process.env, directory=resolve(
         try { await unlink(join(directory, recording.id)); }
         catch (error) { if (error.code !== 'ENOENT') throw error; }
       },
+    };
+  }
+  if (storageProvider(env)==='cos') {
+    const storage=cosBucket(env,'RECORDINGS',client);
+    if (!storage) return null;
+    const expected=recordingLifecycleRules.map(rule=>({
+      ID:rule.id,Status:rule.status,Filter:{Prefix:rule.prefix},Expiration:{Days:rule.expiration.days}
+    }));
+    async function checkRules(configure) {
+      await storage.verify();
+      const cos=await storage.getClient();
+      const {Rules}=await cos.getBucketLifecycle({...storage.params});
+      if (Rules.length===expected.length && expected.every(rule=>Rules.some(actual=>
+        isDeepStrictEqual(rule,{...actual,Expiration:{...actual.Expiration,Days:Number(actual.Expiration?.Days)}})))) return;
+      requireValue(configure,'RECORDING_LIFECYCLE_REQUIRED','请先配置录音桶生命周期规则。',503);
+      requireValue(Rules.length===0,'RECORDING_LIFECYCLE_CONFLICT','已有生命周期规则，请核对专用录音桶。',409);
+      await cos.putBucketLifecycle({...storage.params,Rules:structuredClone(expected)});
+    }
+    return {
+      verify:()=>checkRules(false),
+      configureLifecycle:()=>checkRules(true),
+      put:(recording,bytes)=>storage.put(objectKey(recording),bytes,recording.mime_type),
+      read:recording=>storage.read(objectKey(recording)),
+      remove:recording=>storage.remove(objectKey(recording))
     };
   }
   const bucket = env.SPEAKING_RECORDINGS_OSS_BUCKET;

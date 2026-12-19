@@ -2,13 +2,14 @@ import {createDesignHelpers} from './workspace-design.js';
 const presets=[['warm-storybook-v1','温暖儿童绘本'],['clean-cartoon-v1','清爽卡通'],['soft-watercolor-v1','柔和水彩']];
 export const artSettingsSavedMessage=()=> '图片设置已保存；点击生成图片时才会使用，已有图片保留。';
 export function createCurriculumArtFields({el,p,field},value={}, {creating=false}={}){
-  const style=field('统一画风','artStyleId',{choices:value.styles?.map(s=>[s.id,s.name])??presets}),picker=style.querySelector('select');picker.value=value.styleId??presets[0][0];
+  const choices=value.styles?.map(s=>[s.id,s.name])??presets;
+  const style=field('统一画风','artStyleId',{choices}),picker=style.querySelector('select');picker.value=value.styleId??presets[0][0];
   const avatar=field('头像上限（KB）','artAvatarKB',{type:'number',min:5,max:100,value:value.limits?.avatarKB??20});
   const background=field('背景上限（KB）','artBackgroundKB',{type:'number',min:50,max:2048,value:value.limits?.backgroundKB??300});
   const options=el('div',{class:'curriculum-art-options'},style,el('details',{},el('summary',{},'图片大小 · 默认头像 20 KB / 背景 300 KB'),avatar,background));
   const effect=p('图片由你手动生成。保存设置、制作或修改课程不会发起生图；生成候选后仍需确认采用。','form-note art-settings-effect');
   const root=el('fieldset',{class:'curriculum-art-fields'},el('legend',{},'课程图片设置'),options,effect);
-  return{root,read:data=>({styleId:data.artStyleId??picker.value,limits:{avatarKB:Number(data.artAvatarKB??avatar.querySelector('input').value),backgroundKB:Number(data.artBackgroundKB??background.querySelector('input').value)}})};
+  return{root,styleName:id=>choices.find(([key])=>key===id)?.[1]??'已选画风',read:data=>({styleId:data.artStyleId??picker.value,limits:{avatarKB:Number(data.artAvatarKB??avatar.querySelector('input').value),backgroundKB:Number(data.artBackgroundKB??background.querySelector('input').value)}})};
 }
 
 // Open the same whole-course settings without leaving the current lesson/list.

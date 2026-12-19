@@ -5,6 +5,7 @@ import { courseRuntimeHash } from './course-runtime.mjs';
 import { stableJson } from './authoring-contract.mjs';
 import { requireValue } from './errors.mjs';
 import {learningTaskComplete,learningSessionStatus} from './learning-completion.mjs';
+import {sceneRoleChoices,sceneSchema} from './scene-course.mjs';
 
 export const assignmentHash=input=>createHash('sha256').update(stableJson(input)).digest('hex');
 export function selectActivities(snapshot,ids) {
@@ -36,7 +37,10 @@ export async function materializeActivities(tx,p,tenant) {
 }
 export async function readTaskActivities(tx,tenant,task) {
   const rows=(await tx.query(`SELECT a.activity_id AS id,a.version_id AS "versionId",a.title,a.minutes,a.prerequisites,v.definition FROM speaking.learning_task_activities a JOIN speaking.course_versions v ON v.id=a.version_id WHERE a.tenant_id=$1 AND a.task_id=$2 ORDER BY a.position`,[tenant,task])).rows;
-  return rows.map(({definition,...a})=>{const pkg=definition.kind==='oral'?JSON.parse(definition.packageSource):null;return{...a,...(definition.art?{art:definition.art}:{}),...(pkg?.schemaVersion==='oral-scene-package-v1'?{roles:pkg.roles.filter(r=>r.playable).map(r=>({id:r.id,nameZh:r.nameZh,relationshipZh:r.relationshipZh,goals:pkg.turns.filter(t=>t.speakerRoleId===r.id).map(t=>t.goal.labelZh)}))}:{})};});
+  return rows.map(({definition,...a})=>{
+    const pkg=definition.kind==='oral'?JSON.parse(definition.packageSource):null;
+    return {...a,...(definition.art?{art:definition.art}:{}),...(pkg?.schemaVersion===sceneSchema?{roles:sceneRoleChoices(pkg)}:{})};
+  });
 }
 export async function taskNotice(tx,tenant,task) {
   const row=(await tx.query("SELECT created_at FROM speaking.audit_events WHERE tenant_id=$1 AND target_id=$2 AND action='task.deadline_changed' ORDER BY created_at DESC,id DESC LIMIT 1",[tenant,task])).rows[0];

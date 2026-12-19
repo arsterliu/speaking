@@ -86,10 +86,12 @@ export function createWorkspaceHome(database,{now=Date.now}={}) {
         if(due.length)alerts.push({title:'机构服务到期提醒',detail:`${due[0].total} 家机构已到期或将在 7 天内到期。`,href:'/admin',items:due.map(r=>({title:r.name,detail:new Date(r.service_until)<=time?'已到期':'7 天内到期',href:`/admin?tenant=${r.id}`}))});
         const unknown=(await tx.query(`SELECT u.tenant_id,t.name,count(*)::int AS n FROM speaking.provider_usage u JOIN speaking.tenants t ON t.id=u.tenant_id
           WHERE u.status='unknown' AND u.actual_cny IS NULL AND u.created_at>=$1 GROUP BY u.tenant_id,t.name ORDER BY count(*) DESC,u.tenant_id LIMIT 3`,[new Date(now()-7*86400000)])).rows;
-        if(unknown.length)alerts.push({title:'调用结果待核对',detail:'以下机构近 7 天存在结果未知、实扣未核对的调用。',href:`/admin?view=usage&tenant=${unknown[0].tenant_id}`,items:unknown.map(r=>({title:r.name,detail:`${r.n} 次待核对`,href:`/admin?view=usage&tenant=${r.tenant_id}`}))});
+        const reviewLink=id=>`/admin?view=usage&tenant=${id}&scope=unknown#billing`;
+        if(unknown.length)alerts.push({title:'调用结果待核对',detail:'以下机构近 7 天存在结果未知、实扣未核对的调用。',href:reviewLink(unknown[0].tenant_id),items:unknown.map(r=>({title:r.name,detail:`${r.n} 次待核对`,href:reviewLink(r.tenant_id)}))});
         const policy=(await tx.query('SELECT enabled FROM speaking.authoring_policy WHERE id=1')).rows[0];
         if(!policy.enabled)alerts.push({title:'课程制作尚未开放',detail:'准备开始制作时，先设置各环节使用的模型和课程 token 预算，再开放课程制作。',href:'/admin?view=models',items:[]});
-        const bindings=(await tx.query(`SELECT count(*)::int AS n FROM speaking.authoring_bindings b JOIN speaking.authoring_connections c ON c.id=b.connection_id WHERE NOT c.revoked`)).rows[0].n;
+        const bindings=(await tx.query(`SELECT count(*)::int AS n FROM speaking.authoring_bindings b JOIN speaking.authoring_connections c ON c.id=b.connection_id
+          WHERE NOT c.revoked AND b.purpose IN ('understand','generate','review')`)).rows[0].n;
         if(bindings<3)alerts.push({title:'课程制作模型尚未设置完整',detail:`${3-bindings} 个课程制作环节尚未启用模型，请在“模型服务”中添加、测试并启用。`,href:'/admin?view=models',items:[]});
       }
       const low=(await tx.query(`WITH used AS (SELECT period_id,kind,count(*)::int AS n FROM speaking.service_reservations WHERE ($1::boolean OR tenant_id=$2::uuid) GROUP BY period_id,kind)

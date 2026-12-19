@@ -120,7 +120,15 @@ export function createTeachingService(database, { now = Date.now } = {}) {
     listClasses: (actor,tenantId,scope='manage') => transaction(async tx => {
       const ctx=await access(tx,actor,tenantId); if(scope==='manage') manager(ctx); else requireValue(ctx.membership.roles.includes('teacher'),'TEACHING_FORBIDDEN','需要教师身份。',403);
       const result=await tx.query(`SELECT c.* FROM speaking.classes c WHERE c.tenant_id=$1 ${scope==='manage' ? '' : "AND c.status='active' AND EXISTS (SELECT 1 FROM speaking.class_teachers t WHERE t.tenant_id=c.tenant_id AND t.class_id=c.id AND t.membership_id=$2 AND t.status='active')"} ORDER BY c.created_at,c.id`,scope==='manage'?[tenantId]:[tenantId,ctx.membership.id]);
-      const groups=[]; for(const row of result.rows) { const detail=await roster(tx,ctx,row.id,scope); groups.push({ ...courseClass(row),teachers:detail.teachers,studentCount:detail.students.filter(x=>x.eligible).length,authorizedCount:detail.students.filter(x=>x.eligible&&x.authorization.allowed).length }); } return groups;
+      const groups=[];
+      for(const row of result.rows) {
+        const detail=await roster(tx,ctx,row.id,scope);
+        const students=detail.students.filter(x=>x.eligible);
+        groups.push({...courseClass(row),teachers:detail.teachers,studentCount:students.length,
+          authorizedCount:students.filter(x=>x.authorization.allowed).length,
+          ...(scope==='manage'?{unavailableStudentCount:detail.students.length-students.length}:{})});
+      }
+      return groups;
     }),
     getClass: (actor,tenantId,classId,scope='manage') => transaction(async tx => roster(tx,await access(tx,actor,tenantId),id(classId),scope)),
     createClass: (actor,tenantId,input) => transaction(async tx => {

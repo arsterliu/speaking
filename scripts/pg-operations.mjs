@@ -50,12 +50,12 @@ export async function fileChecksum(file) {
   return hash.digest('hex');
 }
 
-export async function backupDatabase(connectionString, file, { run = runTool } = {}) {
+export async function backupDatabase(connectionString, file, { run = runTool, snapshot } = {}) {
   const target = postgresTarget(connectionString), path = resolve(file);
   await mkdir(dirname(path), { recursive: true });
   const handle = await open(path, 'wx', 0o600); await handle.close();
   try {
-    await run('pg_dump', ['--no-password', '--format=custom', '--file', path], { env: target.env });
+    await run('pg_dump', ['--no-password', '--format=custom', ...(snapshot ? ['--snapshot='+snapshot] : []), '--file', path], { env: target.env });
     await run('pg_restore', ['--list', path]);
     return { file: path, sha256: await fileChecksum(path) };
   } catch (error) { await unlink(path).catch(() => {}); throw error; }

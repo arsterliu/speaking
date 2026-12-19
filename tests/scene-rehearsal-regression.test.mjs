@@ -105,6 +105,8 @@ test('情境中未确认目标显示具体下一步，不泄露范本或指责�
   const recovery=recoveryFor({understanding:{intent:'uncertain',meaningUnderstood:true},action:{type:'uncertain'},context:scene().context(scene().initialState())});
   assert.equal(recovery.kind,'goal_unconfirmed');assert.equal(recovery.speaker,'system');
   assert.match(recovery.text,/欢迎客人进入/);assert.doesNotMatch(recovery.text,/I'm listening|Welcome!|答错/);
+  const ending=recoveryFor({action:{type:'uncertain'},context:{sceneMode:true,goals:[{id:'ask',meaningZh:'说出学习困难。'}]}});
+  assert.match(ending.text,/说出学习困难。可以/);
 });
 
 test('共享引擎保留未确认原话和系统指导，不推进；有依据的自然欢迎可以继续',async()=>{

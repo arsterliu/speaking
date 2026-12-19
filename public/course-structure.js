@@ -19,7 +19,13 @@ export function revisionScopeRequest(value='') {
 export function teachingProgress(pkg,view) {
   const roleId=view.learnerRoleId??view.roleCast?.learner?.id;
   if(!pkg?.roles?.some(r=>r.id===roleId&&r.playable))return {};
-  const activities=teachingActivities(pkg,roleId);
+  let activities=teachingActivities(pkg,roleId);
+  if(view.rehearsal?.kind==='goal'){
+    activities=activities.map(a=>({...a,goals:a.goals.filter(g=>g.id===view.rehearsal.goalId)})).filter(a=>a.goals.length);
+    const variant=view.rehearsal.variant;
+    if(variant?.titleZh)activities=activities.map(a=>({...a,title:'换情境练习',context:variant.contextZh,
+      turnIds:[view.rehearsal.goalId],goals:a.goals.map(g=>({...g,title:variant.titleZh}))}));
+  }
   if(!activities.length)return {};
   const completed=new Set(view.completedGoals??(view.completionEvidence??[]).filter(g=>g.completed).map(g=>g.id));
   const skipped=new Set(view.skipped??[]);

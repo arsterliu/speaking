@@ -14,6 +14,10 @@ test('制作进度展示真实步骤、等待与历史，断线保留最后状�
  view.disconnected();assert.match(view.root.textContent,/最近确认的进度/);assert.match(view.root.textContent,/已等待 2 分 0 秒/);
  view.update({...job,stage:'review',progress:{...job.progress,automaticRevision:true,activityCount:2}});assert.match(view.root.textContent,/根据检查结果完善/);assert.match(view.root.textContent,/已保存 2 个完整情境/);
  assert.equal(walkView(view.root).filter(n=>n.tagName==='FORM').length,0);
+ view.update({...job,status:'failed',progress:{activityCount:2}});
+ assert.doesNotMatch(view.root.textContent,/正在准备制作|进度自动更新|正在继续检查|进行中/);
+ assert.match(view.root.textContent,/已暂停/);
+ assert.equal(view.root.querySelector('.authoring-events').hidden,true);
 });
 
 test('刷新制作记录只读取真实阶段与调用时刻，自动修正仍显示当前步骤且不泄露模型信息',async t=>{

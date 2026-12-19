@@ -1,6 +1,28 @@
 // Evidence checks establish that a critique refers to the current candidate.
 // They do not prove a pedagogical judgement true.
 import {courseDialogueIssues} from './course-dialogue-checks.mjs';
+import {practicePointCovered} from './scene-practice.mjs';
+
+// A confirmed quote can still be the only way the authored example covers
+// its point. Surface the constraint to the next writer, keeping the finding.
+export function practiceCoverageAtRisk(proposal, findings) {
+  const risks=new Map();
+  for(const finding of findings){
+    const match=/^(activities\.(\d+)\.package\.turns\.(\d+)\.goal\.practice\.points\.(\d+))\.terms\.(\d+)$/u.exec(finding.path);
+    if(!match||finding.severity!=='blocking')continue;
+    const [,path,activity,turnIndex,pointIndex,termIndex]=match;
+    const turns=proposal?.activities?.[activity]?.package?.turns;
+    const turn=turns?.[turnIndex],point=turn?.goal?.practice?.points?.[pointIndex];
+    if(!point?.terms?.[termIndex]?.includes(finding.quote)||!practicePointCovered(turn.text,point))continue;
+    const terms=point.terms.filter((term,i)=>!findings.some(f=>f.severity==='blocking'
+      &&f.path===path+'.terms.'+i&&term.includes(f.quote)));
+    if(!practicePointCovered(turn.text,{terms})){
+      risks.set(path,{path,turnId:turn.id,pointId:point.id,previousTurnId:turns[turnIndex-1]?.id});
+    }
+  }
+  return [...risks.values()];
+}
+
 export function assessReview(review, proposal) {
   const result=assessEvidence(review,proposal),detected=courseDialogueIssues(proposal);
   if(!detected.length)return result;

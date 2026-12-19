@@ -7,6 +7,8 @@ import {createOralCourse} from '../server/oral-course.mjs';
 import {visitingScene} from '../fixtures/scene-authoring-example.mjs';
 import {syntheticAudio} from './helpers/feedback.mjs';
 import {recoveryFor} from '../server/conversation-recovery.mjs';
+import {practiceSessionView} from '../server/practice-session-view.mjs';
+import {practicedGoalIds} from '../server/goal-practice.mjs';
 import {accountFixture} from './helpers/accounts.mjs';
 import {publicationFixture} from './helpers/publication-fixture.mjs';
 import {previewRuntimeOptions} from './helpers/preview-runtime.mjs';
@@ -58,6 +60,9 @@ test('客人连续三次被转写为中文时明确解释，保持原文和目�
     transcript=text;view=await engine.submit('owner',view.id,{revision:view.revision,requestId:crypto.randomUUID(),audio:syntheticAudio});
     assert.equal(view.step,first.id);assert.equal(view.response.recovery.kind,'recognition_language');assert.equal(view.response.speaker,'system');assert.match(view.response.text,/识别为中文/);assert.doesNotMatch(view.response.text,/listening/iu);assert.equal(view.response.audioUrl,null);
     assert.equal(view.attempts.at(-1).transcript,text);assert.equal(view.attempts.at(-1).informationComplete,false);assert.ok(store.get(view.id).attempts.at(-1).understanding.rejectedEvidence.some(e=>e.reason==='ungrounded'));assert.equal(view.completedGoals.length,0);
+    assert.equal(view.attempts.at(-1).technicalError,'ASR_LANGUAGE_UNCONFIRMED');
+    assert.equal(practiceSessionView(view,{},scene).outcome.spoken,0);
+    assert.equal(practicedGoalIds(store.get(view.id)).size,0);
   }
   assert.equal(recognitionContext.practiceLanguage,'English');assert.ok(recognitionContext.namedEntities.length>0);assert.equal(recoveryCalls,0);
   for(const kind of ['instruction','keyword','starter','example']){

@@ -60,7 +60,9 @@ npm run db:bootstrap -- platform_admin
 npm start
 ```
 
-当前版本须显式执行到迁移 032，不修改已执行的迁移。032 新增作业录音留存设置和元数据。升级前停止应用并备份。`ops:check` 为只读检查，不输出连接地址、密钥或录音；检查缺少必要配置时非零退出，`classroomApproved` 始终为 `false`，工具不会自动批准课堂试用。`NODE_ENV=production` 要求 HTTPS、认证密钥、数据库与期限，数据库或迁移不可用时启动失败。开发模式仍允许只显示“登录尚未启用”。2026-10-13 主应用 `speaking_local` 已先备份再升级 007；独立成人录音验收库未改动，重新运行新版验收服务前须单独备份并升级，不能重置原预算或样本次数。详见 [家庭学习运行记录](GUARDIAN_LINKS.md)。
+当前版本须显式执行到迁移 035，不修改已执行的迁移。032 新增作业录音留存设置和元数据。033 新增定向复练表与索引，引用原作业、接收人、活动版本和练习记录，不复制学生原话或录音。034 增加课程包来源、导入映射和旧配图归档标记。035 增加课程资源索引。包含配图或外部对象时按[成套备份与隔离恢复手册](COURSE_STORAGE_OPERATIONS.md)操作。升级前停止应用并备份。
+
+`ops:check` 为只读检查，不输出连接地址、密钥或录音。缺少必要配置时非零退出，`classroomApproved` 始终为 `false`，工具不会自动批准课堂试用。`NODE_ENV=production` 要求 HTTPS、认证密钥、数据库与期限，数据库或迁移不可用时启动失败。开发模式仍允许只显示“登录尚未启用”。2026-10-13 主应用 `speaking_local` 已先备份再升级 007。独立成人录音验收库未改动，重新运行新版验收服务前须单独备份并升级，不能重置原预算或样本次数。详见 [家庭学习运行记录](GUARDIAN_LINKS.md)。
 
 - `/health/live`：进程可响应，不能证明数据库可用。
 - `/health/ready`：账号已配置且当前数据库连接与迁移版本正常；故障返回 503。匿名只返回布尔值，不披露机构或供应商信息，也不证明语音质量、账单和课堂授权。
@@ -72,13 +74,15 @@ npm start
 
 ## 作业录音部署
 
-先应用迁移 032。开发环境把作业原声存到项目的 `data/student-recordings/`，元数据进入 PostgreSQL。生产环境使用专用私有阿里云 OSS 桶。留空全部桶配置时，作业录音留存不可用，实时转写和评测仍可使用。在生产环境设置 `SPEAKING_RECORDINGS_OSS_BUCKET`、`SPEAKING_RECORDINGS_OSS_REGION`（默认 `oss-cn-guangzhou`）、`SPEAKING_RECORDINGS_OSS_ACCESS_KEY_ID` 和 `SPEAKING_RECORDINGS_OSS_ACCESS_KEY_SECRET`。
+先应用迁移 032。开发环境把作业原声存到项目的 `data/student-recordings/`，元数据进入 PostgreSQL。广州部署使用[腾讯云 COS 专用私有桶](COURSE_STORAGE_OPERATIONS.md#广州-cos-配置)。留空录音桶名和凭据时，作业录音留存不可用，实时转写和评测仍可使用。
+
+已有阿里云 OSS 环境继续设置 `SPEAKING_RECORDINGS_OSS_BUCKET`、`SPEAKING_RECORDINGS_OSS_REGION`（默认 `oss-cn-guangzhou`）、`SPEAKING_RECORDINGS_OSS_ACCESS_KEY_ID` 和 `SPEAKING_RECORDINGS_OSS_ACCESS_KEY_SECRET`。
 
 专用桶设为私有、开启阻止公共访问，创建时保持版本控制关闭。部署时以限于该桶且具备 `oss:PutBucketLifecycle` 权限的 RAM 身份执行 `npm run recordings:configure-oss`。命令在没有生命周期规则时按期限前缀建立规则，发现不匹配的已有规则会停止。应用启动会核对桶 ACL、版本控制和生命周期规则。应用运行凭据在该桶使用 `oss:GetBucketAcl`、`oss:GetBucketVersioning`、`oss:GetBucketLifecycle`，并在 `student-recordings/*` 前缀使用 `oss:PutObject`、`oss:GetObject` 和 `oss:DeleteObject`。
 
 腾讯云广州服务器通过公网 HTTPS 访问广州 OSS，默认使用 `oss-cn-guangzhou.aliyuncs.com`。播放经应用鉴权转发，OSS 向应用服务器回传录音会产生公网下行流量。[阿里云地域和访问端点](https://help.aliyun.com/zh/oss/user-guide/regions-and-endpoints) · [OSS 流量费用](https://help.aliyun.com/zh/oss/traffic-fees)
 
-平台后台的「录音留存」可设置 1～30 天，默认 14 天。新作业勾选「留存作业录音供课后回听」后，使用新版语音授权的学生每次练习会保留最近一段成功提交的语音作答。已有录音按提交时的期限到期。应用每分钟检查过期、撤回和清除的记录，失败约两分钟后重试。OSS 对相应前缀在上传期限加两天后异步清理。学习记录备份只含录音元数据，录音专用桶随业务期限清理。
+平台后台的「录音留存」可设置 1～30 天，默认 14 天。新作业勾选「留存作业录音供课后回听」后，使用新版语音授权的学生每次练习会保留最近一段成功提交的语音作答。已有录音按提交时的期限到期。应用每分钟检查过期、撤回和清除的记录，失败约两分钟后重试。对象存储对相应前缀在上传期限加两天后异步清理。学习记录备份只含录音元数据，录音专用桶随业务期限清理。
 
 ## Windows 电脑录音验证
 

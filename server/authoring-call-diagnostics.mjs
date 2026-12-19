@@ -28,7 +28,11 @@ export function callDiagnostic(error){
   }
   const httpStatus=Number.isInteger(error?.providerHttpStatus)&&error.providerHttpStatus>=100&&error.providerHttpStatus<=599?error.providerHttpStatus:null;
   if(httpStatus===401||httpStatus===403)kind='auth';else if(httpStatus===404)kind='missing';else if(httpStatus===429||httpStatus===402)kind='limit';
-  const [reason,nextStep]=reasons[kind],field=paths.has(error?.validationPath)||/^proposal(?:\.package\.(?:structure|sources|facts|tasks|identifiers|goals|feedback|platform))?$/u.test(error?.validationPath??'')?error.validationPath:null;
+  const [reason,nextStep]=reasons[kind];
+  const path=error?.validationPath;
+  const field=typeof path==='string'&&(paths.has(path)
+    || /^proposal(?:\.package\.(?:structure|sources|facts|tasks|identifiers|goals|feedback|platform))?$/u.test(path)
+    || /^review\.findings(?:\.(?:[0-9]|1[0-4])(?:\.(?:category|severity|path|quote|problem|impact|suggestion))?)?$/u.test(path))?path:null;
   const ref=error?.pageReferenceIssue;
   const pageReference=ref&&['type','empty','duplicate','count','outside'].includes(ref.issue)&&[ref.allowed,ref.received].every(v=>Array.isArray(v)&&v.length<=500&&v.every(Number.isSafeInteger))?{issue:ref.issue,allowed:ref.allowed,received:ref.received}:null;
   return{kind,reason,nextStep,...(httpStatus?{httpStatus}:{}),...(field?{field}:{}),...(pageReference?{pageReference}:{})};

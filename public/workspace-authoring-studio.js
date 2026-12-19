@@ -7,6 +7,8 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
   function mount(root,{key,title,subtitle,activities=[],cards=[],assistant=[],records=[],information=[],checks=[],help=[],voiceSettings,headerActions=[],reviewControls,workflow,context,summary,revisionForm,stateVersion,backHref,sourceURL,preview,review,art,artStep,previewStep,onStage,artReady=false,workflowStage=1,onActivity,revisionIndex}) {
     closeNavigation();
     const original=[...root.children];
+    const progressOnly=cards.length===1&&cards[0].classList.contains('authoring-progress');
+    root.classList.toggle('studio-progress-only',progressOnly);
     const query=new URLSearchParams(workspacePage().query),detail=['checks','production'].includes(query.get('details'))?query.get('details'):null;
     const href=changes=>{const q=new URLSearchParams(workspacePage().query);for(const [name,value]of Object.entries(changes))value==null?q.delete(name):q.set(name,value);return canonicalWorkspaceHref(`${workspacePage().area}?${q}`);};
     let restoring=true;
@@ -39,7 +41,24 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     const informationHost=el('section',{class:'studio-detail-content'},...information);
     if(information.length||context?.curriculumId)headerTools.append(el('a',{class:'button-link secondary studio-information-link',href:courseInfoHref},context?.curriculumId?'课程制作信息':'课时制作明细'));
     headerTools.append(el('a',{class:'button-link secondary studio-help-link',href:helpHref,target:'_blank',rel:'noopener','aria-label':'制作帮助（新页面）'},'制作帮助'));
-    if(headerTools.children.length)header.append(headerTools);
+    // One set of controls for both layouts. Only narrow screens need disclosure buttons.
+    function compactToggle(container,region,id,label){
+      region.id=id;
+      const toggle=button(label,()=>expand(toggle.getAttribute('aria-expanded')!=='true'),'secondary studio-compact-toggle');
+      toggle.setAttribute('aria-controls',id);
+      function expand(open){toggle.setAttribute('aria-expanded',String(open));}
+      expand(false);
+      container.addEventListener('keydown',event=>{
+        if(event.key!=='Escape'||toggle.getAttribute('aria-expanded')!=='true'||!toggle.getClientRects().length||event.target.closest('dialog'))return;
+        event.preventDefault();event.stopPropagation();expand(false);toggle.focus();
+      });
+      container.append(toggle);
+      return {toggle,close:()=>expand(false)};
+    }
+    if(headerTools.children.length){
+      compactToggle(header,headerTools,'studio-tools','课时工具');
+      header.append(headerTools);
+    }
     function updateLinks(){
       const source=href({details:null,returnTo:null});
       headerTools.querySelector('.studio-checks-link')?.setAttribute('href',href({details:'checks'}));
@@ -51,7 +70,12 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     const structure=el('div',{class:'studio-structure'}),material=el('div',{class:'studio-material-list',hidden:''}),canvas=el('div',{class:'studio-canvas'}),editor=el('div',{class:'studio-editor'}),source=el('div',{class:'studio-source',hidden:''}),reviewHost=el('div',{class:'studio-review',hidden:''});
     const artHost=el('div',{class:'studio-art',hidden:''});
     const activityButtons=[],status=p('','form-note');status.setAttribute('role','status');
-    let compose;
+    let compose,outlineMenu;
+    function openRevision(){
+      compose.open=true;
+      compose.scrollIntoView({block:'start'});
+      revisionForm.querySelector('textarea')?.focus({preventScroll:true});
+    }
     const activityNodes=i=>[...cards[i].querySelectorAll('.scene-stage,.course-review-task')];
     function focusActivity(target){
       if(!target)return;
@@ -68,12 +92,19 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
       stageButtons.forEach(b=>{if(b.dataset.scene===String(i)&&b.dataset.activity===String(selected))b.setAttribute('aria-current','location');else b.removeAttribute('aria-current');});
       const toggle=cards[i].querySelector('.studio-reading-toggle');if(toggle)toggle.textContent=selected===null?'按活动查看':'查看本课时全部内容';
       activityButtons.forEach(b=>b.setAttribute('aria-pressed',String(selected===null&&b.dataset.scene===String(i))));
+      if(outlineMenu&&!progressOnly){
+        const selectedItem=stageButtons.find(b=>b.getAttribute('aria-current')==='location');
+        outlineMenu.toggle.textContent='目录与材料 · '+(selectedItem?.textContent??activityButtons[i]?.textContent??'课时内容');
+      }
       saveLocation();
     }
     const stageButtons=[];
     const choose=index=>{selections.set(key,index);artHost.hidden=true;source.hidden=true;reviewHost.hidden=true;editor.hidden=false;cards.forEach((card,i)=>card.hidden=i!==index);activityButtons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));if(cards[index])showActivity(index);status.textContent=revisionIndex?'本次修改内容':activities[index]?`本课情境：${activities[index].title}`:'课程制作中';onActivity?.(activities[index]?.id);};
     activities.forEach((a,i)=>{
-      const control=button(activities.length>1?`情境 ${i+1} · ${a.title}`:'本课时全部内容',()=>{choose(i);setStage(0);showActivity(i,null);},'secondary studio-activity');control.dataset.scene=String(i);activityButtons.push(control);structure.append(control);
+      const control=button(activities.length>1?`情境 ${i+1} · ${a.title}`:'本课时全部内容',()=>{
+        choose(i);setStage(0);showActivity(i,null);
+        if(outlineMenu?.toggle.getAttribute('aria-expanded')==='true'){outlineMenu.close();focusActivity(cards[i]);}
+      },'secondary studio-activity');control.dataset.scene=String(i);activityButtons.push(control);structure.append(control);
       if(!revisionIndex&&activityNodes(i).length){
         const toggle=button('查看本课时全部内容',()=>showActivity(i,activitySelections.get(`${key}:${i}`)===null?(activityNodes(i)[0]?.getAttribute('data-teaching-activity')??0):null),'quiet-button studio-reading-toggle');
         cards[i].querySelector('.member-head')?.after(toggle);
@@ -83,14 +114,14 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
       const contents=teachingActivities(a.package);if(!contents.length)contents.push(...(a.package?.tasks??[]).map((t,n)=>({id:n,title:t.titleZh,legacy:true})));
       for(const [n,s]of contents.entries()){
         const target=()=>s.legacy?activityNodes(i)[n]:[...cards[i].querySelectorAll('.scene-stage')].find(node=>node.getAttribute('data-teaching-activity')===s.id);
-        const item=button(`活动 ${n+1} · ${s.title}`,()=>{choose(i);setStage(0);showActivity(i,s.id);status.textContent=`教学活动 ${n+1} · ${s.title}`;focusActivity(target());},'quiet-button studio-teaching-activity');
+        const item=button(`活动 ${n+1} · ${s.title}`,()=>{choose(i);setStage(0);showActivity(i,s.id);outlineMenu?.close();status.textContent=`教学活动 ${n+1} · ${s.title}`;focusActivity(target());},'quiet-button studio-teaching-activity');
         item.dataset.scene=String(i);item.dataset.activity=String(s.id);
         stageButtons.push(item);list.append(item);
         if(revisionForm){
           const edit=button('修改这个活动',()=>{
             const scope=revisionForm.querySelector('[name=targetActivity]');scope.value=revisionScopeValue(a.id,s.legacy?null:s.id);scope.dispatchEvent(new Event('input',{bubbles:true}));
             const custom=revisionForm.querySelector('input[type="radio"][value="custom"]');if(custom){custom.checked=true;custom.dispatchEvent(new Event('change',{bubbles:true}));custom.dispatchEvent(new Event('input',{bubbles:true}));}
-            if(compose)compose.open=true;revisionForm.scrollIntoView({block:'nearest'});revisionForm.querySelector('textarea')?.focus();
+            openRevision();
           },'secondary small teaching-activity-edit');const heading=target()?.querySelector('h4');if(heading){const row=el('div',{class:'studio-activity-heading'});heading.after(row);row.append(heading,edit);}
         }
       }
@@ -100,7 +131,14 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     else if(!activities.length)structure.append(p('课程准备好后，教学活动会出现在这里。','form-note'));
     const left=el('aside',{class:'studio-left','aria-label':'课程结构与材料'}),outlineTab=button(revisionIndex?'本次改动':'课程结构',()=>switchTab(false),'secondary'),sourceTab=button('材料',()=>switchTab(true),'secondary');
     function switchTab(show,restore=true){artHost.hidden=true;if(!show){source.hidden=true;reviewHost.hidden=true;editor.hidden=false;if(restore)setStage(workflowStage);}structure.hidden=show;material.hidden=!show;outlineTab.setAttribute('aria-pressed',String(!show));sourceTab.setAttribute('aria-pressed',String(show));}
-    left.append(el('div',{class:'studio-tabs'},outlineTab,sourceTab),structure,material);switchTab(false,false);
+    const tabs=el('div',{class:'studio-tabs'},outlineTab,sourceTab);
+    if((activities.length||progressOnly)&&!revisionIndex){
+      const contents=el('div',{class:'studio-outline-contents'},tabs,structure,material);
+      outlineMenu=compactToggle(left,contents,'studio-outline',progressOnly?'进度与材料':'目录与材料');
+      if(progressOnly)outlineTab.textContent='制作进度';
+      left.append(contents);
+    }else left.append(tabs,structure,material);
+    switchTab(false,false);
     let materialLoaded=false;
     if(sourceURL)material.append(button('查看本课引用材料',async()=>{
       artHost.hidden=true;editor.hidden=true;reviewHost.hidden=true;source.hidden=false;
@@ -125,7 +163,22 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     if(revisionForm){
       const storageKey=noteActor?.()?`speaking-authoring-input:${noteActor()}:${workspacePage().area}:${current?.()?.tenant?.id??'platform'}:${key}:${stateVersion??'job'}`:null;
       let saved={};try{if(storageKey)saved=JSON.parse(sessionStorage.getItem(storageKey)??'{}')??{};}catch{}
-      const persist=()=>{if(storageKey)try{const values={};for(const input of revisionForm.querySelectorAll('textarea,input,select'))if(input.name&&(input.type!=='radio'||input.checked))values[input.name]=input.value;sessionStorage.setItem(storageKey,JSON.stringify(values));}catch{}};
+      const saveStatus=el('span',{class:'studio-note-status',role:'status'});
+      function noteStatus(text){if(saveStatus.textContent!==text)saveStatus.textContent=text;}
+      const persist=()=>{
+        try{
+          if(storageKey){
+            const values={};
+            for(const input of revisionForm.querySelectorAll('textarea,input,select')){
+              if(input.name&&(input.type!=='radio'||input.checked))values[input.name]=input.value;
+            }
+            sessionStorage.setItem(storageKey,JSON.stringify(values));
+            noteStatus('已暂存到此标签页，尚未提交');
+            return;
+          }
+        }catch{ /* In-memory notes survive stage switches, but not a reload. */ }
+        noteStatus('无法暂存，离开前请复制修改意见');
+      };
       // actionPanel normally moves the real submit into its dialog footer.
       const launcher=root.querySelector('#authoring-revision-panel');
       const submit=launcher?.querySelector('button[type="submit"]');
@@ -138,17 +191,20 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
           input.addEventListener('input',()=>{if(input.checked)notes.set(cacheKey,input.value);persist();});
         }else{
           if(!notes.has(cacheKey)&&typeof saved[input.name]==='string')notes.set(cacheKey,saved[input.name]);
-          if(notes.has(cacheKey))input.value=notes.get(cacheKey);
+          if(notes.has(cacheKey)){
+            input.value=notes.get(cacheKey);
+            if(input.tagName==='TEXTAREA'&&input.value)noteStatus(saved[input.name]===input.value?'已恢复暂存意见，请核对修改范围':'无法暂存，离开前请复制修改意见');
+          }
           input.addEventListener('input',()=>{notes.set(cacheKey,input.value);persist();});
         }
       }
       [...revisionForm.querySelectorAll('input[type="radio"]')].find(input=>input.checked)?.dispatchEvent(new Event('change',{bubbles:true}));
-      compose=el('details',{class:'disclosure studio-compose'},el('summary',{},'处理意见并修改'),revisionForm);canvas.append(compose);
+      compose=el('details',{class:'disclosure studio-compose'},el('summary',{},'处理意见并修改',saveStatus),revisionForm);canvas.append(compose);
       // Keep the existing focus entry used by simulation and review feedback.
       const focus=button('提出修改意见',()=>{
         const custom=revisionForm.querySelector('input[type="radio"][value="custom"]');
         if(custom){custom.checked=true;custom.dispatchEvent(new Event('change',{bubbles:true}));custom.dispatchEvent(new Event('input',{bubbles:true}));}
-        compose.open=true;revisionForm.scrollIntoView({block:'nearest'});revisionForm.querySelector('textarea')?.focus();
+        openRevision();
       },'secondary');
       const bridge=el('div',{id:'authoring-revision-panel',hidden:''},focus);
       canvas.append(bridge);
@@ -167,9 +223,15 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
     if(!review&&!controls){reviewButton.disabled=true;reviewButton.title='课程工作稿生成后可审核与发布';}
     const toolbar=el('div',{class:'studio-toolbar'},status,el('div',{class:'actions'},...(art?[button('插画与头像',async()=>{editor.hidden=true;source.hidden=true;reviewHost.hidden=true;artHost.hidden=false;await art(artHost);},'secondary')]:[]),reviewButton,...(preview?[button('学生体验',()=>preview(activities[selections.get(key)??0]),'')]:[])));
     let flow;const flowButtons=[];
-    const nextStep=button('下一步：配图与声音',()=>{const target=['pending','approved','published'].includes(workflow?.key)?3:workflowStage===0?1:3;if(target===3){setStage(3);return reviewButton.click();}setStage(target);},'primary');
-    const actionBar=el('div',{class:'studio-actionbar','aria-label':'课时制作操作'},...(revisionForm?[button('修改课时',()=>{compose.open=true;revisionForm.scrollIntoView({block:'nearest'});revisionForm.querySelector('textarea')?.focus();},'secondary')]:[]),nextStep);
+    const nextStep=button('下一步：配图与声音',()=>{
+      const target=['pending','approved','published'].includes(workflow?.key)||workflowStage!==0?3:1;
+      setStage(target);
+      flowButtons[target]?.focus({preventScroll:true});
+      if(target===3)return reviewButton.click();
+    },'primary');
+    const actionBar=el('div',{class:'studio-actionbar','aria-label':'课时制作操作'},...(revisionForm?[button('修改课时',openRevision,'secondary')]:[]),nextStep);
     function setStage(stage){
+      const changing=artStep&&!restoring&&workflowStage!==stage;
       root.dataset.workflowStage=String(stage);
       workflowStage=stage;root.classList.toggle('is-art-step',stage===1);if(artStep)artStep.hidden=stage!==1;
       root.classList.toggle('studio-focus-stage',!!artStep&&stage!==0);left.hidden=!!artStep&&stage!==0;
@@ -181,6 +243,11 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
       if(artStep||previewStep){editor.hidden=stage!==0;source.hidden=true;artHost.hidden=true;reviewHost.hidden=stage!==3;}
       else if(stage!==3&&!reviewHost.hidden){reviewHost.hidden=true;editor.hidden=false;}
       if(!detail)onStage?.(stage);
+      if(changing){
+        // A sticky button can be invoked far down the previous stage.
+        if(compose)compose.open=false;
+        root.scrollIntoView({block:'start'});
+      }
       saveLocation();
       flowButtons.forEach((b,index)=>{b.setAttribute('aria-current',index===stage?'step':'false');b.classList.toggle('is-complete',workflow?.steps?.[index]?.complete===true);b.dataset.complete=String(workflow?.steps?.[index]?.complete===true);});
     }
@@ -199,7 +266,7 @@ export function createAuthoringStudio({el,p,button,api,noteActor,current}) {
       root.classList.add('has-art-flow');setStage(workflowStage);
     }
     const extras=el('details',{class:'disclosure studio-records'},el('summary',{},'版本与操作记录'),el('div',{class:'studio-record-body'},...records.filter(n=>n!==controls)));
-    root.replaceChildren(el('div',{class:'studio-navigation'},breadcrumb,header,flow??toolbar),el('div',{class:'studio-layout'},left,canvas),actionBar,extras);
+    root.replaceChildren(el('div',{class:'studio-navigation'},breadcrumb,header,...(progressOnly?[]:[flow??toolbar])),el('div',{class:'studio-layout'},left,canvas),actionBar,extras);
     choose(Math.min(selections.get(key)??0,Math.max(cards.length-1,0)));
     // Unclassified controls must remain reachable, never silently discard a recovery action.
     const retained=new Set([header,toolbar,left,canvas,right,extras,...records,...information,...checks,...help,...assistant,...cards,summary,voiceSettings,controls]);

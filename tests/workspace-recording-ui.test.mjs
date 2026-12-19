@@ -71,10 +71,13 @@ test('仿真录音拒绝后错误在操作区可见，重试可录音，状态�
   assert.ok(walk(error).some(n=>n.tagName==='A'&&n.href.startsWith('/device-check')));
   assert.equal(walk(f.root).find(n=>n.class==='partner-portrait'),portrait);assert.equal(walk(f.root).find(n=>n.class==='practice-rail'),rail);
   denied=false;await record().work();
+  assert.match(text(f.root.querySelector('.practice-clock')),/0 \/ 30 秒/);
+  assert.equal(f.root.querySelector('.practice-session-menu'),null,'录音时不展示离开练习的操作');
   assert.match(text(record()),/说完了，发送/);assert.equal(walk(f.root).some(n=>n.class==='recording-error'),false);assert.equal(micRequests,2);
   assert.equal(walk(f.root).find(n=>n.class==='partner-portrait'),portrait);
   await walk(f.root).find(n=>n.tagName==='BUTTON'&&n.dataset.focus==='cancel-record').work();
   assert.equal(stopped,true);assert.equal(submissions,0);assert.match(text(record()),/点击开始说话/);
+  assert.equal(f.root.querySelector('.practice-clock'),null);
 });
 
 test('预演查询临时限流保留对话和输入、退避后恢复，不重发提交；失去权限才显示紧凑暂停卡',async t=>{

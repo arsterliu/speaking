@@ -48,11 +48,17 @@ export function createCurriculumLessons(ui,{plan,route,state,onBatch,onChange,de
   for(const course of plan.otherLessons??[])rows.push({lesson:{id:course.id,title:course.title},course});
   const groups=[['todo','待处理'],['working','制作中'],['new','未开始'],['published','已发布'],['all','全部']];
   const count=key=>key==='all'?rows.length:rows.filter(r=>curriculumLessonGroup(r.course)===key).length;
-  if(!groups.some(([key])=>key===state.filter))state.filter=['todo','working','new','all'].find(key=>count(key)>0)??'all';
+  // Follow a finished batch only when the page picked the working filter itself.
+  if(!groups.some(([key])=>key===state.filter)){
+    state.filter=['todo','working','new','all'].find(key=>count(key)>0)??'all';
+    state.followWorking=state.filter==='working';
+  }else if(state.followWorking&&state.filter==='working'&&!count('working')){
+    state.filter=count('todo')?'todo':'all';state.followWorking=false;
+  }
   const root=section('课程课时'),toolbar=el('div',{class:'curriculum-toolbar'}),filters=el('div',{class:'curriculum-filters',role:'group','aria-label':'课时状态'}),list=el('div',{class:'curriculum-lessons'}),status=p('','form-note');
   status.setAttribute('role','status');
   const controls=groups.map(([key,label])=>{
-    const control=el('button',{type:'button',class:'secondary',onclick:()=>{state.filter=key;paint();onChange?.();}},`${label} ${count(key)}`);filters.append(control);return {key,control};
+    const control=el('button',{type:'button',class:'secondary',onclick:()=>{state.followWorking=false;state.filter=key;paint();onChange?.();}},`${label} ${count(key)}`);filters.append(control);return {key,control};
   });
   toolbar.append(filters);
   if(plan.canCreateBatch&&plan.writable&&rows.some(r=>!r.course&&r.lesson.dialogueSuitable&&!r.lesson.questions.length))toolbar.append(el('button',{type:'button',onclick:onBatch},'批量制作'));
@@ -69,7 +75,7 @@ export function createCurriculumLessons(ui,{plan,route,state,onBatch,onChange,de
       return el('article',{class:'course-row curriculum-lesson',id:`lesson-${courseId??lesson.id}`},el('div',{},el('h3',{},lesson.title),p([lesson.unit,lesson.pages?.length?`第 ${lesson.pages.join('、')} 页`:null].filter(Boolean).join(' · '),'form-note'),p(label,'status-chip')),
         el('div',{class:'actions'},courseId?el('a',{class:'button-link',href:route(`&course=${courseId}&lessonStatus=${state.filter}&overview=lessons`)},action):details(lesson)));
     }));
-    if(!visible.length)list.append(p('当前没有这类课时，可切换其他状态查看。','form-note'));
+    if(!visible.length)list.append(p(state.filter==='working'&&count('todo')?`当前没有制作中的课时。请切换至“待处理”查看 ${count('todo')} 节课时。`:'当前没有这类课时，可切换其他状态查看。','form-note'));
   }
   paint();return root;
 }

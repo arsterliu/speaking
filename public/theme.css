@@ -16,6 +16,8 @@
   --cream: var(--surface);
   --focus: #ad761b;
   --error: #a13535;
+  --warning: #814d0a;
+  --warning-bg: #fff6e6;
   --radius-panel: 12px;
   --radius-control: 8px;
   --shadow-small: 0 1px 3px #203c2e08;
@@ -65,7 +67,7 @@ input,select,textarea { color: var(--text); background: var(--surface); border-c
 .disclosure { background: var(--surface); border-color: var(--line); border-radius: var(--radius-panel); }
 .disclosure>summary { font-weight: 500; }
 .confirm-dialog,.config-panel,.identity-menu>.disclosure-body { background: var(--surface); color: var(--text); border-color: var(--line); box-shadow: var(--shadow-overlay); }
-.confirm-dialog { border-radius: 14px; }
+.confirm-dialog { border-radius: var(--radius-panel); }
 .panel-footer { background: var(--surface-soft); }
 .panel-feedback,.feedback-card,.feedback-editor,.class-report,.material-preview,.authoring-conversation { background: var(--surface-soft); }
 .material-preview,.content-source-image { border-color: var(--line); }
