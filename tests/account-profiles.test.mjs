@@ -35,10 +35,17 @@ test('完整账号流程：直接建档、隔离、稳定身份、密码、学�
  await p.confirmVoice(actor,f.alpha.id,{confirmed:true,source:'guardian',noticeVersion:recordingNoticeVersion});assert.equal((await teaching.assertStudentCanRecord(actor,f.alpha.id)).studentId,studentId);
  await assert.rejects(p.confirmVoice(f.teacher.id,f.alpha.id,{confirmed:true,source:'guardian',noticeVersion:recordingNoticeVersion}),e=>e.code==='PROFILE_FORBIDDEN');
  const invite=await family.create(actor,f.alpha.id);assert.equal((await family.validate(invite.token)).expiresAt.toISOString(),invite.expiresAt.toISOString());
+ const home=()=>teaching.myLearning(actor,f.alpha.id);
+ assert.equal((await home()).familyConfirmationDueAt,undefined);
  await assert.rejects(family.apply(actor,invite.token,{confirmed:true,name:'本人',phone:'13900000021'}),e=>e.code==='GUARDIAN_SELF_LINK');
  const parent=await f.account('parent_new');await family.apply(parent.id,invite.token,{confirmed:true,name:'学生妈妈',phone:'13900000021'});
+ assert.equal((await home()).familyConfirmationDueAt,invite.expiresAt.toISOString());
+ assert.doesNotMatch(JSON.stringify(await home()),/学生妈妈|13900000021/);
+ const afterDeadline=createTeachingService(f.database,{now:()=>invite.expiresAt.getTime()});
+ assert.equal((await afterDeadline.myLearning(actor,f.alpha.id)).familyConfirmationDueAt,undefined);
  assert.equal((await createGuardianLinks(f.database).listMine(parent.id)).length,0);
  await family.decide(actor,f.alpha.id,invite.id,{decision:'confirm'});assert.equal((await family.pending(f.owner.id,f.alpha.id)).length,1);
+ assert.equal((await home()).familyConfirmationDueAt,undefined);
  await assert.rejects(family.review(f.teacher.id,f.alpha.id,invite.id,{decision:'approve',reference:'x'}),e=>e.code==='FAMILY_FORBIDDEN');
  await family.review(f.owner.id,f.alpha.id,invite.id,{decision:'approve',reference:'核对记录-001'});
  assert.equal((await createGuardianLinks(f.database).listMine(parent.id)).length,1);

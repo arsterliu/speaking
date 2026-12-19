@@ -2,6 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {singleWorkspace,usesLearningShell,pageRecovery} from '../public/workspace-design.js';
 
+test('首次登录和密码重置后先改密码，改完才选择机构',()=>{
+  for(const roles of [['student'],['teacher'],['org_owner']]){
+    const ctx={memberships:[{tenant:{id:'alpha'},membership:{roles}}],mustChangePassword:true};
+    assert.deepEqual(singleWorkspace(ctx),{tenantId:null,path:'/account'});
+    assert.equal(singleWorkspace({...ctx,mustChangePassword:false}).tenantId,'alpha');
+  }
+});
+
 test('login destination only bypasses the picker for an unambiguous institution workspace',()=>{
   const membership=(id,roles)=>({tenant:{id},membership:{roles}});
   assert.deepEqual(singleWorkspace({memberships:[membership('alpha',['student'])]}),{tenantId:'alpha',path:'/learn'});

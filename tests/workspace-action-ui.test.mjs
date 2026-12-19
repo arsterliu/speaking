@@ -1,4 +1,6 @@
 import {createWorkspaceHomeViews} from '../public/workspace-home.js';
+import {createProfileViews} from '../public/workspace-profiles.js';
+import {renderWorkspaceHelp} from '../public/workspace-help.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAuthoringViews} from '../public/workspace-authoring.js';
@@ -19,6 +21,107 @@ const el=(...args)=>new Node(...args);
 const text=node=>node instanceof Node?node.textContent:String(node??'');
 const controls=(root,tag='button')=>walk(root).filter(n=>n.tagName===tag.toUpperCase()).map(text);
 const originalEnvironment={document:globalThis.document,window:globalThis.window,location:globalThis.location};
+
+test('同机家长申请先退出学生账号，家长登录后仍使用原邀请',async t=>{
+  let username='student',context,submitted;
+  const token='test-invite';
+  const {root,ui}=fixture(t,{path:'/family-join',respond:(url,{body})=>{
+    if(url==='/api/family-requests/check'){
+      assert.equal(body.token,token);
+      return {isStudentAccount:username==='student'};
+    }
+    if(url==='/api/workspace/context')return {username};
+    if(url==='/api/account/logout'){assert.equal(context.username,'student');username=null;return {};}
+    if(url==='/api/account/login'){assert.equal(context,null);username=body.username;return {};}
+    if(url==='/api/family-requests/apply'){submitted={username,token:body.token};return {};}
+    assert.fail(url);
+  }});
+  document.querySelector=selector=>selector==='#app'?root:null;
+  ui.setContext=value=>{context=value;};
+  await createProfileViews(ui).familyJoin(token);
+  assert.equal(root.querySelector('[name=phone]'),null);
+  assert.equal(username,'student');
+  await root.querySelector('button').click();
+  assert.equal(username,null);
+  assert.match(root.textContent,/创建家长账号/);
+  await root.querySelector('form').work({username:'parent',password:'test-only'});
+  assert.equal(context.username,'parent');
+  assert.ok(root.querySelector('[name=phone]'));
+  assert.ok(!root.textContent.includes(token));
+  await root.querySelector('form').work({name:'家长',phone:'13900000022',confirmed:'yes'});
+  assert.deepEqual(submitted,{username:'parent',token});
+  assert.match(root.textContent,/申请已提交/);
+});
+
+test('家长注册后登录并保留邀请，登录中断只预填账号且不重复注册',async t=>{
+  for(const interrupt of [false,true])await t.test(interrupt?'登录中断':'正常登录',async t=>{
+    let loggedIn=false,attempts=0,created=0;
+    const {root,ui}=fixture(t,{path:'/family-join',respond:(url,{body})=>{
+      if(url==='/api/workspace/context')return loggedIn?{username:'parent'}:null;
+      if(url==='/api/family-requests/check'){assert.equal(body.token,'original');return {};}
+      if(url==='/api/family-requests/register'){created++;assert.equal(body.token,'original');return {};}
+      if(url==='/api/account/login'){
+        assert.deepEqual(body,{username:'parent',password:'example'});
+        if(++attempts===1&&interrupt)throw Error('网络连接中断');
+        loggedIn=true;return {};
+      }
+      assert.fail(url);
+    }});
+    document.querySelector=()=>root;ui.setContext=()=>{};
+    await createProfileViews(ui).familyJoin('original');
+    await root.querySelectorAll('form').at(-1).work({name:'家长',username:'parent',password:'example'});
+    if(interrupt){
+      assert.match(root.textContent,/账号已创建/);
+      assert.equal(root.querySelector('[name=username]').value,'parent');
+      assert.equal(root.querySelector('[name=password]').value,'');
+      await root.querySelector('form').work({username:'parent',password:'example'});
+    }
+    assert.equal(created,1);
+    assert.ok(root.querySelector('[name=phone]'));
+    assert.doesNotMatch(root.textContent,/original|example/);
+  });
+});
+
+test('邀请已失效时，引导查看申请或重新邀请，网络失败可直接重试',async t=>{
+  let checks=0;
+  const {root,ui}=fixture(t,{path:'/family-join',respond:(url,{body})=>{
+    if(url==='/api/workspace/context')return null;
+    assert.equal(body.token,'original');
+    if(++checks===1)throw Error('网络连接中断');
+    throw Object.assign(Error('已失效'),{code:'FAMILY_INVITE_INVALID',status:409});
+  }});
+  document.querySelector=()=>root;
+  await createProfileViews(ui).familyJoin('original');
+  await root.querySelector('button').click();
+  assert.equal(checks,2);
+  assert.equal(root.querySelector('a').href,'/login?reason=family');
+  assert.match(root.textContent,/重新生成邀请/);
+  assert.doesNotMatch(root.textContent,/original|重新打开页面/);
+});
+
+test('授权详情来自使用帮助，状态和确认保留在学生页面，旧有效期不会误导',async t=>{
+  const voiceNotice={version:'v2',purpose:'合成测试用途',processing:'合成测试处理',storage:'合成测试留存',withdrawal:'合成测试撤回'};
+  const {root,ui}=fixture(t,{path:'/learn',respond:()=>voiceNotice});
+  document.body=el('body');ui.dateText=()=>'旧日期';
+  const profiles=createProfileViews(ui);
+  for(const [status,label]of [['not_recorded','尚未授权'],['expired','授权已到期'],['revoked','已停止授权']]){
+    root.replaceChildren();
+    await profiles.voice(root,{authorization:{status,allowed:false,expiresAt:'2025-01-01'}});
+    assert.ok(root.textContent.includes(label));
+    assert.doesNotMatch(root.textContent,/合成测试|旧日期|首次使用/);
+    assert.equal(root.querySelector('[name=source]').value,'');
+    assert.equal(root.querySelector('[name=confirmed]').checked,false);
+    root.querySelector('.usage-help').click();
+    assert.match(document.body.textContent,/合成测试用途.*合成测试处理.*合成测试留存.*合成测试撤回/);
+    document.body.querySelector('dialog').close();
+  }
+  root.replaceChildren();
+  renderWorkspaceHelp(ui,root,{memberships:[]},new URLSearchParams(),{days:17,voiceNotice});
+  assert.match(root.textContent,/查看学习摘要、管理录音授权/);
+  assert.match(root.textContent,/合成测试处理/);
+  assert.match(root.textContent,/17 天/);
+  assert.doesNotMatch(root.textContent,/评测实验室|机构与教师权限/);
+});
 
 test('正式版语音补齐显示本批上限，取消不提交，确认只提交本次检查凭据',async t=>{
   const d={id:'release',revision:4,state:'active',canManage:true,title:'家访',proposal:syntheticProposal(),source:{pages:[]}};

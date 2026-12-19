@@ -1,4 +1,5 @@
 import {createDesignHelpers} from './workspace-design.js';
+import {usageHelp} from './workspace-help.js';
 import {workspacePage} from './workspace-routes.js';
 
 export function classSummary(group) {
@@ -89,7 +90,7 @@ export function createOrganizationViews(ui) {
     const members=await api(`${base}/members`),label=memberLabels(members);
     const {query}=workspacePage(),id=query.get('member'),from=query.get('fromClass');
     document.title=`角色与权限 · ${access.tenant.name}`;
-    main.append(heading(null,'角色与权限',owner?'你是机构负责人，可管理教务权限和转交负责人。':'你是教务管理员，可管理普通教师和学生。负责人和教务权限由负责人管理。'));
+    main.append(heading(null,'角色与权限',owner?'当前身份为机构负责人':'当前身份为教务管理员'),usageHelp(ui,'staff'));
     if(from&&/^[0-9a-f-]{36}$/u.test(from))main.append(el('a',{class:'class-return',href:`/org/classes?class=${from}`},'← 返回原班级'));
     service(main);
     const list=section(`机构成员 · ${members.length}`);

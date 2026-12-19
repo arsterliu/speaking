@@ -38,6 +38,21 @@ function fixture(t,{simulation=true,media,play,respond,access,realtime,waitFeedb
     setState:value=>{state=value;},getState:()=>state};
 }
 
+test('上次最后一次操作是求助时，继续练习保留求助历史，首次录音仍作为作答提交',async t=>{
+  const f=fixture(t,{simulation:false});
+  f.setState({...f.getState(),tutoring:true,practiceResponse:{text:'Hi!'},
+    response:{text:'示范内容',audioUrl:'sessions/test/media/example'},
+    conversation:[{role:'assistant',text:'Hi!'},{role:'assistant',kind:'help',text:'示范内容'}]});
+  await f.start();
+  assert.match(f.main.textContent,/点击开始说话/);
+  assert.doesNotMatch(f.main.textContent,/示范内容/);
+  assert.equal(f.players.length,0);
+  await f.recordReply();
+  assert.deepEqual(f.calls.filter(c=>c.options.method==='POST').map(c=>c.path),['sessions/test/submit']);
+  f.button('tutor-mode').work();
+  assert.match(f.main.textContent,/示范内容/);
+});
+
 test('短句的关键词或开头等同于完整答案时，仍可查看任务和完整示范',async t=>{
   const f=fixture(t,{simulation:false});
   f.setState({...f.getState(),redundantHints:['starter','keyword']});

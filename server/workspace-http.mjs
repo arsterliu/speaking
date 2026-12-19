@@ -318,8 +318,12 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
         return await authResult(res,await auth.register({username:target.username,password:input.password,name:target.username},authHeaders(req)),'账号创建失败，请检查密码长度（12—128 位）或使用已有账号登录。');
       }
       if(req.method==='POST'&&['/api/family-requests/check','/api/family-requests/register'].includes(path)){
-        await rate(req,'family-registration',12);const input=await bodyOf(req);const target=await studentFamily.validate(input.token);
-        if(path.endsWith('/check'))return json(res,target);
+        await rate(req,'family-registration',12);const input=await bodyOf(req);
+        if(path.endsWith('/check')){
+          const session=await auth.session(authHeaders(req));
+          return json(res,await studentFamily.validate(input.token,session?.user.id));
+        }
+        await studentFamily.validate(input.token);
         return await authResult(res,await auth.register({username:input.username,password:input.password,name:input.name},authHeaders(req)),'账号创建失败，请检查账号、密码或使用已有账号登录。');
       }
       // A disabled business account must still be able to revoke its login.
@@ -384,7 +388,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
         }
       }
       if(path==='/api/family/links'&&req.method==='GET')return json(res,await guardians.manageMine(login.actorId));
-      if(path==='/api/recordings/policy'&&req.method==='GET')return json(res,await recordings.policy());
+      if(path==='/api/recordings/policy'&&req.method==='GET')return json(res,{...await recordings.policy(),voiceNotice:family.notice()});
       const recordingRoute=/^\/api\/recordings\/([^/]+)\/(self|teach|family)(?:\/([^/]+))?(?:\/([^/]+))?$/u.exec(path);
       if(recordingRoute&&req.method==='GET') {
         const [,tenant,area,first,second]=recordingRoute;

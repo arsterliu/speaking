@@ -13,7 +13,7 @@ export function createFamilyLearning(database,{now=Date.now,days=30}={}) {
   const links=createGuardianLinks(database,{now});days=retentionDays(days);
   const notice=()=>({version:recordingNoticeVersion,retentionDays:days,purpose:'口语练习、语音转写、发音评测和教学反馈',
     processing:'录音及必要的文本会交由语音处理服务生成转写和反馈。学生可在本次练习中选择“边说边识别”。开启后，录音时就会向阿里云发送语音。取消录音不会计入练习，已发送的片段无法撤回。',
-    storage:`录音的留存和回听规则见应用帮助手册。对话文本与发音反馈按 ${days} 天期限清理，必要的授权与操作记录另行保留。`,
+    storage:`对话文本与发音反馈按 ${days} 天期限清理，必要的授权与操作记录另行保留。`,
     withdrawal:'停止授权后，已留存的原始录音会停止播放并清理。需要清除其他学习记录时请联系机构。'});
   async function consent(tx,tenant,student) {
     const row=(await tx.query(`SELECT id,status,notice_version,expires_at FROM speaking.recording_authorizations

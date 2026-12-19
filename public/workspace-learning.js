@@ -4,7 +4,8 @@ import {practiceError} from './practice-errors.js';
 import { createAudioCapture, MAX_RECORD_MS } from './audio-capture.js';
 import {createRealtimeCapture,supportsRealtimeCapture} from './realtime-capture.js';
 import {practiceDeviceIssue,practiceDeviceLink,roleEntryAdvice,roleEntryFacts} from './practice-entry.js';
-import { createDesignHelpers } from './workspace-design.js';
+import {createDesignHelpers} from './workspace-design.js';
+import {usageHelp} from './workspace-help.js';
 import {createArtImages} from './course-art-images.js';
 import { teachingBlock } from './workspace-guidance.js';
 import { messageLabel } from './dialogue-label.js';
@@ -274,7 +275,7 @@ export function createLearningViews(ui) {
         field('任务名称','title',{maxlength:'120',placeholder:'例如：本周的水果野餐'}),
         audience,picker,
         field('截止时间（可选）','dueAt',{type:'datetime-local',required:undefined}),
-        field('给学生的话（可选）','note',{required:undefined,maxlength:'300'}),p('学生在自己的设备上完成首次语音确认。未标注等级的课程，请按实际学习情况判断。','form-note'),
+        field('给学生的话（可选）','note',{required:undefined,maxlength:'300'}),p('未标注等级的课程，请按实际学习情况判断。','form-note'),
         recordingPolicy?.available?el('label',{class:'check-field'},el('input',{type:'checkbox',name:'retainRecordings',value:'yes'}),'留存作业录音供课后回听'):null,
         el('label',{class:'check-field'},el('input',{type:'checkbox',name:'suitableConfirmed',required:'',value:'yes'}),'已核对以上课时、学生和截止时间，适合本班练习。')
       ],async(data,node)=>{
@@ -503,7 +504,8 @@ export function createLearningViews(ui) {
     let pollTimer,audio,objectUrl,locked=false,disposed=false,clip=null;
     const controller=new AbortController(),panel=el('section',{class:`practice-panel default-scene${options.simulation?'':' learner-practice'}`});
     let focusKey=null,pendingFocus=false,captureError=null,actionError='',playbackError='',renderedView=null;
-    let tutorMode=view.tutoring===true,recordingPurpose='practice';
+    // A saved tutor reply is history. Continuing a student session starts in answer mode.
+    let tutorMode=options.simulation===true&&view.tutoring===true,recordingPurpose='practice';
     let realtimeEnabled=false,draft='';
     const canStream=()=>!options.simulation&&!preview&&!station&&view.realtimeAvailable===true&&supportsRealtimeCapture();
     const modeScroll={practice:0,tutor:0};let restoreModeScroll=null,followUpResize;
@@ -699,7 +701,7 @@ export function createLearningViews(ui) {
       const next=checkbox.checked;
       checkbox.checked=realtimeEnabled;
       if(next&&!await confirmAction('开启边说边识别？',
-        '仅对本次练习的回答生效。点击开始说话后，声音会边录边发给阿里云识别，可能产生用量。取消会停止上传，已经发出的部分无法收回，取消的回答不计入练习。发送后才会判断回答和提供发音反馈。','同意并开启'))return;
+        usageHelp(ui,'realtime'),'同意并开启'))return;
       if(disposed||locked||capture.state!=='idle'||!canStream())return;
       capture.releaseDevice();
       realtimeEnabled=next;
@@ -1082,13 +1084,11 @@ export function createLearningViews(ui) {
           const toggle=el('input',{type:'checkbox','aria-label':'边说边识别','data-focus':'realtime',onchange:changeRealtime});
           toggle.checked=realtimeEnabled;
           controls.append(el('label',{class:'practice-realtime'},toggle,'边说边识别',
-            el('span',{},realtimeEnabled?'录音时实时上传':'可选 · 开启后实时上传')));
+            el('span',{},realtimeEnabled?'已开启 · 实时上传':'可选')));
         }
         if(captureError){
           const alert=el('div',{class:'recording-error',role:'alert'},p(captureError.message));
-          if(captureError.stage==='device')alert.append(
-            p(captureError.message.includes('未获允许')?'请在地址栏的网站设置中允许麦克风，再点击开始说话。':'检查设备连接与系统麦克风设置后，可以重新录制。','form-note'),
-            el('a',{href:'/device-check',target:'_blank',rel:'noopener'},'检查麦克风与声音'));
+          if(captureError.stage==='device')alert.append(el('a',{href:'/device-check',target:'_blank',rel:'noopener'},'检查麦克风与声音'));
           controls.append(alert);
         }
         if(['preparing','requesting','recording'].includes(capture.state))controls.append(control('取消录音',()=>stopRecording(),'secondary','cancel-record'));
@@ -1261,7 +1261,7 @@ export function createLearningViews(ui) {
       if(query.has('session'))header.append(el('a',{href:'/station',class:'exit-practice'},'返回我的练习'));
       if(!query.has('session'))main.append(heading(data.organization,`你好，${data.student.displayName}`,data.className));
       await learner(main,data);
-      const privacy=disclosure('共享设备与录音说明',p(`本次使用至 ${dateText(data.expiresAt)}。换人前，请先交还老师。`),p('录音用于本次练习的转写与发音反馈，离开页面将取消未发送的录音。需要停止授权时，请交还老师处理。'));privacy.classList.add('learning-privacy');main.append(privacy);
+      const privacy=disclosure('共享设备',p(`本次使用至 ${dateText(data.expiresAt)}。换人前，请先交还老师。`));privacy.classList.add('learning-privacy');main.append(privacy);
     } catch(error){if(document.hidden||!main.isConnected)return;main.append(el('h1',{},'暂时无法打开学生练习'),p(practiceError(error,'load')),button('重新连接',()=>render()),el('a',{href:'/login'},'返回登录'));}
   }
   const studentPage=()=>['/learn','/station'].includes(workspacePage().area);

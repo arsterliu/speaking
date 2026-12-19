@@ -70,7 +70,14 @@ import { messageLabel, applyPlaybackRate, renderConversation, courseEntryState, 
       document.querySelector('.prototype-notice p').textContent = '课程与评测仅供成人开发验证，尚未完成正式教学审核。此入口需要平台管理员账号。';
       byId('management-preview').querySelector('summary').textContent = '成人验证、费用与技术记录';
       byId('management-preview').querySelector('p').textContent = '使用自拟文本或自愿成人录音核对服务表现。';
-      byId('live-consent-label').querySelector('span').textContent = '我已了解以上数据处理和用量说明，同意将本次成人验证的数据发送给已配置的云端服务。';
+      const labHelp = document.createElement('a');
+      labHelp.href = '/account?view=help&returnTo=%2Fadmin%2Flab#help-lab';
+      labHelp.target = '_blank';
+      labHelp.rel = 'noopener';
+      labHelp.textContent = '使用帮助 · 评测实验室的成人录音';
+      for (const note of byId('management-privacy').querySelectorAll('.privacy-copy')) note.remove();
+      byId('management-privacy').insertBefore(labHelp, byId('live-consent-label'));
+      byId('live-consent-label').querySelector('span').textContent = '我已阅读使用帮助，同意将本次成人验证数据发送给已配置的云端服务。';
       byId('management-preview').open = true;
     }
   } else {
@@ -322,7 +329,7 @@ import { messageLabel, applyPlaybackRate, renderConversation, courseEntryState, 
   function settingsChanged() {
     byId('consent-error').hidden = true;
     byId('live-consent').removeAttribute('aria-invalid');
-    byId('settings-status').textContent = isPlatformLab ? '修改后请保存。撤回数据发送确认后，将停止新的云端验证请求。' : '修改后请保存。撤回课堂确认后，学生练习将暂停新的录音上传与云端请求。';
+    byId('settings-status').textContent = isPlatformLab ? '修改后请保存。' : '修改后请保存。撤回课堂确认后，学生练习将暂停新的录音上传与云端请求。';
     renderConfig();
   }
 

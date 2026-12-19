@@ -1,5 +1,6 @@
 import {workspacePage,navigateWorkspace,replaceWorkspace,replaceWorkspaceState} from './workspace-routes.js';
 import { createDesignHelpers } from './workspace-design.js';
+import {usageHelp} from './workspace-help.js';
 
 export function parseMaterialPageRange(value, count, maximum = 20) {
   const result = new Set();
@@ -132,10 +133,10 @@ export function createMaterialViews(ui) {
     } else if (scope === 'public' && access.writable) main.append(el('a', { href: route() }, area() === 'platform' ? '返回平台材料，添加新内容' : '去本机构材料上传'));
     if (!creating() && area() === 'org' && access.canManage) {
       const authors = await api(`${base()}/authors`);
-      main.append(disclosure('编课教师权限', p('开放后，教师可以选用公共材料、上传自己的材料。其他机构材料仍需单独分配。'),
+      main.append(disclosure('编课教师权限',usageHelp(ui,'staff'),
         ...(authors.length ? authors.map(person => el('div', { class: 'roster-row' }, el('strong', {}, person.displayName), p(person.enabled ? '已开放编课' : '未开放编课'),
           button(person.enabled ? '收回权限' : '开放编课', async () => {
-            if (person.enabled && !await confirmAction(`收回 ${person.displayName} 的编课权限？`, '已保存材料保留，机构仍可管理；教师不能继续查看或修改。', '收回权限')) return;
+            if (person.enabled && !await confirmAction(`收回 ${person.displayName} 的编课权限？`,usageHelp(ui,'staff'),'收回权限')) return;
             await api(`${base()}/authors`, { method: 'PUT', body: { membershipId: person.id, enabled: !person.enabled } }); await render(); notice('编课权限已更新。');
           }))) : [p('请先邀请教师加入机构。')])));
     }

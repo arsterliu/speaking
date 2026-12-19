@@ -1,6 +1,7 @@
 import {workspacePage,replaceWorkspace} from './workspace-routes.js';
 import {goalResultSummary} from './practice-results.js';
-import { createDesignHelpers } from './workspace-design.js';
+import {createDesignHelpers,recordingStatus} from './workspace-design.js';
+import {usageHelp} from './workspace-help.js';
 import {studentRecordingPlayer} from './student-recording.js';
 
 const practiceKinds={task:'整课练习',sentence:'单句练习',goal:'目标复练',variant:'换情境练习'};
@@ -20,12 +21,11 @@ export function createFamilyViews(ui) {
   const {disclosure,confirmAction}=createDesignHelpers({el,p});
   const scopeNames={learning_summary:'任务与练习情况',recording_authorization:'录音授权管理'};
   const statusNames={pending:'待家长确认',active:'已关联',revoked:'已解除',expired:'邀请已过期'};
-  const consentNames={active:'已授权',not_recorded:'尚未授权',expired:'授权已到期',revoked:'已停止授权',superseded:'已更新',outdated:'需要重新确认告知'};
   const check=(name,text,required=false)=>el('label',{class:'check-field'},el('input',{type:'checkbox',name,value:'yes',required:required?'':undefined}),el('span',{},text));
   let joinGeneration=0,timer;
   function clear(){clearInterval(timer);timer=null;}
   async function manage(main,pupil) {
-    const base=`/api/org/${ui.current().tenant.id}/students/${pupil.id}/guardians`,panel=disclosure('家长关联（可选）',p('学生可以独立学习。机构核验关系后，将邀请私下交给指定家长；关联不会自动开启录音授权。'));
+    const base=`/api/org/${ui.current().tenant.id}/students/${pupil.id}/guardians`,panel=disclosure('家长关联（可选）',usageHelp(ui,'family'));
     main.append(panel);let loaded=false;
     panel.addEventListener('toggle',async()=>{
       if(!panel.open||loaded)return;loaded=true;
@@ -34,7 +34,7 @@ export function createFamilyViews(ui) {
         const items=await api(base);list.replaceChildren(...items.map(item=>el('article',{class:'member'},el('div',{class:'member-head'},el('h3',{},item.username),el('span',{class:'badge'},statusNames[item.status])),
           p(item.scopes.map(s=>scopeNames[s]).join('、')),p(item.status==='pending'?`邀请截止 ${dateText(item.expiresAt)}`:`${item.acceptedAt?'确认于 '+dateText(item.acceptedAt):'邀请未接受'}`,'form-note'),
           ['pending','active'].includes(item.status)?button(item.status==='pending'?'撤销邀请':'解除关联',async()=>{
-            if(!await confirmAction('解除这项关联或邀请？','家长将无法再通过此关联访问孩子，已有录音授权单独管理。','确认解除',true))return;
+            if(!await confirmAction('解除这项关联或邀请？',usageHelp(ui,'family'),'确认解除',true))return;
             await api(`${base}/${item.id}`,{method:'DELETE'});output.replaceChildren();await refresh();notice('关联或邀请已解除。');
           },'secondary small'):null)));
         if(!items.length)list.append(empty('尚未关联家长','需要家庭使用时，再邀请家长即可。'));
@@ -57,7 +57,7 @@ export function createFamilyViews(ui) {
   }
   async function join(token) {
     const generation=++joinGeneration,layout=ui.authLayout;
-    if(!token)return layout('请重新打开家长邀请','请使用机构提供的完整邀请链接。',el('a',{href:'/login'},'已有账号，去登录'));
+    if(!token)return layout('请重新打开家长邀请','请使用学生或机构分享的完整邀请链接。',el('a',{href:'/login?reason=family'},'登录查看我的关联申请'));
     layout('正在核对家长邀请','请稍等。');
     let target,context;
     try{target=await api('/api/guardian-invitations/target',{method:'POST',body:{token},anonymous:true});}
@@ -72,7 +72,7 @@ export function createFamilyViews(ui) {
       try{invitation=await api('/api/guardian-invitations/preview',{method:'POST',body:{token}});}catch(error){if(generation===joinGeneration)layout('家长邀请暂不可用',error.message,el('a',{href:'/workspaces'},'返回工作台'));return;}
       if(generation!==joinGeneration)return;
       return layout('确认关联孩子','请核对机构、孩子和访问范围。',section(invitation.studentName,p(invitation.organization),p(invitation.scopes.map(s=>scopeNames[s]).join('、'))),
-        p('关联后可以查看获授权的内容。录音授权需要另行阅读告知并确认。'),
+        usageHelp(ui,'family'),
         form('确认关联',[check('confirmed','以上是我要关联的孩子，且我有权使用这些功能。',true)],async data=>{
           if(generation!==joinGeneration)return;
           await api('/api/guardian-invitations/accept',{method:'POST',body:{token,confirmed:data.confirmed==='yes'}});
@@ -205,21 +205,20 @@ export function createFamilyViews(ui) {
     }else if(!link.available)main.append(p('机构或学生身份暂不可用，学习内容已隐藏。仍可停止已有录音授权或解除关联。','step-note'));
     else if(recordingPanel)main.append(recordingPanel);
     if(link.scopes.includes('recording_authorization')) {
-      const {notice:policy,authorization}=await api(`${base}/authorization`),panel=section('录音授权',p(consentNames[authorization.status]??'请核对授权状态'),authorization.expiresAt?p(`有效期至 ${dateText(authorization.expiresAt)}`):null);
-      panel.append(p(`用途：${policy.purpose}`),p(policy.processing),p(policy.storage),p(policy.withdrawal));
-      panel.append(el('a',{href:'/account?view=help#help-recordings'},'查看帮助手册中的录音说明'));
+      const {notice:policy,authorization}=await api(`${base}/authorization`),panel=section('录音授权',p(recordingStatus(authorization)),authorization.allowed&&authorization.expiresAt?p(`有效期至 ${dateText(authorization.expiresAt)}`):null);
+      panel.append(usageHelp(ui,'voice',policy));
       if(authorization.allowed)panel.append(button('停止录音授权',async()=>{
-        if(!await confirmAction(`停止 ${link.studentName} 的录音授权？`,'停止后，孩子将不能继续录音练习。之前的学习记录会保留。','停止授权',true))return;
+        if(!await confirmAction(`停止 ${link.studentName} 的录音授权？`,usageHelp(ui,'voice',policy),'停止授权',true))return;
         await api(`${base}/authorization`,{method:'DELETE'});await render();notice('录音授权已停止。');
       },'danger'));
       if(link.available)panel.append(disclosure(authorization.allowed?'更新授权期限':'确认录音授权',form('确认授权',[
         field('授权有效期至','expiresAt',{type:'date',min:new Date().toISOString().slice(0,10),max:new Date(Date.now()+365*86400000).toISOString().slice(0,10)}),
-        check('confirmed',`我已阅读上述用途、处理与保存方式，确认有权为该学生授权（告知版本 ${policy.version}）。`,true)
+        check('confirmed',`我已阅读使用帮助中的录音授权说明，有权并同意为该学生授权。`,true)
       ],async data=>{await api(`${base}/authorization`,{method:'POST',body:{confirmed:data.confirmed==='yes',noticeVersion:policy.version,retentionDays:policy.retentionDays,expiresAt:new Date(`${data.expiresAt}T23:59:59`).toISOString()}});await render();notice('录音授权已更新。');})));
       main.append(panel);
     }
-    main.append(disclosure('关联设置',p(`解除关联后将不能查看孩子。已有录音授权不会随关联解除而撤回；如需停止录音，${link.scopes.includes('recording_authorization')?'请先在上方停止授权，或联系机构。':'请联系机构。'}`),button('解除与这位孩子的关联',async()=>{
-      if(!await confirmAction('解除家长关联？','解除后将无法通过此关联访问孩子。已有录音授权单独管理，之后重新关联需要机构重新邀请。','解除关联',true))return;
+    main.append(disclosure('关联设置',usageHelp(ui,'family'),button('解除与这位孩子的关联',async()=>{
+      if(!await confirmAction('解除家长关联？',`确认解除与 ${link.studentName} 的关联。`,'解除关联',true))return;
       await api(base,{method:'DELETE'});replaceWorkspace('/learn?view=children');
     },'danger')));
     let checking=false;

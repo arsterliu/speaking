@@ -30,7 +30,7 @@ const roleNames = { org_owner: '机构负责人', org_admin: '教务管理员', 
 const stateNames = { trial: '试用中', active: '已启用', suspended: '已停用', closed: '已关闭', removed: '已移除', pending: '待接受', accepted: '已接受', revoked: '已撤销', expired: '已过期' };
 let ctx;
 let joinGeneration=0;
-const familyRequestToken=path==='/family-join'?new URLSearchParams(location.hash.slice(1)).get('request'):null;
+let familyRequestToken=path==='/family-join'?new URLSearchParams(location.hash.slice(1)).get('request'):null;
 let inviteToken = ['/join','/family-join'].includes(path) ? new URLSearchParams(location.hash.slice(1)).get('token') : null;
 if (inviteToken||familyRequestToken) history.replaceState(null, '', path);
 function el(tag, attrs = {}, ...children) {
@@ -146,19 +146,25 @@ function authLayout(title, detail, ...contents) {
     el('section', { class: 'auth-card' }, el('header', {}, p('欢迎来到开口小伙伴', 'eyebrow'), el('h1', {tabindex:'-1'}, title), p(detail)), ...contents)));
   if(updating)app.querySelector('.auth-card h1').focus({preventScroll:true});
 }
+async function enterWorkspace() {
+  ctx=await api('/api/workspace/context');
+  const destination=singleWorkspace(ctx);
+  if(destination?.tenantId&&ctx.selectedTenantId!==destination.tenantId)await api('/api/workspace/switch',{method:'POST',body:{tenantId:destination.tenantId}});
+  navigateWorkspace(destination?.path??'/workspaces');
+}
 async function loginView() {
   const status = await api('/api/account/status', { anonymous: true });
   if (!status.configured) return authLayout('登录暂未开放', '平台正在准备账号服务。开放后，机构会向你发放账号。', p('请联系所在机构确认开放时间。'));
-  authLayout('登录账号', '使用统一账号登录，进入你的工作台或学习页面。',
+  const forFamily=workspacePage().query.get('reason')==='family';
+  authLayout('登录账号',forFamily?'请登录提交关联申请时使用的家长账号。':'使用统一账号登录，进入你的工作台或学习页面。',
   new URLSearchParams(workspacePage().query).get('reason')==='handoff'?p('家长已退出。请学生本人登录，并核对自己的姓名和机构。','step-note'):null,
   new URLSearchParams(workspacePage().query).get('reason')==='expired'?p('登录已到期，请重新登录后继续。','step-note'):null,form('登录', [
     field('手机号或账号', 'username', { autocomplete: 'username', placeholder: '请输入手机号或账号', maxlength: '32', autocapitalize: 'none' }),
     field('密码', 'password', { type: 'password', autocomplete: 'current-password', placeholder: '请输入密码', maxlength: '128' }),
   ], async data => {
     await api('/api/account/login', { method: 'POST', body: data, anonymous: true });
-    ctx=await api('/api/workspace/context');const destination=singleWorkspace(ctx);
-    if(destination?.tenantId&&ctx.selectedTenantId!==destination.tenantId)await api('/api/workspace/switch',{method:'POST',body:{tenantId:destination.tenantId}});
-    navigateWorkspace(destination?.path??'/workspaces');
+    if(forFamily)return navigateWorkspace('/account?view=family-requests');
+    await enterWorkspace();
   }),
   disclosure('首次使用或忘记密码',p('首次使用：机构负责人向平台领取账号；教师和学生向所在机构领取账号与临时密码，首次登录后修改密码。家长从学生分享的关联链接进入。'),p('忘记密码：教师和学生请联系机构负责人；机构负责人请联系平台管理员；家长和平台管理员请联系平台支持人员。恢复账号时，无需提供原密码。')),
   el('a',{href:'/device-check?returnTo=/login',class:'support-link'},'课前检查麦克风与声音'));
@@ -340,7 +346,7 @@ function shell() {
   return main;
 }
 async function workspaces(main) {
-  if(!ctx.memberships.length&&!ctx.isPlatformAdmin&&!ctx.guardianLinks?.length){const pending=await api('/api/family-requests/mine');if(pending.length){main.append(heading('家长陪伴','我的关联申请','关联完成后可查看孩子的学习摘要。'));for(const r of pending)main.append(section(r.guardianName||'关联申请',p(({pending:'等待学生确认',review:'学生已确认，等待机构核对',rejected:'申请未通过，请联系孩子所在机构',revoked:'申请已撤销',expired:'邀请已过期，请让学生重新邀请',accepted:'关系暂不可用，请联系机构'})[r.status]||'处理中')));return;}}
+  if(!ctx.memberships.length&&!ctx.isPlatformAdmin&&!ctx.guardianLinks?.length&&await profileViews.applications(main,{optional:true}))return;
   if(!usesLearningShell(ctx,path)){
     const single=singleWorkspace(ctx);
     if(single?.path.startsWith('/workspaces')&&!current()){
@@ -425,6 +431,7 @@ async function organization(main) {
 async function account(main) {
   const query=new URLSearchParams(workspacePage().query);
   if(query.get('view')==='help')return renderWorkspaceHelp({el,p,section,heading},main,ctx,query,await api('/api/recordings/policy').catch(()=>null));
+  if(query.get('view')==='family-requests'&&!ctx.mustChangePassword)return profileViews.applications(main,{linked:ctx.guardianLinks?.length>0});
   document.title='账号设置 · 开口小伙伴';
   main.classList.add('account-main');
   const guidance=accountGuidance(ctx);
@@ -438,7 +445,17 @@ async function account(main) {
     section('账号信息',facts),
     section('修改密码',p('保存后，其他设备上的登录会退出。当前设备可继续使用。'), form('保存新密码', [
     field('原密码', 'currentPassword', { type: 'password', autocomplete: 'current-password', maxlength: '128' }), field('新密码', 'newPassword', { type: 'password', autocomplete: 'new-password', minlength: '12', maxlength: '128', hint: '12—128 位，建议使用不易被猜中的短句。' }), field('再次输入新密码', 'confirmation', { type: 'password', autocomplete: 'new-password', minlength: '12', maxlength: '128' }),
-  ], async (data, node) => { if (data.newPassword !== data.confirmation) throw new Error('两次输入的新密码不一致。'); await api('/api/account/password', { method: 'POST', body: { currentPassword: data.currentPassword, newPassword: data.newPassword } }); node.reset(); ctx = await api('/api/workspace/context'); notice('密码已更新，其他登录设备已退出。');navigateWorkspace('/workspaces'); })),
+  ], async (data, node) => {
+    if (data.newPassword !== data.confirmation) throw new Error('两次输入的新密码不一致。');
+    await api('/api/account/password', { method: 'POST', body: { currentPassword: data.currentPassword, newPassword: data.newPassword } });
+    node.reset();
+    if(ctx.mustChangePassword){
+      // The password was already saved. A failed workspace lookup must not prompt a second change.
+      try { await enterWorkspace(); } catch { navigateWorkspace('/workspaces'); }
+      return;
+    }
+    notice('密码已更新，其他登录设备已退出。');navigateWorkspace('/workspaces');
+  })),
     help,el('a',{href:'/account?view=help&returnTo=%2Faccount',target:'_blank',rel:'noopener'},'查看使用帮助（新页面）'));
 }
 let pageRenderGeneration=0;
@@ -514,8 +531,10 @@ window.addEventListener('pagehide',()=>authoringViews.clear());
 window.addEventListener('pagehide',()=>speechViews.clear());
 window.addEventListener('hashchange',()=>{
   if(!['/join','/family-join'].includes(path))return;
-  const token=new URLSearchParams(location.hash.slice(1)).get('token');
-  if(!token)return;
+  const params=new URLSearchParams(location.hash.slice(1)),token=params.get('token');
+  const request=path==='/family-join'?params.get('request'):null;
+  if(!token&&!request)return;
+  familyRequestToken=request;
   inviteToken=token;history.replaceState(null,'',path);void render();
 });
 void render();

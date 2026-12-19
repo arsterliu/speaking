@@ -710,3 +710,58 @@ html:has(.learning-shell) { scrollbar-gutter: stable; }
   .default-scene[data-state=active] .practice-tools .listening-options .practice-speed > span { display:none; }
   .practice-listening .listening-modes button { padding-inline:7px; }
 }
+
+.learning-main .family-pending { display:grid; gap:4px; padding:12px 16px; overflow-wrap:anywhere; }
+.learning-main .family-pending span { font-size:14px; color:var(--text); }
+.learning-main .conversation > summary { min-height:44px; padding-block:12px; cursor:pointer; }
+.learning-main .recording-error a { display:inline-flex; align-items:center; min-height:44px; }
+
+/* Short phones need separate scrolling areas for the dialogue and the controls. */
+@media (orientation:landscape) and (max-height:540px) {
+  .learning-shell.is-practice-shell .practice-header { height:48px; min-height:48px; padding-block:0; }
+  .learning-shell.is-practice-shell .learning-main > .learner-practice[data-state=active] {
+    height:calc(100dvh - 48px) !important; min-height:0; overflow:hidden;
+  }
+  .learning-shell.is-practice-shell .learning-main > .learner-practice[data-state=active][data-mode=tutor] { height:100dvh !important; }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active][data-mode=practice] > .practice-rail {
+    padding-block:1px; position:relative;
+  }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active].tasks-expanded > .practice-rail > .practice-task-content {
+    position:absolute; top:100%; left:0; width:52%; max-height:calc(100dvh - 96px);
+    margin:0; z-index:2; border:1px solid var(--line); box-shadow:0 6px 16px #19493718;
+  }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active][data-mode] .practice-stage {
+    grid-template-columns:minmax(0,52fr) minmax(0,48fr);
+    grid-template-rows:auto minmax(0,1fr) !important; height:0 !important; gap:0; overflow:auto;
+  }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active][data-mode] .practice-stage.has-focus {
+    grid-template-rows:auto auto minmax(0,1fr) !important;
+  }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active][data-mode=tutor] .practice-stage {
+    grid-template-rows:minmax(0,1fr) !important;
+  }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active] .practice-stage > .practice-identity { padding:4px 10px; }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active] .practice-thread .is-current-response .partner-text { font-size:19px; }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active][data-mode] .practice-stage > .practice-tools {
+    grid-column:2; grid-row:1/-1; min-height:0; min-width:0; overflow:auto; max-height:100%;
+    flex-flow:column nowrap; padding:8px 10px max(8px,env(safe-area-inset-bottom)); gap:6px;
+    border-top:0; border-left:1px solid var(--line);
+  }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active] .practice-tools > .practice-controls { flex:none; width:100%; }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active] .practice-tools .practice-current-goal { max-height:72px; }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active] .practice-tools .practice-current-goal > p { font-size:15px; }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active] .practice-tools .recording-error {
+    max-height:none; padding:6px 10px; gap:0;
+  }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active] .practice-tools:has(.recording-error a) .practice-current-goal,
+  .learning-shell.is-practice-shell .learner-practice[data-state=active] .practice-controls:has(.recording-error a) .speaking-cue p { display:none; }
+}
+@media (orientation:landscape) and (max-height:540px) and (min-width:901px) {
+  .learning-shell.is-practice-shell .learner-practice[data-state=active][data-mode=practice] {
+    display:grid; grid-template-columns:clamp(200px,22vw,280px) minmax(0,1fr); grid-template-rows:minmax(0,1fr);
+  }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active][data-mode=practice] > .practice-rail {
+    padding:12px; overflow:auto; height:100%;
+  }
+  .learning-shell.is-practice-shell .learner-practice[data-state=active][data-mode] .practice-stage { height:100% !important; }
+}

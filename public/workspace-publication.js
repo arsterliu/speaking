@@ -1,5 +1,6 @@
 import {workspacePage,navigateWorkspace,replaceWorkspaceState} from './workspace-routes.js';
 import { createDesignHelpers } from './workspace-design.js';
+import {usageHelp} from './workspace-help.js';
 import { createCourseReviewContent } from './course-review-content.js';
 import {createArtImages} from './course-art-images.js';
 import {courseWorkflow} from './course-workflow.js';
@@ -45,9 +46,9 @@ export function createPublicationViews(ui) {
     const box=section(`发布范围：${scopeLabel()}`,p(publicationMaterialMessage(info),info.ready?'form-note':'step-note'));
     if(d.source?.valid!==false&&d.source?.pages)box.append(p(`引用材料：${d.source.title} · 修订 ${info.revision} · 第 ${d.source.pages.map(p=>p.number).join('、')} 页`,'form-note'));
     if(info.code==='course_use_required'){
-      box.append(p('这里只确认本课引用内容的发布用途。整份材料的可见范围和下载权限保持不变。','form-note'));
+      box.append(usageHelp(ui,'staff'));
       if(info.canConfirmCourseUse&&d.writable!==false){const request=boundRequest();box.append(actionPanel({label:'确认本课引用用途',title:'确认公共课程用途',variant:'modal',primary:true,
-        description:'请核对上述材料版本和选用页面。确认仅适用于这门课，不会开放整份材料，也不会直接发布课程。',
+        description:'请核对上述材料版本和选用页面。',
         content:form('保存用途确认',[p(`课程：${d.proposal?.title??'当前课时'} · 修订 ${d.revision}`),p(`材料：${d.source?.title??'当前引用材料'} · 修订 ${info.revision} · 第 ${(d.source?.pages??[]).map(p=>p.number).join('、')} 页`),p(d.source?.usageNote??'请核对材料使用说明。','form-note'),check('已核对材料使用说明，确认本课选用内容可用于公共课程','confirmed')],async data=>{
           await api(`${base()}/drafts/${d.id}/confirm-use`,{method:'POST',body:request({revision:d.revision,selectionId:info.selectionId,scope:info.scope,confirmed:data.confirmed==='on'})});
           await render();notice('本课引用用途已确认，课程审核和预演记录保留。');
@@ -230,7 +231,7 @@ export function createPublicationViews(ui) {
       if(authors.length){const collaboration=disclosure('分配协作教师',p('协作范围仅允许本机构获编课授权的教师，保存时以本次选择为准。','form-note'),form('保存协作范围',controls,async data=>{await api(`${base()}/drafts/${d.id}/editors`,{method:'POST',body:{requestId:crypto.randomUUID(),revision:d.revision,membershipIds:authors.filter(a=>data[`editor-${a.id}`]==='on').map(a=>a.id)}});notice('协作范围已保存。');}));if(workspace)information.push(collaboration);else box.append(collaboration);}
     }return workspace?{controls:box,information,headerActions,canEdit:cap.edit,publicationTask,scopeLabel:d.approval==='published'?scopeLabel():(area()==='platform'?'发布后各机构可使用':'发布后仅本机构可使用'),history:historyPanel(info),publications:info.publications}:box;
   }
-  async function permissionPanel(){const people=await api(`${base()}/permissions`),box=section('教师内容权限');box.append(p('编课、审核和发布分别授权。教师可以只审核，不必同时开放编课。'));
+  async function permissionPanel(){const people=await api(`${base()}/permissions`),box=section('教师内容权限',usageHelp(ui,'staff'));
     for(const person of people){const review=el('input',{type:'checkbox',name:'canReview',value:'on',checked:person.canReview?'':undefined}),publish=el('input',{type:'checkbox',name:'canPublish',value:'on',checked:person.canPublish?'':undefined});
       box.append(disclosure(person.displayName,form('保存权限',[el('label',{class:'check-field'},review,el('span',{},'课程审核')),el('label',{class:'check-field'},publish,el('span',{},'课程发布'))],async data=>{await api(`${base()}/permissions`,{method:'PUT',body:{requestId:crypto.randomUUID(),membershipId:person.id,canReview:data.canReview==='on',canPublish:data.canPublish==='on'}});await render();notice('审核与发布权限已更新。');})));
     }if(!people.length)box.append(p('先邀请教师加入机构，再按职责开放权限。'));return box;

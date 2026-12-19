@@ -1,6 +1,11 @@
 import { accountGuidance } from './workspace-guidance.js';
+export function recordingStatus(auth) {
+  return ({active:'已授权',not_recorded:'尚未授权',expired:'授权已到期',revoked:'已停止授权',superseded:'需要重新确认',outdated:'需要重新确认'})[auth.status]??'请核对授权状态';
+}
 // Presentation helpers only. Authorization stays in the workspace API.
 export function singleWorkspace(context) {
+  // Selecting an institution is forbidden until the initial password is changed.
+  if(context.mustChangePassword)return {tenantId:null,path:'/account'};
   if(context.guardianLinks?.length)return !context.isPlatformAdmin&&context.memberships.length===0?{tenantId:null,path:'/learn?view=children'}:null;
   if (context.isPlatformAdmin || context.memberships.length !== 1) return null;
   const access = context.memberships[0], roles = access.membership.roles;

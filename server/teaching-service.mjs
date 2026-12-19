@@ -187,7 +187,12 @@ export function createTeachingService(database, { now = Date.now } = {}) {
       const ctx=await access(tx,actor,tenantId); requireValue(ctx.membership.roles.includes('student'),'TEACHING_FORBIDDEN','需要学生身份。',403);
       const row=await student(tx,tenantId,ctx.membership.id);
       const classes=(await tx.query("SELECT c.* FROM speaking.classes c JOIN speaking.class_enrollments e ON e.tenant_id=c.tenant_id AND e.class_id=c.id WHERE e.tenant_id=$1 AND e.membership_id=$2 AND e.status='active' AND c.status='active' ORDER BY c.created_at,c.id",[tenantId,row.id])).rows.map(courseClass);
-      return {student:await studentDto(tx,row),classes,serviceAvailable:ctx.serviceAvailable};
+      // Only the deadline belongs on the home page. Keep family details on the confirmation page.
+      const pending=(await tx.query(`SELECT expires_at FROM speaking.student_family_requests
+        WHERE tenant_id=$1 AND student_membership_id=$2 AND status='pending' AND expires_at>$3`,
+        [tenantId,row.id,new Date(now())])).rows[0];
+      return {student:await studentDto(tx,row),classes,serviceAvailable:ctx.serviceAvailable,
+        ...(pending?{familyConfirmationDueAt:new Date(pending.expires_at).toISOString()}:{})};
     }),
     assertStudentCanRecord: (actor,tenantId) => transaction(async tx => {
       const ctx=await access(tx,actor,tenantId); requireValue(ctx.membership.roles.includes('student'),'TEACHING_FORBIDDEN','需要学生身份。',403);

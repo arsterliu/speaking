@@ -1,7 +1,7 @@
 import {workspacePage} from './workspace-routes.js';
 import {memberLabels} from './workspace-organization.js';
 // Classroom views share the authenticated shell; no identity is read from browser storage.
-import { createDesignHelpers } from './workspace-design.js';
+import {createDesignHelpers,recordingStatus} from './workspace-design.js';
 export function createTeachingViews(ui) {
   const { el, p, button, field, form, empty, section, heading, api, current, render, notice, dateText } = ui;
   const {disclosure,searchableList,confirmAction}=createDesignHelpers({el,p});
@@ -25,7 +25,7 @@ export function createTeachingViews(ui) {
   const base = area => `/api/${area}/${current().tenant.id}`;
   const canManage=()=>current()?.membership.roles.some(role=>['org_owner','org_admin'].includes(role));
   async function stopConsent(area, pupil) {
-    if(!await confirmAction(`停止 ${pupil.displayName} 的录音授权？`,'已开启的学生模式会同时结束。重新授权需由机构核对材料后登记。','停止授权')) return;
+    if(!await confirmAction(`停止 ${pupil.displayName} 的录音授权？`,'请核对学生姓名后再停止授权。','停止授权')) return;
     await api(`${base(area)}/students/${pupil.id}/authorization`,{method:'DELETE',body:{reason:'learner_request'}});
     await render(); notice('录音授权已停止，已开启的学生模式同时失效。');
   }
@@ -148,7 +148,7 @@ export function createTeachingViews(ui) {
       main.append(el('a',{class:'class-return',href:'/teach'},'← 我的班级'));
       main.append(heading(null,group.name,`${group.students.length} 位学生`));
       await ui.learningViews.assignments(main,group);
-      const list=section('班级学生',p('学生使用自己的账号和设备练习。首次语音用途确认在学生端完成。'));
+      const list=section('班级学生');
       for(const pupil of group.students)list.append(el('article',{class:'roster-row'},el('div',{},el('h3',{},pupil.displayName),p(`${pupil.studentNumber||'未填学号'} · ${pupil.grade||'未填年级'}`)),consentBadge(pupil.authorization),el('a',{href:`/teach?view=students&person=${pupil.id}`},'查看档案')));
       if(!group.students.length) list.append(...[empty('等待学生加入',canManage()?'请在班级管理中安排学生入班。':'请联系机构管理员安排学生入班。'),canManage()?el('a',{href:`/org?view=classes&class=${group.id}`},'安排班级学生'):null].filter(Boolean));
       main.append(list);return;
@@ -170,7 +170,9 @@ export function createTeachingViews(ui) {
     if(!query.has('session')){
       const title=learningPage==='history'?'练习记录':learningPage==='review'?'待复习':`你好，${pupil.displayName}`;
       main.append(heading(current().tenant.name,title));
-      if(!pupil.authorization.allowed)main.append(section('首次使用语音练习',p('开始录音前，请监护人阅读并确认语音用途；可以先查看老师布置的任务。'),el('a',{href:'/learn?view=voice'},'查看说明并确认 →')));
+      if(!learningPage&&data.familyConfirmationDueAt)main.append(el('a',{class:'step-note family-pending',href:'/learn?view=family'},
+        el('strong',{},'有家长申请关联，去确认 →'),el('span',{},`请在 ${dateText(data.familyConfirmationDueAt)} 前完成确认和机构核对`)));
+      if(!pupil.authorization.allowed)main.append(section(`录音授权 · ${recordingStatus(pupil.authorization)}`,el('a',{href:'/learn?view=voice',class:'button-link secondary'},'前往语音与设备')));
     }
     await ui.learningViews.learner(main);
     if(!query.has('session'))main.append(disclosure('我的班级',...data.classes.map(c=>p(c.name))));
