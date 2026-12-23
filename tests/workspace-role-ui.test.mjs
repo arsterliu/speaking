@@ -99,7 +99,12 @@ test('首页能力使用当前授权，恢复提示与静态模块通过真实 H
   t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await server.authoringClosed;await server.materialsClosed;});
   const module=await fetch(`${f.baseURL}/workspace-guidance.js`);assert.equal(module.status,200);assert.match(module.headers.get('content-type'),/javascript/);
   const skin=await fetch(`${f.baseURL}/theme.css`);assert.equal(skin.status,200);assert.match(skin.headers.get('content-type'),/text\/css/);
-  const loginPage=await fetch(`${f.baseURL}/login`);assert.match(await loginPage.text(),/href="\/theme\.css"/);
+  const loginPage=await fetch(f.baseURL+'/login');
+  const theme=(await loginPage.text()).match(/href="(\/_ui\/[a-f0-9]{20}\/theme\.css)"/);
+  assert.ok(theme);
+  const versionedSkin=await fetch(f.baseURL+theme[1]);
+  assert.equal(versionedSkin.status,200);
+  assert.equal(await versionedSkin.text(),await skin.text());
   const studioModule=await fetch(`${f.baseURL}/workspace-authoring-studio.js`);assert.equal(studioModule.status,200);assert.match(studioModule.headers.get('content-type'),/javascript/);assert.match(await studioModule.text(),/export function createAuthoringStudio/);
   const reportModule=await fetch(`${f.baseURL}/workspace-preview-report.js`);assert.equal(reportModule.status,200);assert.match(reportModule.headers.get('content-type'),/javascript/);assert.match(await reportModule.text(),/export function createPreviewReport/);
   for(const path of ['/practice-conversation.js','/preview-notes.js']){const resource=await fetch(f.baseURL+path);assert.equal(resource.status,200);assert.match(resource.headers.get('content-type'),/javascript/);}

@@ -113,7 +113,7 @@ test('图片 HTTP 上传和读取遵守登录、CSRF 与机构边界；前端模
   const pending=['/workspace.js'],seen=new Set();
   while(pending.length){const path=pending.pop();if(seen.has(path))continue;seen.add(path);
     const module=await fetch(`${f.baseURL}${path}`);assert.equal(module.status,200,path);assert.match(module.headers.get('content-type'),/javascript/u,path);
-    const source=await module.text();for(const match of source.matchAll(/\b(?:from\s*|import\s*)['"](\.[^'"]+\.js)['"]/gu))pending.push(new URL(match[1],`${f.baseURL}${path}`).pathname);
+    const source=await module.text();for(const match of source.matchAll(/\b(?:from\s*|import\s*\(?\s*)['"](\.[^'"]+\.js)['"]/gu))pending.push(new URL(match[1],`${f.baseURL}${path}`).pathname);
   }
   for(const path of ['/workspace-course-art.js','/course-art-images.js','/curriculum-art-settings.js'])assert.ok(seen.has(path),`${path} must be reachable from the workspace`);
 });

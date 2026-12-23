@@ -5,7 +5,7 @@ import {createStudentFamily} from './student-family.mjs';
 import {accountProfilesHttp} from './account-profiles-http.mjs';
 import {workspaceRoute,canonicalWorkspaceHref} from '../public/workspace-routes.js';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { workspaceAssets } from './workspace-assets.mjs';
 import { createHmac } from 'node:crypto';
 import { createTenantService } from './tenant-service.mjs';
 import { createInvitationService } from './invitations.mjs';
@@ -138,6 +138,7 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
     cookies(res, [`${stationCookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? Math.max(0, Math.floor((Date.parse(expiresAt)-Date.now())/1000)) : 0}${baseURL.startsWith('https:') ? '; Secure' : ''}`]);
   }
   const configured = Boolean(database && auth);
+  const assets = workspaceAssets(publicFiles);
   function json(res, value, status = 200) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(value)); }
   function redirect(res, location) { res.writeHead(303, { Location: location }); res.end(); }
   function sendRecording(req,res,{bytes,mimeType}) {
@@ -285,11 +286,9 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
         return json(res, { ready }, ready ? 200 : 503);
       }
       if (path === '/favicon.ico') { res.writeHead(204); return res.end(); }
-      if (req.method === 'GET' && publicFiles[path]) {
-        const [file, type] = publicFiles[path]; res.writeHead(200, { 'Content-Type': type }); return res.end(await readFile(new URL(`../public/${file}`, import.meta.url)));
-      }
+      if (req.method === 'GET' && assets.serve(res,path)) return;
       if (req.method === 'GET' && ['/login', '/join', '/family-join'].includes(path)) {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(await readFile(new URL('../public/workspace.html', import.meta.url)));
+        return assets.document(res,path,configured);
       }
       if (path === '/api/account/status' && req.method === 'GET') return json(res, { configured });
       const write = !['GET', 'HEAD'].includes(req.method);
@@ -351,7 +350,9 @@ export function createWorkspaceApp({ database, auth, baseURL, secret, legacy, ca
         const canonical=canonicalWorkspaceHref(path+requestURL.search);
         requireValue(pageRoute?.deep||canonical===path+requestURL.search,'NOT_FOUND','页面不存在，请从工作台进入。',404);
         if(canonical!==path+requestURL.search)return redirect(res,canonical);
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(await readFile(new URL('../public/workspace.html', import.meta.url)));
+        // Partial navigation must pass the very same role, tenant and password checks.
+        if (req.headers['x-workspace-view'] === assets.version) return json(res, await context(login));
+        return assets.document(res,path,configured);
       }
       // Old endpoints and assets are delegated only after a fresh platform-role check.
       if (legacy && (path === '/admin/lab' || !path.startsWith('/api/') && !pages.includes(path)

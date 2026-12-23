@@ -195,6 +195,8 @@ form>button[type=submit]{justify-self:start;min-width:144px}.auth-card form>butt
 .auth-card .disclosure{background:transparent}.auth-card .disclosure>summary{font-size:.9rem}
 .auth-card h1{font-size:1.6rem;outline:none}.auth-card .support-link{font-size:.9rem}
 .auth-story .story-headline{font-size:clamp(2.3rem,4vw,3.4rem);font-weight:700;line-height:1.3;letter-spacing:-.03em}
+.loading > .inline-loading { animation:workspace-pending .18s step-end backwards; }
+@keyframes workspace-pending { from { visibility:hidden; opacity:0 } to { visibility:visible; opacity:1 } }
 .inline-loading {
   display:flex; align-items:center; gap:10px; padding:24px 0;
   color:var(--muted); font-size:.95rem;

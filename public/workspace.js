@@ -1,30 +1,19 @@
-import {createProfileViews} from './workspace-profiles.js';
-import {workspacePage,navigateWorkspace,replaceWorkspace,canonicalWorkspaceHref} from './workspace-routes.js';
-import { createTeachingViews } from './workspace-teaching.js';
-import {createOrganizationViews} from './workspace-organization.js';
-import { createLearningViews } from './workspace-learning.js';
-import { createIssueViews } from './workspace-issues.js';
-import { createUsageViews } from './workspace-usage.js';
-import { createFamilyViews } from './workspace-family.js';
-import { createMaterialViews } from './workspace-materials.js';
-import {createSpeechViews} from './workspace-speech.js';
-import { createAuthoringViews } from './workspace-authoring.js';
-import { createPublicationViews } from './workspace-publication.js';
-import { createWorkspaceHomeViews } from './workspace-home.js';
+import {workspacePage,workspaceRoute,navigateWorkspace,replaceWorkspace,canonicalWorkspaceHref} from './workspace-routes.js';
 import { adminLinks, adminDestination, createDesignHelpers, singleWorkspace, usesLearningShell, pageRecovery } from './workspace-design.js';
 import { accountGuidance } from './workspace-guidance.js';
-import {renderWorkspaceHelp,safeHelpReturn} from './workspace-help.js';
 const app = document.querySelector('#app');
-const path = workspacePage().area;
+let path = workspacePage().area;
 const identityChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('speaking-workspace-identity') : null;
 const protectedPage = !['/login','/join','/family-join','/station'].includes(path);
 identityChannel?.addEventListener('message', event => {
   if (!protectedPage && path !== '/station') return;
+  pendingNavigation?.abort();
+  pageRenderGeneration++;
   if (event.data === 'student-mode') { app.replaceChildren(); replaceWorkspace('/station'); }
   if (event.data === 'identity-changed') { app.replaceChildren(); replaceWorkspace('/workspaces'); }
 });
 // Do not preserve a teacher's roster in browser back/forward cache on a shared device.
-window.addEventListener('pagehide', () => { if (protectedPage) app.replaceChildren(); });
+window.addEventListener('pagehide', () => { if (protectedPage) {pageRenderGeneration++;app.replaceChildren();} });
 window.addEventListener('pageshow', event => { if (event.persisted && protectedPage && path!=='/learn') location.reload(); });
 const roleNames = { org_owner: '机构负责人', org_admin: '教务管理员', teacher: '教师', student: '学生' };
 const stateNames = { trial: '试用中', active: '已启用', suspended: '已停用', closed: '已关闭', removed: '已移除', pending: '待接受', accepted: '已接受', revoked: '已撤销', expired: '已过期' };
@@ -101,6 +90,7 @@ async function api(url, { method = 'GET', body, rawBody, anonymous = false, csrf
     if (response.status === 401 && !anonymous && !['/join','/family-join','/station'].includes(path)) navigateWorkspace('/login?reason=expired');
     throw Object.assign(new Error(result.error?.message || '操作未完成，请稍后重试。'),{status:response.status,code:result.error?.code});
   }
+  if (url==='/api/account/logout')pendingNavigation?.abort();
   if (method === 'POST' && /^\/api\/teach\/[^/]+\/classes\/[^/]+\/station$/u.test(url)) identityChannel?.postMessage('student-mode');
   if (method === 'POST' && (['/api/account/login','/api/account/logout','/api/station/exit'].includes(url)||/^\/api\/family\/[^/]+\/links\/[^/]+\/handoff$/u.test(url))) identityChannel?.postMessage('identity-changed');
   return result;
@@ -153,8 +143,7 @@ async function enterWorkspace() {
   navigateWorkspace(destination?.path??'/workspaces');
 }
 async function loginView() {
-  const status = await api('/api/account/status', { anonymous: true });
-  if (!status.configured) return authLayout('登录暂未开放', '平台正在准备账号服务。开放后，机构会向你发放账号。', p('请联系所在机构确认开放时间。'));
+  if (document.documentElement.dataset.configured==='false') return authLayout('登录暂未开放', '平台正在准备账号服务。开放后，机构会向你发放账号。', p('请联系所在机构确认开放时间。'));
   const forFamily=workspacePage().query.get('reason')==='family';
   authLayout('登录账号',forFamily?'请登录提交关联申请时使用的家长账号。':'使用统一账号登录，进入你的工作台或学习页面。',
   new URLSearchParams(workspacePage().query).get('reason')==='handoff'?p('家长已退出。请学生本人登录，并核对自己的姓名和机构。','step-note'):null,
@@ -249,7 +238,7 @@ function mountAreaLinks(main,links){
     (match??title).focus({preventScroll:true});
   }
 }
-async function mountTeacherLinks(main,view){
+async function mountTeacherLinks(main,view,teachingViews){
   if(!main.closest('.shell')||!current())return;
   const base=`/api/teach/${current().tenant.id}`;
   // Optional course permissions should not block the class list or a profile.
@@ -265,7 +254,7 @@ async function mountTeacherLinks(main,view){
   if(!main.isConnected)return;
   const tabs=teachingViews.teacherTabs(view,permissions);
   if(retry){
-    tabs.append(button('重新加载课程菜单',()=>mountTeacherLinks(main,view),'secondary small'));
+    tabs.append(button('重新加载课程菜单',()=>mountTeacherLinks(main,view,teachingViews),'secondary small'));
   }
   mountAreaLinks(main,tabs);
 }
@@ -277,7 +266,7 @@ document.addEventListener('pointerdown',event=>{
 function shell() {
   const access = current(); const nav = el('nav', { 'aria-label': '工作台导航' });
   const helpQuery=new URLSearchParams(workspacePage().query),inHelp=path==='/account'&&helpQuery.get('view')==='help';
-  const helpHref=`/account?view=help&returnTo=${encodeURIComponent(inHelp?safeHelpReturn(helpQuery.get('returnTo')):workspacePage().area+('?'+workspacePage().query.toString()))}`;
+  const helpHref=`/account?view=help&returnTo=${encodeURIComponent(inHelp?helpViews.safeHelpReturn(helpQuery.get('returnTo')):workspacePage().area+('?'+workspacePage().query.toString()))}`;
   if(usesLearningShell(ctx,path)){
     const practicing=new URLSearchParams(workspacePage().query).has('session');
     const familyView=path==='/learn'&&new URLSearchParams(workspacePage().query).get('view')==='children'||!ctx.memberships.some(x=>x.membership.roles.includes('student'))&&ctx.guardianLinks?.length>0;
@@ -346,7 +335,10 @@ function shell() {
   return main;
 }
 async function workspaces(main) {
-  if(!ctx.memberships.length&&!ctx.isPlatformAdmin&&!ctx.guardianLinks?.length&&await profileViews.applications(main,{optional:true}))return;
+  if(!ctx.memberships.length&&!ctx.isPlatformAdmin&&!ctx.guardianLinks?.length){
+    await profiles();
+    if(await profileViews.applications(main,{optional:true}))return;
+  }
   if(!usesLearningShell(ctx,path)){
     const single=singleWorkspace(ctx);
     if(single?.path.startsWith('/workspaces')&&!current()){
@@ -386,51 +378,23 @@ function inviteList(items, prefix, refresh) {
     el('div', { class: 'actions' }, badge(item.status), ['pending', 'expired'].includes(item.status) ? button('撤销', async () => { await api(`${prefix}/${item.id}`, { method: 'DELETE' }); await refresh(item.id); notice('邀请已撤销。'); }, 'secondary small') : null)));
   return list.children.length ? list : empty('暂无邀请', '生成邀请后，可以在这里查看接受情况。');
 }
-async function admin(main) {
-  const adminView=new URLSearchParams(workspacePage().query).get('view')??'tenants';
+function adminLibraryLinks(main,adminView){
   if(['published','legacy'].includes(adminView))main.append(el('nav',{class:'subnav','aria-label':'课程库范围'},... [['published','已发布课时'],['legacy','历史课程']].map(([view,label])=>el('a',{href:`/admin?view=${view}`,'aria-current':view===adminView?'page':undefined},label))));
-  if(adminView==='materials')return materialViews.view(main);
-  if(adminView==='courses'&&['versions','availability'].includes(new URLSearchParams(workspacePage().query).get('courseView')))return learningViews.platform(main);
-  if(['authoring','courses'].includes(adminView))return authoringViews.view(main);
-  if(adminView==='models')return authoringViews.modelView(main);
-  if(adminView==='speech')return speechViews.platform(main);
-  if(adminView==='operations'){
-    const {operationsView}=await import('./workspace-operations.js');
-    return operationsView(main,{el,p,heading,api,button});
-  }
-  if(adminView==='recordings') {
-    const endpoint='/api/platform/recordings',setting=await api(endpoint);
-    const days=field('录音保留天数','days',{type:'number',min:1,max:setting.maxDays,step:1});
-    days.querySelector('input').value=setting.days;
-    main.append(heading('系统设置','录音留存','适用于开启录音留存的作业。修改期限从新提交的录音开始生效。'),
-      section('保留期限',!setting.available?p('作业录音存储尚未配置。','step-note'):null,
-        form('保存保留期限',[days],async data=>{
-          await api(endpoint,{method:'PUT',body:{days:Number(data.days)}});
-          await render();notice('录音保留期限已更新。',{transient:true});
-        })));
-    return;
-  }
-  if(adminView==='issues')return issueViews.view(main);
-  if(['review','published'].includes(adminView))return publicationViews.view(main);
-  if(adminView==='usage')return createUsageViews({el,p,button,field,form,section,heading,api,render,notice,dateText}).platform(main);
-  if(new URLSearchParams(workspacePage().query).get('view')==='legacy')return learningViews.platform(main);
-  return profileViews.platform(main);
 }
-async function organization(main) {
-  const profileView=new URLSearchParams(workspacePage().query).get('view');
-  mountAreaLinks(main,teachingViews.orgTabs(profileView??'classes'));
-  if(['students','teachers'].includes(profileView))return profileViews.directory(main,profileView==='students'?'student':'teacher');
-  if(!profileView||['classes','courses'].includes(profileView))return teachingViews.organization(main);
-  if(profileView==='issues')return issueViews.view(main);
-  if(['review','published'].includes(profileView))return publicationViews.view(main);
-  if(profileView==='authoring')return authoringViews.view(main);
-  if(profileView==='materials')return materialViews.view(main);
-  const access = current(); if (!access) return navigateWorkspace('/workspaces');
-  return organizationViews.members(main);
+async function recordingSettings(main){
+  const endpoint='/api/platform/recordings',setting=await api(endpoint);
+  const days=field('录音保留天数','days',{type:'number',min:1,max:setting.maxDays,step:1});
+  days.querySelector('input').value=setting.days;
+  main.append(heading('系统设置','录音留存','适用于开启录音留存的作业。修改期限从新提交的录音开始生效。'),
+    section('保留期限',!setting.available?p('作业录音存储尚未配置。','step-note'):null,
+      form('保存保留期限',[days],async data=>{
+        await api(endpoint,{method:'PUT',body:{days:Number(data.days)}});
+        await render();notice('录音保留期限已更新。',{transient:true});
+      })));
 }
 async function account(main) {
   const query=new URLSearchParams(workspacePage().query);
-  if(query.get('view')==='help')return renderWorkspaceHelp({el,p,section,heading},main,ctx,query,await api('/api/recordings/policy').catch(()=>null));
+  if(query.get('view')==='help')return helpViews.renderWorkspaceHelp({el,p,section,heading},main,ctx,query,await api('/api/recordings/policy').catch(()=>null));
   if(query.get('view')==='family-requests'&&!ctx.mustChangePassword)return profileViews.applications(main,{linked:ctx.guardianLinks?.length>0});
   document.title='账号设置 · 开口小伙伴';
   main.classList.add('account-main');
@@ -459,46 +423,37 @@ async function account(main) {
     help,el('a',{href:'/account?view=help&returnTo=%2Faccount',target:'_blank',rel:'noopener'},'查看使用帮助（新页面）'));
 }
 let pageRenderGeneration=0;
-async function renderPage() {
+async function renderPage(nextContext) {
   const mark=++pageRenderGeneration;
-  speechViews.clear();
-  materialViews.clear();
-  authoringViews.clear();
-  learningViews.clear();
-  familyViews.clear();
+  clearViews();
   if (path === '/login') return loginView();
   if (path === '/join') return joinView();
-  if (path === '/family-join') return familyRequestToken?profileViews.familyJoin(familyRequestToken):familyViews.join(inviteToken);
-  const context = await api('/api/workspace/context');
+  if (path === '/family-join') {
+    await (familyRequestToken?profiles():family());
+    if(mark!==pageRenderGeneration)return;
+    return familyRequestToken?profileViews.familyJoin(familyRequestToken):familyViews.join(inviteToken);
+  }
+  const [context,show] = await Promise.all([nextContext??api('/api/workspace/context'),pageRenderer(workspacePage())]);
   if(mark!==pageRenderGeneration||path==='/learn'&&document.hidden)return;
   ctx=context;
   if(ctx.mustChangePassword&&path!=='/account'){replaceWorkspace('/account');return;}
+  const scroll=document.querySelector('.sidebar')?.scrollTop;
   const main = shell();
-  const loading=p('正在加载，请稍等…','inline-loading');loading.setAttribute('role','status');main.append(loading);main.setAttribute('aria-busy','true');
+  if(scroll)document.querySelector('.sidebar')?.scrollTo(0,scroll);
+  const loading=p('正在加载，请稍等…','inline-loading');loading.setAttribute('role','status');
+  main.setAttribute('aria-busy','true');
+  const delay=setTimeout(()=>{if(main.isConnected)main.append(loading);},180);
   try {
-    if (path === '/admin') return await admin(main);
-    if (path === '/org') return await organization(main);
-    if (path === '/account') return await account(main);
-    if (path === '/teach') {
-      const view=workspacePage().query.get('view');
-      void mountTeacherLinks(main,view);
-      if(['profile','students','teachers'].includes(view))return view==='profile'?await profileViews.detail(main,current().membership.id,'teach'):await profileViews.directory(main,'student','teach');
-      if(view==='materials')return await materialViews.view(main);
-      if(view==='authoring')return await authoringViews.view(main);
-      if(view==='issues')return await issueViews.view(main);
-      if(['review','published'].includes(view))return await publicationViews.view(main);
-      return await teachingViews.teacher(main);
-    }
-    if (path === '/learn') return new URLSearchParams(workspacePage().query).get('view')==='children'?await familyViews.learner(main):await teachingViews.learner(main);
-    return await workspaces(main);
-  } finally {loading.remove();main.removeAttribute('aria-busy');}
+    return await show(main);
+  } finally {clearTimeout(delay);loading.remove();main.removeAttribute('aria-busy');}
 }
-async function render() {
+async function render(nextContext) {
   const previousFocus=document.activeElement;
   const mark=pageRenderGeneration+1;
   try {
-    await renderPage();
-    if(previousFocus&&previousFocus!==document.body&&!previousFocus.isConnected){
+    await renderPage(nextContext);
+    if(mark!==pageRenderGeneration)return;
+    if(nextContext||previousFocus&&previousFocus!==document.body&&!previousFocus.isConnected){
       const title=document.querySelector('#main h1');if(title){title.tabIndex=-1;title.focus({preventScroll:true});}
     }
   }
@@ -514,21 +469,195 @@ async function render() {
     panel.focus();
   }
 }
-const issueViews=createIssueViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText});
-const homeViews=createWorkspaceHomeViews({el,p,section,heading,api,dateText});
-const learningViews=createLearningViews({issues:issueViews,el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText});
-const materialViews=createMaterialViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText});
-const publicationViews=createPublicationViews({issues:issueViews,el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText});
-const speechViews=createSpeechViews({el,p,button,field,form,section,heading,api,render,notice});
-const authoringViews=createAuthoringViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,publication:publicationViews,noteActor:()=>ctx?.username});
-const familyViews=createFamilyViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,authLayout,getContext:()=>ctx,setContext:value=>{ctx=value;}});
-const profileViews=createProfileViews({el,p,button,field,form,section,heading,api,current,render,notice,dateText,setContext:value=>{ctx=value;}});
-const organizationViews=createOrganizationViews({el,p,button,section,heading,api,current,render,notice,dateText,rolesText,badge});
-const teachingViews=createTeachingViews({el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,learningViews,familyViews,profileViews,organizationViews});
-window.addEventListener('pagehide',()=>familyViews.clear());
-window.addEventListener('pagehide',()=>materialViews.clear());
-window.addEventListener('pagehide',()=>authoringViews.clear());
-window.addEventListener('pagehide',()=>speechViews.clear());
+// Load the requested feature in parallel with session validation. Keep the
+// recording/visibility listeners scoped to one document, even on Back/Forward.
+const ui = {
+  el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText,
+  authLayout,rolesText,badge,getContext:()=>ctx,setContext:value=>{ctx=value;}
+};
+let issueViews,homeViews,learningViews,materialViews,publicationViews,speechViews;
+let authoringViews,familyViews,profileViews,organizationViews,helpViews;
+
+async function issues(){
+  return issueViews??=(await import('./workspace-issues.js')).createIssueViews(ui);
+}
+async function learning(){
+  if(learningViews)return;
+  const [module,reports]=await Promise.all([import('./workspace-learning.js'),issues()]);
+  learningViews??=module.createLearningViews({...ui,issues:reports});
+}
+async function publication(){
+  if(publicationViews)return;
+  const [module,reports]=await Promise.all([import('./workspace-publication.js'),issues()]);
+  publicationViews??=module.createPublicationViews({...ui,issues:reports});
+}
+async function authoring(){
+  const [module]=await Promise.all([import('./workspace-authoring.js'),publication()]);
+  authoringViews??=module.createAuthoringViews({...ui,publication:publicationViews,noteActor:()=>ctx?.username});
+}
+async function profiles(){
+  profileViews??=(await import('./workspace-profiles.js')).createProfileViews(ui);
+}
+async function family(){
+  familyViews??=(await import('./workspace-family.js')).createFamilyViews(ui);
+}
+
+// Resolve one renderer per route. Mount only after the caller has verified the
+// current identity and discarded superseded navigations.
+async function managementView(area,query){
+  const view=query.get('view');
+  if(view==='materials'){
+    materialViews??=(await import('./workspace-materials.js')).createMaterialViews(ui);
+    return materialViews.view;
+  }
+  if(view==='issues')return (await issues()).view;
+  if(view==='review'||view==='published'){
+    await publication();
+    return publicationViews.view;
+  }
+  if(view==='authoring'){
+    await authoring();
+    return authoringViews.view;
+  }
+  if(area!=='/admin'){
+    if(['students','teachers','profile'].includes(view)){
+      await profiles();
+      if(view==='profile'&&area==='/teach')return main=>profileViews.detail(main,current().membership.id,'teach');
+      if(view!=='profile')return main=>profileViews.directory(main,area==='/org'&&view==='teachers'?'teacher':'student',area.slice(1));
+    }
+    if(query.has('class'))await learning();
+    return null;
+  }
+  if(view==='legacy'||view==='courses'&&['versions','availability'].includes(query.get('courseView'))){
+    await learning();
+    return learningViews.platform;
+  }
+  if(view==='models'||view==='courses'){
+    await authoring();
+    return view==='models'?authoringViews.modelView:authoringViews.view;
+  }
+  if(view==='speech'){
+    speechViews??=(await import('./workspace-speech.js')).createSpeechViews(ui);
+    return speechViews.platform;
+  }
+  if(view==='operations'){
+    const {operationsView}=await import('./workspace-operations.js');
+    return main=>operationsView(main,ui);
+  }
+  if(view==='recordings')return recordingSettings;
+  if(view==='usage')return (await import('./workspace-usage.js')).createUsageViews(ui).platform;
+  await profiles();
+  return profileViews.platform;
+}
+async function pageRenderer({area,query}){
+  const view=query.get('view');
+  if(area==='/account'){
+    if(view==='help')helpViews=await import('./workspace-help.js');
+    if(view==='family-requests')await profiles();
+    return account;
+  }
+  if(area==='/workspaces'){
+    homeViews??=(await import('./workspace-home.js')).createWorkspaceHomeViews(ui);
+    return workspaces;
+  }
+  if(area==='/admin'){
+    const show=await managementView(area,query);
+    return main=>{adminLibraryLinks(main,view);return show(main);};
+  }
+  if(area==='/learn'){
+    const [classes]=await Promise.all([
+      import('./workspace-teaching.js'),learning(),
+      view==='children'&&family(),['profile','family','voice'].includes(view)&&profiles()
+    ]);
+    if(view==='children')return familyViews.learner;
+    return classes.createTeachingViews({...ui,learningViews,profileViews}).learner;
+  }
+  const [classes,org,show]=await Promise.all([
+    import('./workspace-teaching.js'),
+    area==='/org'&&import('./workspace-organization.js'),
+    managementView(area,query)
+  ]);
+  if(org)organizationViews??=org.createOrganizationViews(ui);
+  const tabs=classes.createTeachingViews({...ui,learningViews,profileViews,organizationViews});
+  return main=>{
+    if(area==='/teach'){
+      void mountTeacherLinks(main,view,tabs);
+      return (show??tabs.teacher)(main);
+    }
+    mountAreaLinks(main,tabs.orgTabs(view??'classes'));
+    if(show)return show(main);
+    if(!view||['classes','courses'].includes(view))return tabs.organization(main);
+    return current()?organizationViews.members(main):navigateWorkspace('/workspaces');
+  };
+}
+
+function clearViews(){
+  for(const view of [speechViews,materialViews,authoringViews,learningViews,familyViews])view?.clear();
+}
+window.addEventListener('pagehide',clearViews);
+// Only lightweight views within the same permissions policy share a document.
+// Leave studio, microphone sessions, unsaved edits and identity changes to the browser.
+function canSwitchView(url) {
+  if(url.origin!==location.origin||url.hash||url.searchParams.has('session'))return false;
+  const route=workspaceRoute(url);
+  if(route)return !['authoring','materials','models','speech','operations'].includes(route.query.get('view'))&&
+    !(route.area==='/admin'&&route.query.get('view')==='courses')&&
+    canonicalWorkspaceHref(url.pathname+url.search)===url.pathname+url.search;
+  return ['/account','/workspaces','/learn'].includes(url.pathname);
+}
+let pendingNavigation;
+let mountedPath=location.pathname+location.search;
+async function switchView(url,back=false){
+  const link=url.pathname+url.search;
+  pendingNavigation?.abort();
+  const request=new AbortController();
+  pendingNavigation=request;
+  const old=document.querySelector('#main');
+  old?.setAttribute('aria-busy','true');
+  try{
+    // Request the destination from the server, not just the old session's context.
+    const response=await fetch(link,{headers:{'X-Workspace-View':document.documentElement.dataset.build},
+      signal:request.signal,redirect:'manual',credentials:'same-origin'});
+    const next=response.ok&&response.headers.get('content-type')?.includes('application/json')?await response.json():null;
+    if(request.signal.aborted)return;
+    // Full navigation handles redirects, auth changes, denied access and new builds.
+    if(!next||next.csrf!==ctx.csrf||next.selectedTenantId!==ctx.selectedTenantId||next.mustChangePassword){
+      if(back)location.reload();else location.assign(link);
+      return;
+    }
+    if(!back)history.pushState(null,'',link);
+    mountedPath=link;
+    path=workspacePage().area;
+    noticeTarget().hidden=true;
+    document.title='开口小伙伴';
+    window.scrollTo(0,0);
+    await render(next);
+  }catch{
+    if(!request.signal.aborted)location.assign(link);
+  }finally{
+    if(pendingNavigation===request){pendingNavigation=null;old?.removeAttribute('aria-busy');}
+  }
+}
+if(protectedPage){
+  document.addEventListener('click',event=>{
+    const a=event.target.closest?.('a[href]');
+    if(!a||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey||
+       a.target||a.hasAttribute('download')||a.closest('[contenteditable]')||!ctx||ctx.mustChangePassword||document.querySelector('dialog[open],button[aria-busy=true]'))return;
+    const url=new URL(a.href,location.href);
+    if(url.href===location.href||!canSwitchView(new URL(location.href))||!canSwitchView(url)||
+      (path==='/learn')!==(url.pathname==='/learn'))return;
+    event.preventDefault();
+    void switchView(url);
+  });
+  window.addEventListener('popstate',()=>{
+    if(!ctx)return;
+    if(location.pathname+location.search===mountedPath){pendingNavigation?.abort();return;}
+    const url=new URL(location.href);
+    if(canSwitchView(url))void switchView(url,true);
+    else location.reload();
+  });
+  window.addEventListener('pagehide',()=>pendingNavigation?.abort());
+}
 window.addEventListener('hashchange',()=>{
   if(!['/join','/family-join'].includes(path))return;
   const params=new URLSearchParams(location.hash.slice(1)),token=params.get('token');

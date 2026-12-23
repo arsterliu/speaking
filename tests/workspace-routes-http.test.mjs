@@ -17,7 +17,7 @@ test('深层管理页面刷新、旧入口拒绝、权限和录音策略保留',
   }
   assert.equal((await get('/api/platform/courses/candidates',platform.cookie)).status,404);
 
-  let r=await get('/admin/authoring/lessons/lesson?step=content',platform.cookie);assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/html/);assert.match(r.headers.get('permissions-policy'),/microphone=\(self\)/);assert.match(await r.text(),/src="\/workspace.js"/);
+  let r=await get('/admin/authoring/lessons/lesson?step=content',platform.cookie);assert.equal(r.status,200);assert.match(r.headers.get('content-type'),/html/);assert.match(r.headers.get('permissions-policy'),/microphone=\(self\)/);assert.match(await r.text(),/src="\/_ui\/[a-f0-9]{20}\/workspace\.js"/);
   for(const path of ['/admin?view=authoring','/admin?view=authoring&course=lesson&step=content','/admin?view=materials','/admin?view=review']){
     r=await get(path,platform.cookie);assert.equal(r.status,404);assert.equal(r.headers.get('location'),null);
   }

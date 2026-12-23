@@ -5,6 +5,13 @@
 # Application: SPEAKING_TRUSTED_PROXY_IPS=127.0.0.1
 https://{$SPEAKING_LAN_HOST} {
     tls internal
+    encode zstd gzip {
+        match {
+            header Content-Type text/javascript*
+            header Content-Type text/css*
+            header Content-Type image/svg+xml*
+        }
+    }
     reverse_proxy 127.0.0.1:4173 {
         header_up X-Real-IP {http.request.remote.host}
     }

@@ -89,6 +89,34 @@ journalctl -u speaking-backup.service -n 40
 
 服务使用生成时的 Node 绝对路径。更换 Node 版本或移动目录后重新生成、安装并重启计时器。备份和部署共用互斥锁，冲突时退出，不会并发执行。失败可从 systemd 服务状态、日志和 `node deploy/manage.mjs status` 查看。未配置外部消息推送。摘要记录在 `deploy/.state/backups.log` 和备份目录的 `scheduled.json`，应另外保存可信副本。失败遗留的 `.partial-*` 目录需核对后处理。停止定时任务可执行 `systemctl disable --now speaking-backup.timer`。
 
+## Caddy 静态资源压缩
+
+Compose 使用 `deploy/Caddyfile.test`。Caddy 根据浏览器声明的能力对 JS、CSS、SVG 使用 Zstd 或 Gzip。Node.js 直连返回原文，负责生成带版本的资源地址和缓存头。登录页、会话接口和录音不在这条压缩规则内。首次安装直接使用随包提供的配置。
+
+**已有服务器首次切换到代理压缩时**，先在维护窗口更新主机代理文件，再按下节升级应用。普通升级会逐字节检查部署文件。请从已独立核对 SHA256 的同一发布包提取配置，保留原始换行，不要直接覆盖现有目录。
+
+1. 在安装根目录执行以下检查。将包路径换成实际值。`diff` 有差异时会返回 1，核对差异应只有新增的 `encode` 块。若还有域名、证书路径、代理目标或其他定制差异，先核对部署方案，勿覆盖。
+
+   ```bash
+   candidate=$(mktemp deploy/Caddyfile.candidate.XXXXXX)
+   tar -xOzf /path/to/new.tar.gz speaking/deploy/Caddyfile.test > "$candidate"
+   diff -u deploy/Caddyfile.test "$candidate"
+   ```
+
+2. 确认变更后，在同一终端用运行中的代理容器校验候选配置。以下命令仅在校验和备份都成功后替换主机文件。记录备份路径。
+
+   ```bash
+   docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T proxy \
+     caddy validate --adapter caddyfile --config - < "$candidate" &&
+     backup=$(mktemp deploy/Caddyfile.previous.XXXXXX) &&
+     cp -p deploy/Caddyfile.test "$backup" &&
+     echo "$backup" &&
+     mv "$candidate" deploy/Caddyfile.test
+   ```
+
+3. 执行正常应用升级。升级会重建代理容器，单独替换主机文件不会让已挂载的旧文件自动切换。用浏览器开发者工具禁用缓存后刷新登录页，检查 `/_ui/<版本>/workspace.js` 返回 `Content-Encoding: zstd` 或 `gzip`、`Vary: Accept-Encoding` 和 `immutable`，登录页仍为 `no-store`。
+4. 如需撤销代理改动，应用镜像回滚不会恢复主机配置。用备份还原 `deploy/Caddyfile.test`，若代理已重建且应用运行正常，执行 `docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --no-deps --force-recreate proxy` 并复查 HTTPS。下次升级前仍需核对部署文件一致性。
+
 ## 升级和回滚
 
 在原安装目录运行。使用可信来源的应用部署包和独立核对的摘要。先选无学生练习的维护窗口。不要同时手工操作 Compose 或启动其他写入进程。

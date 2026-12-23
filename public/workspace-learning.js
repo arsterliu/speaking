@@ -79,7 +79,6 @@ export function createLearningViews(ui) {
   const {el,p,button,field,form,empty,section,heading,api,current,render,notice,dateText}=ui;
   const {disclosure,icon,searchableList,confirmAction,actionPanel}=createDesignHelpers({el,p});
   const artImages=createArtImages(ui);
-  const query=new URLSearchParams(workspacePage().query);
   const states={active:'练习中',starting:'准备中',completed:'已完成',ended:'本次已结束',stopped:'已结束',failed:'未开始',withdrawn:'已收回'};
   const playbackRates=[0.5,0.75,1];
   let dispose=()=>{},pausePlayback=()=>{},generation=0,playbackRate=0.75;
@@ -217,6 +216,7 @@ export function createLearningViews(ui) {
     }};
   }
   async function platform(main) {
+    const query=workspacePage().query;
     const [versions,tenants]=await Promise.all([api('/api/platform/courses/versions'),api('/api/platform/tenants')]);
     document.title='课程审核与发布 · 开口小伙伴';
     const view=['versions','availability'].includes(query.get('courseView'))?query.get('courseView'):'versions';
@@ -393,6 +393,7 @@ export function createLearningViews(ui) {
     const choice=disclosure(activity.completed?'再练一次，选择角色':'选择角色，看看任务',content);choice.classList.add('learning-role-disclosure');return choice;
   }
   async function learner(main,station=null) {
+    const query=workspacePage().query;
     clear();const base=station?'/api/station/learning':`/api/learning/${current().tenant.id}`;
     const mark=generation;
     const request=(suffix,options={})=>api(`${base}/${suffix}`,{...options,...(station?{anonymous:true,csrfToken:station.csrf}:{} )});
@@ -498,6 +499,7 @@ export function createLearningViews(ui) {
     if(!deviceIssue)main.append(el('a',{class:'learning-device-link',href:practiceDeviceLink()},'检查麦克风与声音'));
   }
   async function practice(main,request,id,preview,station,options={}) {
+    const query=workspacePage().query;
     const loadArt=assetId=>request(`sessions/${id}/images/${assetId}`,{binary:true});
     const mark=generation;
     let view;try{view=await request(`sessions/${id}`);}catch(error){throw Object.assign(new Error(practiceError(error,'load')),{code:error.code,status:error.status});}if(mark!==generation)return;
@@ -1252,6 +1254,7 @@ export function createLearningViews(ui) {
     else if(view.status==='active')await autoPlayResponse();
   }
   async function station() {
+    const query=workspacePage().query;
     clear();const main=el('main',{id:'main',class:'learning-main'}),header=el('header',{class:'learning-header'});document.querySelector('#app').replaceChildren(el('div',{class:'learning-shell'},header,main));
     const mark=generation;
     try {
@@ -1272,6 +1275,8 @@ export function createLearningViews(ui) {
     document.querySelector('#app').replaceChildren(el('main',{id:'main',class:'learning-main'},p('返回后将确认身份并读取练习进度。','form-note')));
   }
   function resumePage(){if(studentPage()&&resumePending&&!resumeStarted&&!document.hidden){resumeStarted=true;document.querySelector('#app').replaceChildren(el('main',{id:'main',class:'learning-main'},p('正在确认身份并读取练习进度…','form-note')));return render();}}
+  // A background tab may already be hidden when this lazy module first loads.
+  if(studentPage()&&document.hidden)suspendPage();
   window.addEventListener('pagehide',suspendPage);
   window.addEventListener('pageshow',event=>{if(event.persisted)return resumePage();});
   document.addEventListener('visibilitychange',()=>{if(!studentPage())return;if(document.hidden)suspendPage();else return resumePage();});
